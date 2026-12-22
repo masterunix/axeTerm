@@ -41,6 +41,7 @@ class Config : public QObject {
     Q_PROPERTY(QStringList errors READ errors NOTIFY changed)
     Q_PROPERTY(QColor background READ background NOTIFY changed)
     Q_PROPERTY(QColor foreground READ foreground NOTIFY changed)
+    Q_PROPERTY(bool tinted READ tinted NOTIFY changed)
     Q_PROPERTY(double fontPixels READ fontPixels NOTIFY changed)
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
@@ -52,6 +53,7 @@ public:
     QString path() const { return m_path; }
     QStringList errors() const { return m_errors; }
     const Theme &theme() const { return m_theme; }
+    bool tinted() const { return m_tint.on; }
     const Tint &tint() const { return m_tint; }
     QColor background() const { return m_tint.on ? m_tint.map(m_theme.background) : m_theme.background; }
     QColor foreground() const { return m_tint.on ? m_tint.map(m_theme.foreground) : m_theme.foreground; }
@@ -79,6 +81,8 @@ public:
     Q_INVOKABLE void deleteLook(const QString &name);
     // Accepts a look file or a profile exported from cool-retro-term.
     Q_INVOKABLE QString importLook(const QUrl &file);
+    // Copies the settings of an installed cool-retro-term. Says what happened.
+    Q_INVOKABLE QString importCrt(bool *ok = nullptr);
     Q_INVOKABLE QStringList themes() const;
     Q_INVOKABLE QStringList monospaceFonts() const;
     Q_INVOKABLE QString shortcutFor(const QString &action) const;

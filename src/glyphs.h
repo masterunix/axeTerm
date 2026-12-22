@@ -26,6 +26,8 @@ public:
         QString family;
         double pixelSize = 16, lineHeight = 1, letterSpacing = 0;
         bool ligatures = true;
+        int pixels = 0;    // pixel fonts: drawn at this height, without smoothing
+        double width = 1, baselineShift = 0;
         bool operator==(const Key &) const = default;
     };
     static std::shared_ptr<GlyphCache> get(const Key &key);

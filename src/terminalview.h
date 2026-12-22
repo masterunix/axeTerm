@@ -31,6 +31,9 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(double fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(QString preedit READ preedit NOTIFY preeditChanged)
     Q_PROPERTY(QRectF cursorRect READ cursorRect NOTIFY preeditChanged)
+    // How much a pixel font is enlarged; 1 for ordinary fonts.
+    Q_PROPERTY(double pixelZoom READ pixelZoom NOTIFY gridChanged)
+    Q_PROPERTY(bool opaque MEMBER m_opaque NOTIFY opaqueChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
 public:
     explicit TerminalView(QQuickItem *parent = nullptr);
@@ -50,6 +53,7 @@ public:
     bool progressError() const { return m_progressError; }
     double fontSize() const;
     void setFontSize(double s);
+    double pixelZoom() const;
     QString preedit() const { return m_preedit; }
     QRectF cursorRect() const;
     bool running() const { return m_commandRunning; }
@@ -87,6 +91,7 @@ signals:
     void searchChanged();
     void progressChanged();
     void fontSizeChanged();
+    void opaqueChanged();
     void preeditChanged();
     void runningChanged();
     void finished(int code);
@@ -195,6 +200,7 @@ private:
     GhosttyRenderStateCursor m_cursor{};
     int m_cursorRow = -1;
     double m_phosphor = 0;
+    bool m_opaque = false;
     QTimer m_blink, m_scrollTimer, m_searchTimer, m_metaTimer;
     bool m_blinkOn = true;
     QList<Placement> m_placements;

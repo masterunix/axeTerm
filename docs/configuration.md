@@ -19,13 +19,16 @@ bezel. All scales are the same as in cool-retro-term, so its numbers can be copi
 | `persistence` | Afterglow |
 | `glow-line` `glow-line-speed` `glow-line-size` | The band of light moving down: strength, speed (1 is normal) and height |
 | `scanlines` `scanline-size` | Strength, and thickness in pixels |
+| `scanlines-over-text` | `false` keeps letters solid with the lines behind them; `true` cuts through them, as cool-retro-term does |
+| `scanline-style` | `lines` `pixels` `subpixels`, when they go over the text |
 | `noise` `flicker` `jitter` `horizontal-sync` `rgb-shift` `vignette` | 0 to 1 |
 | `theme` | `auto` uses the look's colors. Or a bundled, Ghostty or iTerm2 theme, or a path |
 | `effects` `effects-fps` | Master switch, and the frame rate of moving effects (30). A look without any draws nothing while idle |
 
 **Make your own:** change anything in the settings panel, type a name and press Save. Values can be dragged or typed, and ↺
 puts a single one back. Looks are small text files in `~/.config/itcrt/looks`, easy to share. Import reads them, and profiles
-exported from cool-retro-term.
+exported from cool-retro-term. "Copy everything from my cool-retro-term", or `itcrt --import-crt`, takes over its colors, effects,
+font, size and spacing; close cool-retro-term first, because it saves only then.
 
 With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `selection-background`, `selection-foreground` and
 `palette = 0=#112233` override single colors; `palette` works for looks too. Put your own themes in `~/.config/itcrt/themes`.
@@ -34,10 +37,13 @@ With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `sele
 
 | Option | Default | |
 |---|---|---|
-| `font-family` | `JetBrainsMono Nerd Font Mono` | Also bundled: IosevkaTerm, FiraCode, Hack, 3270 (all Nerd Font Mono) |
+| `font-family` | `JetBrainsMono Nerd Font Mono` | All of cool-retro-term's fonts are bundled, pixel fonts included |
 | `font-size` | `12` (macOS `14`) | |
 | `line-height` | `1.1` | |
 | `letter-spacing` | `0` | Pixels |
+| `baseline-shift` | `0` | Moves text down within its row, in pixels |
+| `font-width` | `1` | Stretch |
+| `font-pixels` | `0` | For pixel fonts: their real height (Terminess 12, VGA 8x16 16...), enlarged to `font-size` |
 | `ligatures` | `true` | |
 | `bold-is-bright` | `false` | |
 | `cursor-style` | `block` | `block` `bar` `underline` |

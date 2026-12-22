@@ -7,7 +7,7 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network ShaderTools)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network Sql ShaderTools)
 qt_standard_project_setup(REQUIRES 6.7)
 
 # Ghostty's terminal core. Point GHOSTTY_VT_PREFIX at an installed copy, or let
@@ -31,7 +31,7 @@ qt_add_library(itcrtcore OBJECT
 target_include_directories(itcrtcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
 target_compile_definitions(itcrtcore PUBLIC ITCRT_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
 target_compile_options(itcrtcore PRIVATE -Wall -Wextra)
-target_link_libraries(itcrtcore PUBLIC Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network "${GHOSTTY_VT_LIB}")
+target_link_libraries(itcrtcore PUBLIC Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Sql "${GHOSTTY_VT_LIB}")
 if(NOT APPLE)
     target_link_libraries(itcrtcore PUBLIC util)
 endif()
@@ -54,7 +54,26 @@ set(fonts
     ${font_dir}/iosevka/IosevkaTermNerdFontMono-Regular.ttf
     ${font_dir}/fira-code/FiraCodeNerdFontMono-Regular.ttf
     ${font_dir}/hack/HackNerdFontMono-Regular.ttf
-    ${font_dir}/ibm-3278/3270NerdFontMono-Regular.ttf)
+    ${font_dir}/ibm-3278/3270NerdFontMono-Regular.ttf
+    ${font_dir}/source-code-pro/SauceCodeProNerdFontMono-Regular.ttf
+    ${font_dir}/opendyslexic/OpenDyslexicMNerdFontMono-Regular.otf
+    # pixel fonts
+    ${font_dir}/terminus/TerminessNerdFontMono-Regular.ttf
+    ${font_dir}/bigblue-terminal/BigBlueTerm437NerdFontMono-Regular.ttf
+    ${font_dir}/departure-mono/DepartureMonoNerdFontMono-Regular.otf
+    ${font_dir}/gohu/GohuFont11NerdFontMono-Regular.ttf
+    ${font_dir}/cozette/CozetteVector.ttf
+    ${font_dir}/fixedsys-excelsior/FSEX301-L2.ttf
+    ${font_dir}/greybeard/Greybeard-16px.ttf
+    ${font_dir}/unscii/unscii-8.ttf
+    ${font_dir}/unscii/unscii-8-thin.ttf
+    ${font_dir}/unscii/unscii-16-full.ttf
+    ${font_dir}/apple2/PrintChar21.ttf
+    ${font_dir}/atari-400-800/AtariClassic-Regular.ttf
+    ${font_dir}/pet-me/PetMe.ttf
+    ${font_dir}/pet-me/PetMe64.ttf
+    ${font_dir}/oldschool-pc-fonts/PxPlus_IBM_EGA_8x8.ttf
+    ${font_dir}/oldschool-pc-fonts/PxPlus_IBM_VGA_8x16.ttf)
 foreach(f ${fonts})
     get_filename_component(n ${f} NAME)
     set_source_files_properties(${f} PROPERTIES QT_RESOURCE_ALIAS ${n})

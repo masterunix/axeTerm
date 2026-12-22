@@ -222,7 +222,7 @@ Window {
             y: edge === "bottom" ? parent.height - height : 0
         }
     }
-    Component { id: pageComponent; TabPage { anchors.fill: parent; visible: false } }
+    Component { id: pageComponent; TabPage { anchors.fill: parent; visible: false; opaque: effects.glassy } }
 
     Effects { id: effects; anchors.fill: parent; content: stage }
 

@@ -10,12 +10,23 @@ FocusScope {
     property bool current: false  // the pane its tab remembers
     property bool alone: true
     property bool broadcasting: false
+    property bool opaque: false
     signal activated()
 
     TerminalView {
         id: term
-        anchors.fill: parent
         focus: true
+        opaque: pane.opaque
+        // A pixel font is drawn at its real size, multiplied without smoothing
+        // and then fitted, which is how cool-retro-term gets its texture.
+        readonly property bool pixel: Config.opts.fontPixels > 0
+        readonly property real zx: pixelZoom * (pixel ? Config.opts.fontWidth : 1)
+        width: pixel ? Math.max(1, Math.floor(pane.width / zx)) : pane.width
+        height: pixel ? Math.max(1, Math.floor(pane.height / pixelZoom)) : pane.height
+        transform: Scale { xScale: term.width > 0 ? pane.width / term.width : 1; yScale: term.height > 0 ? pane.height / term.height : 1 }
+        layer.enabled: pixel
+        layer.smooth: true
+        layer.textureSize: Qt.size(term.width * Math.floor(term.pixelZoom), term.height * Math.floor(term.pixelZoom))
         onActiveFocusChanged: if (activeFocus) pane.activated()
         onBell: if (Config.opts.visualBell) flash.restart()
     }
@@ -88,15 +99,15 @@ FocusScope {
 
     Rectangle { // text being composed by an input method
         visible: term.preedit !== ""
-        x: term.cursorRect.x; y: term.cursorRect.y
-        width: pre.implicitWidth; height: term.cursorRect.height
+        x: term.cursorRect.x * term.zx; y: term.cursorRect.y * term.pixelZoom
+        width: pre.implicitWidth; height: term.cursorRect.height * term.pixelZoom
         color: Config.background
         Text {
             id: pre
             text: term.preedit
             color: Config.foreground
             font.family: Config.opts.fontFamily
-            font.pixelSize: term.cursorRect.height * 0.72
+            font.pixelSize: term.cursorRect.height * term.pixelZoom * 0.72
             font.underline: true
             anchors.verticalCenter: parent.verticalCenter
         }

@@ -288,6 +288,9 @@ Rectangle {
                 Button { id: load; text: "Import"; onClicked: importDialog.open() }
             }
 
+            Item { width: 1; height: 8 }
+            Button { width: column.width; text: "Copy everything from my cool-retro-term"; onClicked: panel.win.say(Config.importCrt()) }
+
             Heading { text: "Colors" }
             Row2 {
                 text: "Text"
@@ -334,6 +337,8 @@ Rectangle {
                 Amount { text: "Line speed"; key: "glow-line-speed"; prop: "glowLineSpeed"; to: 5 }
                 Amount { text: "Line height"; key: "glow-line-size"; prop: "glowLineSize"; from: 4; to: 600; digits: 0 }
                 Amount { text: "Scanlines"; key: "scanlines"; prop: "scanlines" }
+                Toggle { text: "Scanlines cut through text"; key: "scanlines-over-text"; prop: "scanlinesOverText" }
+                Choice { visible: panel.o.scanlinesOverText; text: "Scanline style"; key: "scanline-style"; prop: "scanlineStyle"; values: ["lines", "pixels", "subpixels"] }
                 Amount { text: "Scanline size"; key: "scanline-size"; prop: "scanlineSize"; from: 2; to: 12; digits: 1 }
                 Amount { text: "Noise"; key: "noise"; prop: "noise" }
                 Amount { text: "Flicker"; key: "flicker"; prop: "flicker" }
@@ -349,6 +354,8 @@ Rectangle {
                 onPicked: name => Config.set("font-family", name)
             }
             Amount { text: "Size"; key: "font-size"; prop: "fontSize"; from: 7; to: 32; digits: 1 }
+            Amount { text: "Width"; key: "font-width"; prop: "fontWidth"; from: 0.5; to: 2 }
+            Amount { text: "Pixel font height"; key: "font-pixels"; prop: "fontPixels"; to: 32; digits: 0 }
             Amount { text: "Letter spacing"; key: "letter-spacing"; prop: "letterSpacing"; from: -3; to: 8; digits: 1 }
             Amount { text: "Line height"; key: "line-height"; prop: "lineHeight"; from: 0.8; to: 1.8 }
             Toggle { text: "Ligatures"; key: "ligatures"; prop: "ligatures" }

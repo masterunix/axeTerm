@@ -1,5 +1,6 @@
 // itCRT - font shaping and the glyph atlas. GPL-3.0-or-later.
 #include "glyphs.h"
+#include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGlyphRun>
 #include <QPainter>
@@ -20,16 +21,19 @@ std::shared_ptr<GlyphCache> GlyphCache::get(const Key &key)
 
 GlyphCache::GlyphCache(const Key &key) : m_key(key)
 {
+    const bool pixel = key.pixels > 0;
     for (int s = 0; s < 4; ++s) {
         QFont f;
         f.setFamilies({key.family, QStringLiteral("JetBrainsMono Nerd Font Mono"), QStringLiteral("monospace")});
         f.setStyleHint(QFont::Monospace);
-        f.setPixelSize(qMax(4, int(std::lround(key.pixelSize))));
+        f.setPixelSize(pixel ? key.pixels : qMax(4, int(std::lround(key.pixelSize))));
         f.setBold(s & Bold);
         f.setItalic(s & Italic);
         f.setKerning(false);
         f.setStyleStrategy(QFont::StyleStrategy(QFont::PreferAntialias | QFont::NoSubpixelAntialias));
-        f.setHintingPreference(key.pixelSize < 24 ? QFont::PreferVerticalHinting : QFont::PreferNoHinting);
+        if (pixel) f.setStyleStrategy(QFont::StyleStrategy(QFont::NoAntialias | QFont::NoSubpixelAntialias));
+        else if (key.width != 1) f.setStretch(qBound(25, int(std::lround(key.width * 100)), 400));
+        f.setHintingPreference(!pixel && key.pixelSize < 24 ? QFont::PreferVerticalHinting : pixel ? QFont::PreferDefaultHinting : QFont::PreferNoHinting);
         if (!key.ligatures) {
             f.setFeature("liga", 0);
             f.setFeature("calt", 0);
@@ -41,10 +45,11 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
     m_primary = raw.familyName();
     const QFontMetricsF fm(m_fonts[0]);
     const double advance = fm.horizontalAdvance(QLatin1Char('M'));
-    const double natural = raw.ascent() + raw.descent();
+    const QFontMetrics whole(m_fonts[0]); // whole pixels, or rows drift apart
+    const double ascent = whole.ascent(), natural = whole.height();
     m_cw = qMax(2, int(std::lround(advance + key.letterSpacing)));
     m_ch = qMax(4, int(std::lround(natural * key.lineHeight)));
-    m_baseline = int(std::ceil(raw.ascent())) + int(std::lround((m_ch - natural) / 2));
+    m_baseline = int(std::lround(ascent)) + int(std::lround((m_ch - natural) / 2 + key.baselineShift));
     m_thick = qMax(1, int(std::lround(key.pixelSize / 14)));
     m_underline = qMin(m_ch - m_thick, m_baseline + qMax(m_thick + 1, int(std::lround(raw.descent() * 0.45))));
     m_image = QImage(1024, 512, QImage::Format_RGBA8888_Premultiplied);
@@ -103,7 +108,7 @@ const AtlasRect &GlyphCache::glyph(const QRawFont &font, quint32 index, double s
     QImage img(box.size(), QImage::Format_RGBA8888_Premultiplied);
     img.fill(Qt::transparent);
     QPainter p(&img);
-    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform, m_key.pixels == 0);
     p.setPen(Qt::white);
     p.translate(-box.topLeft());
     p.scale(scale, scale);
@@ -229,7 +234,7 @@ const AtlasRect &GlyphCache::sprite(char32_t c)
         for (int i = 0; i < 6; ++i)
             if (bits & (1 << i)) fill(W / 2.0 * (i % 2), H / 3.0 * (i / 2), W / 2.0 * (i % 2 + 1), H / 3.0 * (i / 2 + 1));
     } else if (c >= 0x2800 && c <= 0x28FF) {
-        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::Antialiasing, m_key.pixels == 0);
         p.setPen(Qt::NoPen);
         p.setBrush(ink);
         static constexpr int col[] = {0, 0, 0, 1, 1, 1, 0, 1}, row[] = {0, 1, 2, 0, 1, 2, 3, 3};
@@ -237,7 +242,7 @@ const AtlasRect &GlyphCache::sprite(char32_t c)
         for (int i = 0; i < 8; ++i)
             if ((c - 0x2800) & (1u << i)) p.drawEllipse(QPointF(W * (0.25 + 0.5 * col[i]), H * (0.125 + 0.25 * row[i])), r, r);
     } else if (c >= 0xE0B0 && c <= 0xE0B7) {
-        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::Antialiasing, m_key.pixels == 0);
         QPainterPath path;
         const bool left = c & 2, outline = c & 1;
         if (c < 0xE0B4) {
@@ -295,7 +300,7 @@ const AtlasRect &GlyphCache::sprite(char32_t c)
                 }
             }
         } else if (c >= 0x256D && c <= 0x2570) {
-            p.setRenderHint(QPainter::Antialiasing);
+            p.setRenderHint(QPainter::Antialiasing, m_key.pixels == 0);
             const double x = cx + light / 2.0, y = cy + light / 2.0, r = qMin(W, H) / 2.0;
             const bool right = c == 0x256D || c == 0x2570, down = c == 0x256D || c == 0x256E;
             const double sx = right ? 1 : -1, sy = down ? 1 : -1;
@@ -306,7 +311,7 @@ const AtlasRect &GlyphCache::sprite(char32_t c)
             path.lineTo(right ? W + 1 : -1, y);
             p.strokePath(path, QPen(ink, light, Qt::SolidLine, Qt::FlatCap));
         } else if (c >= 0x2571 && c <= 0x2573) {
-            p.setRenderHint(QPainter::Antialiasing);
+            p.setRenderHint(QPainter::Antialiasing, m_key.pixels == 0);
             p.setPen(QPen(ink, light, Qt::SolidLine, Qt::SquareCap));
             if (c != 0x2572) p.drawLine(QPointF(W, 0), QPointF(0, H));
             if (c != 0x2571) p.drawLine(QPointF(0, 0), QPointF(W, H));
@@ -332,7 +337,7 @@ const AtlasRect &GlyphCache::undercurl()
     QImage img(m_cw, h, QImage::Format_RGBA8888_Premultiplied);
     img.fill(Qt::transparent);
     QPainter p(&img);
-    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::Antialiasing, m_key.pixels == 0);
     p.setPen(QPen(Qt::white, m_thick));
     QPainterPath path;
     for (int x = -1; x <= m_cw + 1; ++x) {

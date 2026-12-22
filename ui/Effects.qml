@@ -15,6 +15,9 @@ Item {
     // Only these need frames while nothing happens in the terminal.
     readonly property bool restless: on && Window.active
         && (o.noise > 0 || o.glowLine > 0 || o.flicker > 0 || o.jitter > 0 || o.horizontalSync > 0)
+    // A look on a see-through window: the picture keeps its full light and the
+    // desktop shines through behind it, instead of only the background fading.
+    readonly property bool glassy: on && Config.tinted && o.backgroundOpacity < 1
     property real time: 1
     property real lastUpdate: 0
     property real prevLastUpdate: 0
@@ -128,7 +131,10 @@ Item {
                 property real burnInTime: 1 / fx.fadeSeconds
                 property real burnInLastUpdate: fx.lastUpdate
                 property real scanlines: fx.o.scanlines
-                property real scanSize: Math.max(2, Math.round(fx.o.scanlineSize * Screen.devicePixelRatio))
+                property real scanSize: Math.max(2, fx.o.scanlineSize * Screen.devicePixelRatio)
+                property real overText: fx.o.scanlinesOverText ? 1 : 0
+                property real raster: ["lines", "pixels", "subpixels"].indexOf(fx.o.scanlineStyle)
+                property real chroma: 1 - fx.o.phosphor
                 property real lineSpeed: fx.o.glowLineSpeed
                 property real lineSize: Math.max(4, fx.o.glowLineSize)
                 property real staticNoise: fx.o.noise
@@ -139,6 +145,7 @@ Item {
                 property real rgbShift: fx.o.rgbShift * 4 / width * 0.75 * fontScale
                 property real ambient: fx.o.ambient
                 property real vignette: fx.o.vignette
+                property real glassOpacity: fx.glassy ? fx.o.backgroundOpacity : 1
                 property vector2d logicalSize: Qt.vector2d(width, height)
                 property vector2d pixels: Qt.vector2d(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
                 property vector2d noiseScale: Qt.vector2d(width / 512 / fontScale, height / 512 / fontScale)

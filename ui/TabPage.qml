@@ -10,6 +10,7 @@ Item {
     property var current: null
     property var zoomed: null
     property bool broadcast: false
+    property bool opaque: false
     property string customTitle: ""
     property bool attention: false // output or a bell while in the background
     property bool failed: false
@@ -154,6 +155,7 @@ Item {
             current: page.current === p
             alone: page.panes.length < 2 || page.zoomed !== null
             broadcasting: page.broadcast
+            opaque: page.opaque
             onActivated: page.current = p
             term.onFinished: page.closePane(p)
             term.onPainted: { if (page.visible) page.painted(); else page.attention = true }

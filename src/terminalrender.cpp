@@ -204,6 +204,16 @@ void TerminalView::geometryChange(const QRectF &n, const QRectF &o)
 
 double TerminalView::fontSize() const { return m_fontOverride > 0 ? m_fontOverride : Config::instance()->value("font-size").toDouble(); }
 
+double TerminalView::pixelZoom() const
+{
+    const int px = qBound(0, Config::instance()->value("font-pixels").toInt(), 64);
+#ifdef Q_OS_MACOS
+    return px ? qMax(1.0, fontSize() / px) : 1;
+#else
+    return px ? qMax(1.0, fontSize() * 96 / 72 / px) : 1;
+#endif
+}
+
 void TerminalView::setFontSize(double s)
 {
     m_fontOverride = s > 0 ? qBound(5.0, s, 96.0) : 0;
@@ -229,6 +239,7 @@ void TerminalView::applyConfig()
     if (!isComponentComplete()) return;
     auto *cfg = Config::instance();
     m_dpr = window() ? window()->effectiveDevicePixelRatio() : qGuiApp->devicePixelRatio();
+    if (cfg->value("font-pixels").toInt() > 0) m_dpr = 1; // font pixels, not screen pixels
     GlyphCache::Key k;
     k.family = cfg->value("font-family").toString();
 #ifdef Q_OS_MACOS
@@ -239,6 +250,10 @@ void TerminalView::applyConfig()
     k.lineHeight = qBound(0.7, cfg->value("line-height").toDouble(), 3.0);
     k.letterSpacing = cfg->value("letter-spacing").toDouble() * m_dpr;
     k.ligatures = cfg->value("ligatures").toBool();
+    k.pixels = qBound(0, cfg->value("font-pixels").toInt(), 64);
+    k.baselineShift = cfg->value("baseline-shift").toDouble() * m_dpr;
+    if (k.pixels) k.pixelSize = k.pixels; // Pane.qml enlarges the finished picture
+    else k.width = qBound(0.25, cfg->value("font-width").toDouble(), 4.0);
     m_font = GlyphCache::get(k);
     m_phosphor = qBound(0.0, cfg->value("phosphor").toDouble(), 1.0);
     applyColors();
@@ -260,7 +275,7 @@ void TerminalView::applyConfig()
 void TerminalView::updateGrid()
 {
     if (!m_font || width() < 20 || height() < 20 || !window()) return;
-    m_pad = int(std::lround(Config::instance()->value("window-padding").toDouble() * m_dpr));
+    m_pad = int(std::lround(Config::instance()->value("window-padding").toDouble() * m_dpr / pixelZoom()));
     const int cols = qBound(2, int((width() * m_dpr - 2 * m_pad) / m_font->cellWidth()), 2000);
     const int rows = qBound(1, int((height() * m_dpr - 2 * m_pad) / m_font->cellHeight()), 1000);
     const bool changed = cols != m_cols || rows != m_rows || !m_pty;
@@ -721,7 +736,7 @@ QSGNode *TerminalView::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         for (const Row &r : std::as_const(m_lines)) { back += r.back.size(); front += r.front.size(); }
         QList<Vertex> ground;
         QColor bg(m_colors.background.r, m_colors.background.g, m_colors.background.b);
-        bg.setAlphaF(float(qBound(0.0, Config::instance()->value("background-opacity").toDouble(), 1.0)));
+        if (!m_opaque) bg.setAlphaF(float(qBound(0.0, Config::instance()->value("background-opacity").toDouble(), 1.0)));
         rect(ground, 0, 0, width() * m_dpr, height() * m_dpr, bg);
         n->back.fill(back, [&](auto put) { put(ground); for (const Row &r : std::as_const(m_lines)) put(r.back); });
         n->front.fill(front, [&](auto put) { for (const Row &r : std::as_const(m_lines)) put(r.front); });

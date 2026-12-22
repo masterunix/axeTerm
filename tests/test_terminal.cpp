@@ -8,6 +8,8 @@
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -189,6 +191,9 @@ private slots:
     {
         QFETCH(QString, shell);
         qputenv("HOME", m_dir.path().toUtf8()); // no personal prompt or history
+        // Ubuntu runs compinit globally, and with loose folder permissions, as on CI
+        // machines, that stops to ask a question which swallows a key.
+        file(".zshenv", "skip_global_compinit=1\n");
         file(".zshrc", "PS1='% '\n");
         file(".bashrc", "PS1='$ '\n");
         auto *t = open(shell);
@@ -359,6 +364,49 @@ private slots:
             QCOMPARE(c.value("glow-line").toDouble(), 0.3);
             QCOMPARE(c.importLook(QUrl::fromLocalFile(file("junk.json", "hello"))), QString());
         }
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void copiesCrtSettings()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("the location is fixed on macOS");
+#endif
+        QTemporaryDir d;
+        const QByteArray old = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", d.path().toUtf8());
+        const QString dir = d.path() + "/cool-retro-term/cool-retro-term/QML/OfflineStorage/Databases";
+        QDir().mkpath(dir);
+        {
+            Config c(d.filePath("config"));
+            bool ok = true;
+            c.importCrt(&ok);
+            QVERIFY(!ok);
+            {
+                auto db = QSqlDatabase::addDatabase("QSQLITE", "make");
+                db.setDatabaseName(dir + "/a55f2c6526126b3c7148ad10f51eef95.sqlite");
+                QVERIFY(db.open());
+                QSqlQuery q(db);
+                QVERIFY(q.exec("CREATE TABLE settings(setting TEXT UNIQUE, value TEXT)"));
+                c.importCrt(&ok); // open, but nothing saved yet
+                QVERIFY(!ok);
+                QVERIFY(q.exec("INSERT INTO settings VALUES('_CURRENT_SETTINGS', '{\"fontScaling\":1}')"));
+                QVERIFY(q.exec("INSERT INTO settings VALUES('_CURRENT_PROFILE', '{\"fontColor\":\"#ff8100\",\"backgroundColor\":\"#000000\","
+                               "\"fontName\":\"TERMINESS_SCALED\",\"fontSource\":0,\"rasterization\":0,\"bloom\":0.42,\"chromaColor\":0.2,"
+                               "\"lineSpacing\":0.1,\"fontWidth\":1,\"margin\":0.3,\"screenRadius\":0.1}')"));
+                q.finish();
+                db.close();
+            }
+            QSqlDatabase::removeDatabase("make");
+            const QString said = c.importCrt(&ok);
+            QVERIFY2(ok, qPrintable(said));
+            QCOMPARE(c.value("look").toString(), QString("my-crt"));
+            QCOMPARE(c.value("bloom").toDouble(), 0.42);
+            QCOMPARE(c.value("scanlines").toDouble(), 0.0);
+            QCOMPARE(c.value("font-pixels").toInt(), 12);
+            QCOMPARE(c.value("font-size").toDouble(), 18.0); // 12 px, twice as large
+            QVERIFY(c.errors().isEmpty());
+        }
+        old.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", old);
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
     }
     void everyLookHasColors()

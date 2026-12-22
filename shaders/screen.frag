@@ -21,6 +21,7 @@ layout(std140, binding = 0) uniform buf {
     float burnInLastUpdate;
     float scanlines;
     float scanSize;
+    float raster;
     float staticNoise;
     float glowLine;
     float flicker;
@@ -31,6 +32,9 @@ layout(std140, binding = 0) uniform buf {
     float vignette;
     float lineSpeed;
     float lineSize;
+    float chroma;
+    float glassOpacity;
+    float overText;
     vec2 logicalSize;
     vec2 pixels;
     vec2 noiseScale;
@@ -94,13 +98,30 @@ void main() {
         c = max(c * way, lag) * way;
     }
     c += span * add;
-    if (scanlines > 0.0) {
-        float t = dot(c, span) / max(dot(span, span), 0.0001);
-        float mask = 1.0 - abs(fract(uv.y * pixels.y / scanSize) * 2.0 - 1.0);
-        c *= mix(1.0, mix(0.7 + 0.1 * t, 1.3 - 0.2 * t, mask), scanlines);
+    // Lines behind the text: how much of this pixel is empty screen?
+    float line = abs(fract(uv.y * pixels.y / scanSize) * 2.0 - 1.0);
+    float behind = 0.0;
+    if (scanlines > 0.0 && overText < 0.5) {
+        vec3 own = abs(light(source, txt));
+        behind = 1.0 - smoothstep(0.04, 0.22, max(own.r, max(own.g, own.b)));
+    }
+    if (scanlines > 0.0 && overText > 0.5) {
+        vec3 r = c;
+        vec2 cell = uv * pixels / scanSize, at2 = fract(cell) * 2.0 - 1.0;
+        float mask = 1.0 - abs(at2.y); // lines
+        if (raster > 1.5) {            // subpixels: three beams side by side
+            vec3 beams = (3.0 + sin(cell.x * 6.283185308 + 3.141592654 * vec3(0.5, 0.5 - 2.0 / 3.0, 0.5 - 4.0 / 3.0))) / 4.0;
+            // One color of light only knows how bright it is.
+            r *= mix(vec3(dot(beams, vec3(0.21, 0.72, 0.04)) / 0.97), beams, chroma);
+        } else if (raster > 0.5) {     // pixels
+            mask = 1.0 - at2.x * at2.x - at2.y * at2.y;
+        }
+        float t = dot(r, span) / max(dot(span, span), 0.0001);
+        c = mix(c, r * mix(0.7 + 0.1 * t, 1.3 - 0.2 * t, mask), scanlines);
     }
 
     vec3 color = ground.rgb * alpha + c;
+    color *= 1.0 + scanlines * behind * mix(0.45, -0.60, line);
     color *= 1.0 + (roll.g - 0.5) * flicker;
 
     // terminal_frame: room light on the glass
@@ -111,5 +132,5 @@ void main() {
         vec2 v = uv * (1.0 - uv);
         color *= mix(1.0, clamp(pow(v.x * v.y * 16.0, 0.25), 0.0, 1.0), vignette);
     }
-    fragColor = vec4(clamp(color, 0.0, 1.0), alpha) * qt_Opacity;
+    fragColor = vec4(clamp(color, 0.0, 1.0), alpha * glassOpacity) * qt_Opacity;
 }

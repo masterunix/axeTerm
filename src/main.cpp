@@ -4,6 +4,8 @@
 #include "terminalview.h"
 #include <QCommandLineParser>
 #include <QDir>
+#include <QDirIterator>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLocalSocket>
@@ -48,7 +50,8 @@ int main(int argc, char *argv[])
     const QCommandLineOption act("action", "Run <action> in the itCRT that is already open.", "action");
     const QCommandLineOption toggle("toggle", "Show or hide the running itCRT; start it if there is none.");
     const QCommandLineOption exec("e", "Run a command instead of the shell: everything after -e.");
-    cli.addOptions({dir, config, cls, act, toggle, exec});
+    const QCommandLineOption importCrt("import-crt", "Copy the settings of cool-retro-term, then exit.");
+    cli.addOptions({dir, config, cls, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     // Everything after -e belongs to the command, dashes included.
     QStringList args = app.arguments(), command;
@@ -82,6 +85,13 @@ int main(int argc, char *argv[])
     QString path = cli.value(config);
     if (path.isEmpty()) path = QDir::homePath() + "/.config/itcrt/config"; // same place on both systems
     Config cfg(QFileInfo(path).absoluteFilePath());
+    if (cli.isSet(importCrt)) {
+        for (QDirIterator it(":/itcrt/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
+        bool ok = false;
+        const QString said = cfg.importCrt(&ok);
+        fprintf(ok ? stdout : stderr, "%s\n", qPrintable(said));
+        return ok ? 0 : 1;
+    }
     for (const QString &e : cfg.errors()) fprintf(stderr, "itCRT config: %s\n", qPrintable(e));
 
     QQmlEngine engine;

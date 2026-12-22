@@ -1,6 +1,9 @@
 // itCRT - configuration file, themes and key bindings. GPL-3.0-or-later.
 #include "config.h"
 #include <QCoreApplication>
+#include <QFontMetrics>
+#include <QGuiApplication>
+#include <cmath>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,6 +14,8 @@
 #include <QKeySequence>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QStandardPaths>
 #include <QXmlStreamReader>
 #include <ghostty/vt.h>
@@ -33,7 +38,10 @@ const QList<Def> &defs()
         {"font-size", kMac ? 14.0 : 12.0},
         {"line-height", 1.1},
         {"letter-spacing", 0.0},
+        {"baseline-shift", 0.0},
         {"ligatures", true},
+        {"font-width", 1.0},
+        {"font-pixels", 0},  // pixel fonts: their real height, enlarged to font-size
         {"bold-is-bright", false},
         {"theme", QStringLiteral("auto")}  /* auto: the look's own colors */,
         {"background-opacity", 1.0},
@@ -87,6 +95,8 @@ const QList<Def> &defs()
         {"glow-line-speed", 1.0},
         {"glow-line-size", 120.0},
         {"scanline-size", 3.0},
+        {"scanlines-over-text", false},
+        {"scanline-style", QStringLiteral("lines")},  // lines | pixels | subpixels
     };
     return d;
 }
@@ -95,7 +105,7 @@ const QList<Def> &defs()
 const QStringList &lookKeys()
 {
     static const QStringList k = {"theme", "phosphor", "text-color", "screen-color", "contrast", "saturation", "brightness",
-        "bloom", "glow-radius", "persistence", "scanlines", "scanline-size", "noise", "glow-line", "glow-line-speed",
+        "bloom", "glow-radius", "persistence", "scanlines", "scanline-size", "scanlines-over-text", "scanline-style", "noise", "glow-line", "glow-line-speed",
         "glow-line-size", "flicker", "jitter", "horizontal-sync", "rgb-shift", "ambient", "vignette"};
     return k;
 }
@@ -560,7 +570,7 @@ void Config::set(const QString &key, const QVariant &wanted)
     for (const Def &d : defs())
         if (key == d.key && value.typeId() == QMetaType::QString) value.convert(d.value.metaType());
     QString text = value.toString();
-    if (value.typeId() == QMetaType::Double) text = QString::number(value.toDouble(), 'g', 4);
+    if (value.typeId() == QMetaType::Double) text = QString::number(value.toDouble(), 'g', 6);
     m_pending.removeIf([&](const auto &p) { return p.first == key; });
     m_pending.append({key, text});
     // Show it right away; the file follows once the slider rests.
@@ -705,7 +715,7 @@ static bool writeLook(const QString &file, const QString &title, const QHash<QSt
     for (const QString &k : lookKeys()) {
         const QVariant v = values.value(k);
         if (!v.isValid() || (v.typeId() == QMetaType::QString && v.toString().isEmpty())) continue;
-        const QString s = v.typeId() == QMetaType::Double ? QString::number(v.toDouble(), 'g', 4) : v.toString();
+        const QString s = v.typeId() == QMetaType::Double ? QString::number(v.toDouble(), 'g', 6) : v.toString();
         f.write((k + " = " + s + '\n').toUtf8());
     }
     return f.commit();
@@ -731,6 +741,138 @@ void Config::deleteLook(const QString &name)
     if (current) applyLook("ibm-3278");
 }
 
+// The parts of a cool-retro-term profile that make a look.
+static QHash<QString, QVariant> fromCrtProfile(const QJsonObject &o)
+{
+    QHash<QString, QVariant> v;
+    static const QHash<QString, QString> map = {{"ambientLight", "ambient"}, {"bloom", "bloom"}, {"brightness", "brightness"},
+        {"burnIn", "persistence"}, {"contrast", "contrast"}, {"flickering", "flicker"}, {"glowingLine", "glow-line"},
+        {"horizontalSync", "horizontal-sync"}, {"jitter", "jitter"}, {"rgbShift", "rgb-shift"},
+        {"saturationColor", "saturation"}, {"staticNoise", "noise"}};
+    for (auto it = map.cbegin(); it != map.cend(); ++it)
+        if (o.contains(it.key())) v.insert(it.value(), qBound(0.0, o[it.key()].toDouble(), 1.0));
+    if (!o.contains("fontColor")) return v;
+    v.insert("phosphor", 1 - qBound(0.0, o["chromaColor"].toDouble(), 1.0));
+    v.insert("text-color", o["fontColor"].toString());
+    v.insert("screen-color", o["backgroundColor"].toString());
+    const int raster = o["rasterization"].toInt();
+    v.insert("scanlines", raster >= 1 && raster <= 3 ? 1.0 : 0.0);
+    v.insert("scanlines-over-text", true); // the original only knows this way
+    v.insert("scanline-style", raster == 2 ? "pixels" : raster == 3 ? "subpixels" : "lines");
+    return v;
+}
+
+QString Config::importCrt(bool *ok)
+{
+    if (ok) *ok = false;
+    // Qt names the file after the MD5 of the database name, "coolretroterm2".
+#ifdef Q_OS_MACOS
+    const QString base = QDir::homePath() + "/Library/Application Support";
+#else
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+#endif
+    const QString file = base + "/cool-retro-term/cool-retro-term/QML/OfflineStorage/Databases/a55f2c6526126b3c7148ad10f51eef95.sqlite";
+    if (!QFile::exists(file)) return tr("No cool-retro-term settings found");
+    QJsonObject profile, settings;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", "crt");
+        db.setDatabaseName(file);
+        db.setConnectOptions("QSQLITE_OPEN_READONLY");
+        if (db.open()) {
+            QSqlQuery q("SELECT setting, value FROM settings", db);
+            while (q.next()) {
+                const QJsonObject o = QJsonDocument::fromJson(q.value(1).toString().toUtf8()).object();
+                if (q.value(0) == "_CURRENT_PROFILE") profile = o;
+                if (q.value(0) == "_CURRENT_SETTINGS") settings = o;
+            }
+            q.finish();
+            db.close();
+        }
+    }
+    QSqlDatabase::removeDatabase("crt");
+    const auto lookValues = fromCrtProfile(profile);
+    if (lookValues.isEmpty()) return tr("cool-retro-term has not saved its settings yet: it does when its last window closes");
+
+    // Its font table: internal name, family, native height of pixel fonts, base width.
+    struct F { const char *name, *family; int pixels; double width; };
+    static const F fonts[] = {
+        {"TERMINESS_SCALED", "Terminess Nerd Font Mono", 12, 1}, {"BIGBLUE_TERMINAL_SCALED", "BigBlueTerm437 Nerd Font Mono", 12, 1},
+        {"EXCELSIOR_SCALED", "Fixedsys Excelsior 3.01-L2", 16, 1}, {"GREYBEARD_SCALED", "Greybeard 16px", 16, 1},
+        {"COMMODORE_PET_SCALED", "Pet Me", 8, .5}, {"GOHU_11_SCALED", "GohuFont 11 Nerd Font Mono", 11, 1},
+        {"COZETTE_SCALED", "CozetteVector", 13, 1}, {"UNSCII_8_SCALED", "unscii-8", 8, .5},
+        {"UNSCII_8_THIN_SCALED", "unscii-8-thin", 8, .5}, {"UNSCII_16_SCALED", "unscii", 16, 1},
+        {"APPLE_II_SCALED", "Print Char 21", 8, .5}, {"ATARI_400_SCALED", "Atari Classic", 8, .5},
+        {"COMMODORE_64_SCALED", "Pet Me 64", 8, .5}, {"IBM_EGA_8x8", "PxPlus IBM EGA 8x8", 8, .5},
+        {"IBM_VGA_8x16", "PxPlus IBM VGA 8x16", 16, 1}, {"DEPARTURE_MONO_SCALED", "DepartureMono Nerd Font Mono", 11, 1},
+        {"TERMINESS", "Terminess Nerd Font Mono", 0, 1}, {"HACK", "Hack Nerd Font Mono", 0, 1},
+        {"FIRA_CODE", "FiraCode Nerd Font Mono", 0, 1}, {"IOSEVKA", "IosevkaTerm Nerd Font Mono", 0, 1},
+        {"JETBRAINS_MONO", "JetBrainsMono Nerd Font Mono", 0, 1}, {"IBM_3278", "3270 Nerd Font Mono", 0, 1},
+        {"SOURCE_CODE_PRO", "SauceCodePro Nerd Font Mono", 0, 1}, {"OPENDYSLEXIC", "OpenDyslexicM Nerd Font Mono", 0, 1}};
+    const int raster = profile["rasterization"].toInt();
+    QString family = profile["fontName"].toString();
+    int pixels = 0;
+    double width = profile["fontWidth"].toDouble(1);
+    if (profile["fontSource"].toInt() == 0) {
+        // Pixel fonts belong to its retro modes and smooth ones to "modern"; a
+        // name from the other group falls back to the first of the right one.
+        const F *use = nullptr;
+        for (const F &f : fonts)
+            if (family == f.name && (f.pixels == 0) == (raster == 4)) use = &f;
+        if (!use) use = raster == 4 ? &fonts[16] : &fonts[0];
+        family = use->family;
+        pixels = use->pixels;
+        width *= use->width;
+    }
+
+    const double target = 32 * 0.75 * settings["fontScaling"].toDouble(1), factor = profile["lineSpacing"].toDouble(0.1);
+    const double spacing = std::round(target * factor);
+    double size = int(target), lineHeight = 1, zoom = 1;
+    QFont f(family);
+    f.setPixelSize(pixels ? pixels : int(target));
+    const QFontMetrics fm(f);
+    if (pixels) {
+        const double extra = std::round(pixels * factor);
+        zoom = (target + spacing) / (pixels + extra);
+        size = pixels * zoom;
+        lineHeight = (fm.height() + spacing) / fm.height(); // spacing is enlarged along with the font
+    } else {
+        lineHeight = (fm.height() + spacing) / fm.height();
+    }
+
+    QHash<QString, QVariant> look = lookValues;
+    if (look["scanlines"].toDouble() > 0) {
+        // It fades them out when a font pixel gets close to a screen pixel.
+        const double x = qBound(0.0, (zoom * (qGuiApp ? qGuiApp->devicePixelRatio() : 1) - 2) / 2, 1.0);
+        look["scanlines"] = x * x * (3 - 2 * x);
+    }
+    look["scanline-size"] = qMax(2.0, zoom);
+    look["glow-line-size"] = 120 * zoom;
+    flush();
+    if (!writeLook(looksDir() + "/my-crt.look", "My CRT", look)) return tr("Could not write %1").arg(looksDir());
+    load();
+    applyLook("my-crt");
+    const double radius = 4 + 116 * profile["screenRadius"].toDouble();
+    set("font-family", family);
+    set("font-pixels", pixels);
+    set("font-width", width);
+    set("font-size", kMac ? size : size * 72 / 96);
+    set("line-height", lineHeight);
+    set("letter-spacing", 0.0);
+    set("baseline-shift", spacing / 2); // it puts all of the spacing above the text
+    // Its margin is cut to whole font pixels, and the terminal adds one of its own.
+    const double margin = 1 + 39 * profile["margin"].toDouble() + (1 - M_SQRT1_2) * radius;
+    set("window-padding", (std::floor(margin / zoom) + 1) * zoom);
+    set("cursor-blink", profile["blinkingCursor"].toBool());
+    set("cursor-style", "block");
+    set("background-opacity", 0.7 + 0.3 * profile["windowOpacity"].toDouble(1));
+    if (settings["useCustomCommand"].toBool() && !settings["customCommand"].toString().isEmpty())
+        set("command", settings["customCommand"].toString());
+    flush();
+    load();
+    if (ok) *ok = true;
+    return tr("Copied your cool-retro-term settings as the look \"My CRT\"");
+}
+
 QString Config::importLook(const QUrl &url)
 {
     QFile f(url.isLocalFile() ? url.toLocalFile() : url.toString());
@@ -740,18 +882,8 @@ QString Config::importLook(const QUrl &url)
     QHash<QString, QVariant> v;
     const QJsonObject o = QJsonDocument::fromJson(data).object();
     if (!o.isEmpty()) {
-        static const QHash<QString, QString> map = {{"ambientLight", "ambient"}, {"bloom", "bloom"}, {"brightness", "brightness"},
-            {"burnIn", "persistence"}, {"contrast", "contrast"}, {"flickering", "flicker"}, {"glowingLine", "glow-line"},
-            {"horizontalSync", "horizontal-sync"}, {"jitter", "jitter"}, {"rgbShift", "rgb-shift"},
-            {"saturationColor", "saturation"}, {"staticNoise", "noise"}};
-        for (auto it = map.cbegin(); it != map.cend(); ++it)
-            if (o.contains(it.key())) v.insert(it.value(), qBound(0.0, o[it.key()].toDouble(), 1.0));
-        if (!o.contains("fontColor")) return {};
-        v.insert("phosphor", 1 - qBound(0.0, o["chromaColor"].toDouble(), 1.0));
-        v.insert("text-color", o["fontColor"].toString());
-        v.insert("screen-color", o["backgroundColor"].toString());
-        const int raster = o["rasterization"].toInt();
-        v.insert("scanlines", raster >= 1 && raster <= 3 ? 1.0 : 0.0);
+        v = fromCrtProfile(o);
+        if (v.isEmpty()) return {};
         if (o.contains("name")) title = o["name"].toString();
     } else {
         for (const QByteArray &raw : data.split('\n')) {
