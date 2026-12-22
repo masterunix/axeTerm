@@ -193,7 +193,14 @@ private slots:
         file(".bashrc", "PS1='$ '\n");
         auto *t = open(shell);
         QSignalSpy done(t, &TerminalView::commandFinished);
-        QTest::qWait(1200);
+        // Typing before the line editor is up loses characters: wait for quiet.
+        QString seen;
+        for (int calm = 0, turns = 0; calm < 6 && turns < 40; ++turns) {
+            QTest::qWait(150);
+            const QString now = t->screenText();
+            calm = now == seen && turns > 6 ? calm + 1 : 0;
+            seen = now;
+        }
         t->sendBytes("echo out-one; echo out-two; sh -c 'exit 3'\r");
         if (!QTest::qWaitFor([&] { return done.count() == 1; }, 8000)) qWarning().noquote() << "screen:\n" + t->screenText();
         QCOMPARE(done.count(), 1);
@@ -292,6 +299,66 @@ private slots:
     {
         Config c(file("cfg3", "look = nope\nfont-size = big\nwhat = 1\nkeybind = ctrl+blah=copy\n"));
         QCOMPARE(c.errors().size(), 4);
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void ownLooks()
+    {
+        QTemporaryDir d;
+        const QString p = d.filePath("config");
+        { QFile f(p); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("look = amber\n# mine\n"); }
+        {
+            Config c(p);
+            c.set("bloom", 0.33);
+            c.set("text-color", "#12ab34");
+            QCOMPARE(c.color("text"), QColor("#12ab34"));
+            QCOMPARE(c.saveLook("My Look!"), QString("my-look"));
+            QCOMPARE(c.value("look").toString(), QString("my-look"));
+            c.applyLook("boring");
+            QCOMPARE(c.value("bloom").toDouble(), 0.5);
+            c.applyLook("my-look");
+            QCOMPARE(c.value("bloom").toDouble(), 0.33);
+            QCOMPARE(c.color("text"), QColor("#12ab34"));
+            QVERIFY(c.errors().isEmpty());
+            c.set("bloom", 0.9);
+            QVERIFY(c.isSet("bloom"));
+            c.unset("bloom");
+            QVERIFY(!c.isSet("bloom"));
+            QCOMPARE(c.value("bloom").toDouble(), 0.33);
+            // Nothing outside the looks folder can be named.
+            QCOMPARE(c.saveLook("../../x"), QString("x"));
+            QVERIFY(QFile::exists(d.filePath("looks/x.look")));
+        }
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void paletteEntries()
+    {
+        const QString p = file("cfg5", "look = boring\npalette = 1=#111111\npalette = 12=#121212\n");
+        {
+            Config c(p);
+            c.setPalette(1, QColor("#aa0000"));
+            QCOMPARE(c.color("1"), QColor("#aa0000"));
+            c.reload();
+            QCOMPARE(c.color("1"), QColor("#aa0000"));
+            QCOMPARE(c.color("12"), QColor("#121212"));
+        }
+        QFile f(p);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("look = boring\npalette = 1=#aa0000\npalette = 12=#121212\n"));
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void importsCrtProfiles()
+    {
+        QTemporaryDir d;
+        const QString json = file("My Tube.json", "{\"fontColor\":\"#ff00aa\",\"backgroundColor\":\"#001100\",\"bloom\":0.4,\"chromaColor\":0.25,\"glowingLine\":0.3,\"staticNoise\":0.2,\"rasterization\":1,\"screenCurvature\":0.9}");
+        {
+            Config c(d.filePath("config"));
+            QCOMPARE(c.importLook(QUrl::fromLocalFile(json)), QString("my-tube"));
+            QCOMPARE(c.color("text"), QColor("#ff00aa"));
+            QCOMPARE(c.value("phosphor").toDouble(), 0.75);
+            QCOMPARE(c.value("scanlines").toDouble(), 1.0);
+            QCOMPARE(c.value("glow-line").toDouble(), 0.3);
+            QCOMPARE(c.importLook(QUrl::fromLocalFile(file("junk.json", "hello"))), QString());
+        }
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
     }
     void everyLookHasColors()

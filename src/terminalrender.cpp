@@ -296,6 +296,7 @@ static double luma(const GhosttyColorRgb &c) { return (0.2126 * c.r + 0.7152 * c
 // axis by brightness, and keep text far enough from what it sits on.
 QColor TerminalView::phosphor(const GhosttyColorRgb &c, bool text, double against) const
 {
+    if (const Tint &tint = Config::instance()->tint(); tint.on) return tint.map(QColor(c.r, c.g, c.b));
     const GhosttyColorRgb &bg = m_colors.background, &fg = m_colors.foreground;
     double t = luma(bg) < 0.5 ? luma(c) : 1 - luma(c);
     if (text) {
@@ -403,7 +404,13 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         }
         if (ownBg && st.bg_color.tag == GHOSTTY_STYLE_COLOR_NONE) literalBg = true; // erased with a color
         QColor f, b;
-        if (m_phosphor > 0) {
+        if (Config::instance()->tint().on) {
+            // Cells still carry what the program asked for; the defaults do not.
+            b = ownBg ? phosphor(bg, false, 0) : q(col.background);
+            const bool plain = !styled || (st.fg_color.tag == GHOSTTY_STYLE_COLOR_NONE);
+            f = plain || (boldBright && st.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && (st.flags & GHOSTTY_STYLE_FLAG_BOLD)
+                          && st.fg_color.value.palette < 8) ? q(fg) : phosphor(fg, true, 0);
+        } else if (m_phosphor > 0) {
             b = literalBg ? phosphor(bg, false, 0) : q(bg);
             const GhosttyColorRgb shown{uint8_t(b.red()), uint8_t(b.green()), uint8_t(b.blue())};
             const double span = luma(col.foreground) - bgLuma;
@@ -475,7 +482,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         for (const Span &s : std::as_const(m_linkSpans)) link |= s.row == y && x >= s.x0 && x <= s.x1;
         if (ul || link) {
             QColor c = f;
-            if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB) c = m_phosphor > 0 ? phosphor(st.underline_color.value.rgb, true, 0) : q(st.underline_color.value.rgb);
+            if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB) c = m_phosphor > 0 || Config::instance()->tint().on ? phosphor(st.underline_color.value.rgb, true, 0) : q(st.underline_color.value.rgb);
             else if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE) c = q(col.palette[st.underline_color.value.palette]);
             if (ul == 3 && !link) quad(row.front, lx, qMin(uy - 1, top + ch - m_font->undercurl().h), m_font->undercurl(), c);
             else if (ul == 4 && !link) for (int i = 0; i < cw; i += 2 * t) rect(row.front, lx + i, uy, qMin(t, cw - i), t, c);
@@ -530,6 +537,14 @@ void TerminalView::updatePolish()
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
     m_colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLORS, &m_colors);
+    if (const Tint &tint = Config::instance()->tint(); tint.on) {
+        auto shade = [&](GhosttyColorRgb &c) {
+            const QColor o = tint.map(QColor(c.r, c.g, c.b));
+            c = {uint8_t(o.red()), uint8_t(o.green()), uint8_t(o.blue())};
+        };
+        for (auto *c : {&m_colors.background, &m_colors.foreground, &m_colors.cursor}) shade(*c);
+        for (auto &c : m_colors.palette) shade(c);
+    }
     auto cur = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur);
     m_cursor = cur;

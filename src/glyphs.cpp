@@ -44,7 +44,7 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
     const double natural = raw.ascent() + raw.descent();
     m_cw = qMax(2, int(std::lround(advance + key.letterSpacing)));
     m_ch = qMax(4, int(std::lround(natural * key.lineHeight)));
-    m_baseline = int(std::lround((m_ch - natural) / 2 + raw.ascent()));
+    m_baseline = int(std::ceil(raw.ascent())) + int(std::lround((m_ch - natural) / 2));
     m_thick = qMax(1, int(std::lround(key.pixelSize / 14)));
     m_underline = qMin(m_ch - m_thick, m_baseline + qMax(m_thick + 1, int(std::lround(raw.descent() * 0.45))));
     m_image = QImage(1024, 512, QImage::Format_RGBA8888_Premultiplied);

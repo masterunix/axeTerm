@@ -2,7 +2,8 @@
 # The settings window edits this same file, one line at a time, and keeps
 # your comments. Every option is described in docs/configuration.md.
 
-# Looks: ibm-3278, neon-cyan, ghost, plasma, boring, e-ink, amber, midnight, plain
+# Looks: ibm-3278, neon-cyan, ghost, plasma, boring, e-ink, amber, green, deep-blue, midnight, plain,
+# or one you saved in the settings.
 look = ibm-3278
 
 # Keep the look's effects but use other colors. Accepts bundled themes, Ghostty

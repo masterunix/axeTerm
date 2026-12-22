@@ -7,8 +7,9 @@ A modern terminal for Linux and macOS with a phosphor glow: the practical looks 
 [Ghostty](https://github.com/ghostty-org/ghostty), and the conveniences of [iTerm2](https://iterm2.com).
 Flat and sharp. No bezel, no curvature.
 
-- **Looks:** IBM 3278 Reborn, Neon Cyan, Ghost Terminal, Plasma, Boring, E-Ink, Amber, Midnight, Plain. Single-color
-  looks recolor the text itself, so it stays crisp and readable whatever colors a program picks.
+- **Looks:** cool-retro-term's IBM 3278 Reborn, Neon Cyan, Ghost Terminal, Plasma, Boring, E-Ink, Amber, Green and Deep Blue
+  with the same glow, afterglow, noise and falling line, checked against the original pixel by pixel.
+- **Make your own:** pick any color, tune every effect, save it as a look, or import a cool-retro-term profile.
 - **Tabs on any edge.** Vertical tabs are a slim rail that opens on hover without reflowing your text. Drag to reorder,
   double-click to rename; tabs show running commands, failures and new output.
 - **Split panes** with zoom, directional focus and typing into all of them at once.
@@ -21,7 +22,7 @@ Flat and sharp. No bezel, no curvature.
 
 ## Build
 
-Needs CMake, a C++20 compiler, Qt 6.7 or later (Quick, Shader Tools) and [Zig 0.17](https://ziglang.org/download/).
+Needs CMake, a C++20 compiler, Qt 6.7 or later (Quick, Shader Tools, Qt 5 Compat) and [Zig 0.17](https://ziglang.org/download/).
 
 ```sh
 scripts/build-core.sh                 # Ghostty's core, once; takes several minutes

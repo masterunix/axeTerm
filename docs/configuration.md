@@ -5,17 +5,30 @@ Mistakes are reported in the window and at the top of the settings panel.
 
 ## Looks and effects
 
-| Option | Default | |
-|---|---|---|
-| `look` | `ibm-3278` | `ibm-3278` `neon-cyan` `ghost` `plasma` `boring` `e-ink` `amber` `midnight` `plain` |
-| `theme` | `auto` | `auto` uses the look's colors. Or a bundled, Ghostty or iTerm2 theme, or a path |
-| `effects` | `true` | Master switch |
-| `effects-fps` | `30` | Frame rate of animated effects. Nothing is drawn while a look is still |
-| `phosphor` | by look | 0 to 1: how far all colors are pulled towards the look's single color |
-| `bloom` `persistence` `scanlines` `noise` `glow-line` `flicker` `rgb-shift` `vignette` | by look | 0 to 1 |
+The built-in looks are cool-retro-term's profiles, value for value and measured against it, without the curvature and the
+bezel. All scales are the same as in cool-retro-term, so its numbers can be copied.
 
-`background`, `foreground`, `cursor-color`, `cursor-text`, `selection-background`, `selection-foreground` and
-`palette = 0=#112233` override single colors. Put your own themes in `~/.config/itcrt/themes`.
+| Option | |
+|---|---|
+| `look` | `ibm-3278` (default) `neon-cyan` `ghost` `plasma` `boring` `e-ink` `amber` `green` `deep-blue` `midnight` `plain`, or one of yours |
+| `text-color` `screen-color` | The two colors a look is made of, as `#rrggbb` |
+| `phosphor` | 1 turns everything into the text color, 0 lets the colors programs use show through |
+| `contrast` `saturation` `brightness` | 0 to 1; brightness is neutral at 0.5 |
+| `bloom` `glow-radius` | Glow, and how far it reaches (0 to 100, normally 40) |
+| `ambient` | Room light on the glass |
+| `persistence` | Afterglow |
+| `glow-line` `glow-line-speed` `glow-line-size` | The band of light moving down: strength, speed (1 is normal) and height |
+| `scanlines` `scanline-size` | Strength, and thickness in pixels |
+| `noise` `flicker` `jitter` `horizontal-sync` `rgb-shift` `vignette` | 0 to 1 |
+| `theme` | `auto` uses the look's colors. Or a bundled, Ghostty or iTerm2 theme, or a path |
+| `effects` `effects-fps` | Master switch, and the frame rate of moving effects (30). A look without any draws nothing while idle |
+
+**Make your own:** change anything in the settings panel, type a name and press Save. Values can be dragged or typed, and ↺
+puts a single one back. Looks are small text files in `~/.config/itcrt/looks`, easy to share. Import reads them, and profiles
+exported from cool-retro-term.
+
+With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `selection-background`, `selection-foreground` and
+`palette = 0=#112233` override single colors; `palette` works for looks too. Put your own themes in `~/.config/itcrt/themes`.
 
 ## Text and cursor
 

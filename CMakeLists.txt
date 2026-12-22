@@ -42,6 +42,9 @@ qt_add_shaders(itcrtcore shaders PREFIX "/itcrt" GLSL "300es,330" HLSL 50 MSL 12
 file(GLOB ui RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS ui/*.qml)
 qt_add_resources(itcrtcore ui PREFIX "/itcrt" FILES ${ui})
 
+set_source_files_properties(app/qml/images/allNoise512.png PROPERTIES QT_RESOURCE_ALIAS noise.png)
+qt_add_resources(itcrtcore noise PREFIX "/itcrt" FILES app/qml/images/allNoise512.png)
+
 set(font_dir app/qml/fonts)
 set(fonts
     ${font_dir}/jetbrains-mono/JetBrainsMonoNerdFontMono-Regular.ttf

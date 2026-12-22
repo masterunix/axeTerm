@@ -1,6 +1,13 @@
 #version 440
-// The flat-panel subset of cool-retro-term's screen effects.
-// GPL-3.0-or-later; noise and glow line after Filippo Scognamiglio's shaders.
+// cool-retro-term's screen, without the curvature and the bezel.
+// Ported from its terminal_static, terminal_dynamic and terminal_frame shaders,
+// (c) 2013-2025 Filippo Scognamiglio, GPL-3.0-or-later.
+//
+// The original draws white on black, adds its effects, and maps the result to
+// background + light * (font - background) at the end. Here the text already
+// has its final colors. That mapping is linear, so an effect that adds k there
+// adds k * (beam - ground) here, where beam is what white maps to, and the
+// outcome is the same.
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -8,64 +15,101 @@ layout(std140, binding = 0) uniform buf {
     float qt_Opacity;
     float time;
     float bloom;
-    float persistence;
+    float brightness;
+    float burnIn;
+    float burnInTime;
+    float burnInLastUpdate;
     float scanlines;
-    float noise;
+    float scanSize;
+    float staticNoise;
     float glowLine;
     float flicker;
+    float jitter;
+    float horizontalSync;
     float rgbShift;
+    float ambient;
     float vignette;
-    float light;
-    float scanSize;
+    float lineSpeed;
+    float lineSize;
+    vec2 logicalSize;
     vec2 pixels;
+    vec2 noiseScale;
     vec4 ground;
+    vec4 beam;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D glow;
 layout(binding = 3) uniform sampler2D trail;
-layout(binding = 4) uniform sampler2D halo;
+layout(binding = 4) uniform sampler2D noiseSource;
 
-float hash(vec2 p) {
-    vec3 q = fract(vec3(p.xyx) * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
-}
+float rand2(vec2 v) { return fract(sin(dot(v, vec2(12.9898, 78.233))) * 43758.5453); }
+
+// Everything a pixel adds to the background.
+vec3 light(sampler2D s, vec2 at) { vec4 c = texture(s, at); return c.rgb - ground.rgb * c.a; }
 
 void main() {
-    vec4 base = texture(source, uv);
-    vec3 c = base.rgb;
+    vec3 span = beam.rgb - ground.rgb;
+    vec3 way = mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), span)); // paper-like looks run downwards
+    float reach = length(vec2(0.5) - uv);
+    vec4 roll = texture(noiseSource, vec2(fract(time / 2.048), fract(time / 1048.576)));
+
+    vec2 at = uv;
+    float syncStrength = mix(0.05, 0.35, horizontalSync);
+    float slip = syncStrength - roll.r;
+    slip = step(0.0, slip) * slip * syncStrength * horizontalSync;
+    at.x += sin((uv.y + time) * mix(4.0, 40.0, roll.g)) * slip;
+
+    vec4 grain = texture(noiseSource, noiseScale * at + vec2(fract(time / 0.051), fract(time / 0.237)));
+    vec2 txt = at + (grain.ba - vec2(0.5)) * vec2(0.007, 0.002) * jitter * jitter;
+
+    // terminal_static: color fringe, bloom, brightness, a trace of fixed dither
+    float alpha = texture(source, txt).a;
+    vec3 c = light(source, txt);
     if (rgbShift > 0.0) {
-        vec2 d = vec2(rgbShift * 2.0 / pixels.x, 0.0);
-        c.r = mix(c.r, texture(source, uv + d).r, 0.7);
-        c.b = mix(c.b, texture(source, uv - d).b, 0.7);
-    }
-    if (persistence > 0.0) {
-        vec3 t = texture(trail, uv).rgb;
-        c = mix(max(c, mix(c, t, 0.75)), min(c, mix(c, t, 0.55)), light);
+        vec3 r = light(source, txt + vec2(rgbShift, 0.0)), l = light(source, txt - vec2(rgbShift, 0.0));
+        c.r = l.r * 0.10 + r.r * 0.30 + c.r * 0.60;
+        c.g = l.g * 0.20 + r.g * 0.20 + c.g * 0.60;
+        c.b = l.b * 0.30 + r.b * 0.10 + c.b * 0.60;
     }
     if (bloom > 0.0) {
-        // Only what stands out from the background glows, so black stays black.
-        vec3 g = max(texture(glow, uv).rgb * 0.6 + texture(halo, uv).rgb * 0.7 - ground.rgb * 1.3, 0.0);
-        // Large bright areas would drown dark text on them; hold those back.
-        float full = max(g.r, max(g.g, g.b));
-        float own = max(c.r, max(c.g, c.b));
-        c += g * bloom * (1.0 - own) * (1.0 - 0.85 * smoothstep(0.2, 1.1, full));
+        vec3 g = light(glow, txt) * way * bloom * texture(glow, txt).a;
+        c += clamp(g, vec3(0.0), abs(span) * 0.5) * way;
     }
+    c *= brightness;
+    // No brighter than full power, no darker than off.
+    float full = 1.0 + bloom;
+    c = clamp(c * way + abs(span) * (rand2(uv) - 0.5) * 0.025 * full, vec3(0.0), abs(span) * full) * way;
+
+    // terminal_dynamic: noise, the falling line, afterglow, scanlines
+    float add = 0.0001 + grain.a * staticNoise * (1.0 - reach * 1.3);
+    float height = logicalSize.y;
+    add += fract(smoothstep(-lineSize, 0.0, at.y * height - (height + lineSize) * fract(time * 0.15 * lineSpeed))) * glowLine;
+    float glassAlpha = 0.3 * ambient;
+    add *= 1.0 - glassAlpha;
+
+    if (burnIn > 0.0) {
+        vec4 old = texture(trail, uv);
+        float fade = clamp((time - burnInLastUpdate) * burnInTime, 0.0, 1.0);
+        vec3 lag = 0.65 * ((old.rgb - ground.rgb) * way - abs(span) * fade) * (1.0 - old.a);
+        c = max(c * way, lag) * way;
+    }
+    c += span * add;
     if (scanlines > 0.0) {
-        float w = 0.5 + 0.5 * cos(6.2831853 * uv.y * pixels.y / scanSize);
-        c *= 1.0 - scanlines * 0.55 * w;
+        float t = dot(c, span) / max(dot(span, span), 0.0001);
+        float mask = 1.0 - abs(fract(uv.y * pixels.y / scanSize) * 2.0 - 1.0);
+        c *= mix(1.0, mix(0.7 + 0.1 * t, 1.3 - 0.2 * t, mask), scanlines);
     }
-    if (glowLine > 0.0) {
-        float y = fract(uv.y - time * 0.12);
-        c += ground.a * glowLine * 0.10 * smoothstep(0.75, 1.0, y) * (vec3(0.15) + c);
-    }
-    if (flicker > 0.0) c *= 1.0 - flicker * 0.10 * hash(vec2(floor(time * 24.0), 7.0));
-    if (vignette > 0.0) {
+
+    vec3 color = ground.rgb * alpha + c;
+    color *= 1.0 + (roll.g - 0.5) * flicker;
+
+    // terminal_frame: room light on the glass
+    float glass = clamp(ambient * sqrt(max(uv.x * (1.0 - uv.y) * uv.y * (1.0 - uv.x) * 25.0, 0.0)), 0.0, 1.0);
+    color = mix(color, vec3(glass) * alpha, glassAlpha);
+
+    if (vignette > 0.0) { // ours
         vec2 v = uv * (1.0 - uv);
-        c *= mix(1.0, clamp(pow(v.x * v.y * 16.0, 0.25), 0.0, 1.0), vignette);
+        color *= mix(1.0, clamp(pow(v.x * v.y * 16.0, 0.25), 0.0, 1.0), vignette);
     }
-    // Always a trace of dither: it hides banding in the glow.
-    float n = hash(floor(uv * pixels) + fract(time) * 641.0) - 0.5;
-    c += n * (noise * 0.22 + 0.004) * base.a;
-    fragColor = vec4(clamp(c, 0.0, 1.0) * 1.0, base.a) * qt_Opacity;
+    fragColor = vec4(clamp(color, 0.0, 1.0), alpha) * qt_Opacity;
 }

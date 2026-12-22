@@ -1,6 +1,7 @@
 // itCRT - settings drawer. Everything here edits the config file. GPL-3.0-or-later.
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import ItCRT
 
 Rectangle {
@@ -8,6 +9,8 @@ Rectangle {
     required property var win
     property bool open: false
     readonly property var o: Config.opts
+    property int revision: 0 // bumped whenever the configuration changed
+    Connections { target: Config; function onChanged() { ++panel.revision } }
     readonly property color ink: Config.foreground
     readonly property color accent: Config.accent
     width: Math.min(400, parent.width - 40)
@@ -21,6 +24,14 @@ Rectangle {
     MouseArea { anchors.fill: parent; onWheel: {} }
     Keys.onEscapePressed: hide()
     function show() { open = true; forceActiveFocus() }
+    // A chosen theme brings its own colors, so picking one here ends it.
+    function colorize(key, c) { if (panel.o.theme !== "auto") Config.set("theme", "auto"); Config.set(key, String(c)) }
+    FileDialog {
+        id: importDialog
+        title: "Import a look or a cool-retro-term profile"
+        nameFilters: ["Looks and profiles (*.look *.json)", "All files (*)"]
+        onAccepted: if (!Config.importLook(selectedFile)) panel.win.say("That file is not a look or a cool-retro-term profile")
+    }
     function hide() { if (open) { open = false; win.refocus() } }
 
     component Label: Text {
@@ -46,14 +57,40 @@ Rectangle {
         property real from: 0
         property real to: 1
         property int digits: 2
-        Label {
+        readonly property bool changed: { panel.revision; return Config.isSet(key) }
+        TextInput { // type an exact value
+            id: number
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            text: Number(panel.o[amount.prop]).toFixed(amount.digits)
-            opacity: 0.6
+            width: 42
+            horizontalAlignment: TextInput.AlignRight
+            color: amount.changed ? panel.accent : panel.ink
+            opacity: activeFocus ? 1 : 0.7
+            selectByMouse: true
+            selectionColor: panel.accent
+            font { family: panel.o.fontFamily; pixelSize: 12 }
+            readonly property string shown: Number(panel.o[amount.prop]).toFixed(amount.digits)
+            text: shown
+            onShownChanged: if (!activeFocus) text = shown
+            function done() {
+                const n = Number(text.replace(",", "."))
+                if (text.trim() !== "" && !isNaN(n) && n !== Number(shown))
+                    Config.set(amount.key, Math.max(amount.from, Math.min(amount.to, amount.digits ? n : Math.round(n))))
+                text = Qt.binding(() => shown)
+            }
+            onActiveFocusChanged: activeFocus ? selectAll() : done()
+            Keys.onReturnPressed: panel.forceActiveFocus()
+            Keys.onEscapePressed: { text = shown; panel.forceActiveFocus() }
+        }
+        Label { // back to the look's value
+            visible: amount.changed
+            anchors { right: number.left; rightMargin: 2; verticalCenter: parent.verticalCenter }
+            text: "↺"
+            opacity: back.containsMouse ? 1 : 0.5
+            MouseArea { id: back; anchors { fill: parent; margins: -4 } hoverEnabled: true; onClicked: Config.unset(amount.key) }
         }
         Slider {
             id: slider
-            x: 150; width: parent.width - 200
+            x: 140; width: parent.width - 204
             anchors.verticalCenter: parent.verticalCenter
             from: amount.from; to: amount.to
             stepSize: amount.digits === 0 ? 1 : amount.digits === 1 ? 0.5 : 0.01
@@ -73,6 +110,27 @@ Rectangle {
                 color: slider.pressed ? panel.ink : panel.accent
             }
         }
+    }
+    component Swatch: Rectangle {
+        id: swatch
+        property string which
+        property string title
+        signal picked(color c)
+        readonly property color now: { panel.revision; return Config.color(which) }
+        radius: 6
+        color: now
+        border { width: 1; color: Qt.alpha(panel.ink, area.containsMouse ? 0.9 : 0.3) }
+        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: panel.win.pickColor(swatch.title, swatch.now, c => swatch.picked(c)) }
+    }
+    component Button: Rectangle {
+        id: button
+        property string text
+        signal clicked()
+        height: 30; radius: 7
+        width: buttonText.implicitWidth + 24
+        color: Qt.alpha(panel.ink, buttonArea.containsMouse ? 0.18 : 0.09)
+        Label { id: buttonText; anchors.centerIn: parent; text: button.text; font.pixelSize: 12 }
+        MouseArea { id: buttonArea; anchors.fill: parent; hoverEnabled: true; onClicked: button.clicked() }
     }
     component Toggle: Row2 {
         id: toggle
@@ -168,11 +226,11 @@ Rectangle {
             Grid {
                 columns: 3; spacing: 8
                 Repeater {
-                    model: Config.looks()
+                    model: { panel.revision; return Config.looks() }
                     Rectangle {
                         id: card
                         required property var modelData
-                        readonly property var swatch: Config.themeSwatch(modelData.name)
+                        readonly property var swatch: { panel.revision; return Config.themeSwatch(modelData.name) }
                         readonly property bool on: panel.o.look === modelData.name
                         width: (column.width - 16) / 3; height: 62; radius: 8
                         color: swatch[0]
@@ -189,10 +247,78 @@ Rectangle {
                             spacing: 3
                             Repeater { model: card.swatch.slice(2); Rectangle { required property color modelData; width: 9; height: 4; radius: 2; color: modelData } }
                         }
-                        MouseArea { anchors.fill: parent; onClicked: Config.applyLook(card.modelData.name) }
+                        MouseArea { id: cardArea; anchors.fill: parent; hoverEnabled: true; onClicked: Config.applyLook(card.modelData.name) }
+                        Text { // your own can go (to the trash)
+                            visible: card.modelData.own && (cardArea.containsMouse || gone.containsMouse)
+                            anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+                            text: "✕"; color: card.swatch[1]; font.pixelSize: 11
+                            MouseArea { id: gone; anchors { fill: parent; margins: -5 } hoverEnabled: true
+                                onClicked: { const n = card.modelData.name; panel.win.ask("Delete the look \"" + card.modelData.title + "\"?", "It goes to the trash.", "Delete", () => Config.deleteLook(n)) } }
+                        }
                     }
                 }
             }
+
+            Item { width: 1; height: 8 }
+            Row {
+                spacing: 8
+                Rectangle {
+                    width: column.width - save.width - load.width - 16; height: 30; radius: 7
+                    color: Qt.alpha(panel.ink, 0.06)
+                    TextInput {
+                        id: lookName
+                        anchors { fill: parent; leftMargin: 10; rightMargin: 6 }
+                        verticalAlignment: TextInput.AlignVCenter
+                        clip: true
+                        color: panel.ink
+                        font { family: panel.o.fontFamily; pixelSize: 12 }
+                        Keys.onReturnPressed: save.clicked()
+                        Keys.onEscapePressed: panel.forceActiveFocus()
+                        Label { visible: !lookName.text; anchors.verticalCenter: parent.verticalCenter; text: "Name for this look"; opacity: 0.4; font.pixelSize: 12 }
+                    }
+                }
+                Button {
+                    id: save
+                    text: "Save"
+                    onClicked: {
+                        if (!lookName.text.trim()) { lookName.forceActiveFocus(); return }
+                        if (Config.saveLook(lookName.text)) { lookName.text = ""; panel.forceActiveFocus() }
+                    }
+                }
+                Button { id: load; text: "Import"; onClicked: importDialog.open() }
+            }
+
+            Heading { text: "Colors" }
+            Row2 {
+                text: "Text"
+                Swatch { anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 60; height: 24; which: "text"; title: "Text color"; onPicked: c => panel.colorize("text-color", c) }
+            }
+            Row2 {
+                text: "Screen"
+                Swatch { anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 60; height: 24; which: "screen"; title: "Screen color"; onPicked: c => panel.colorize("screen-color", c) }
+            }
+            Label { text: "Colors programs use"; topPadding: 8; bottomPadding: 6 }
+            Grid {
+                columns: 8; spacing: 5
+                Repeater {
+                    model: 16
+                    Swatch {
+                        required property int index
+                        width: (column.width - 35) / 8; height: 24
+                        which: String(index)
+                        title: (index > 7 ? "Bright " : "") + ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"][index % 8]
+                        onPicked: c => Config.setPalette(index, c)
+                    }
+                }
+            }
+            Label {
+                visible: panel.o.theme === "auto" && panel.o.phosphor > 0.95
+                topPadding: 6; width: column.width; wrapMode: Text.Wrap; opacity: 0.6; font.pixelSize: 11
+                text: "This look uses one color. Lower \"Single color\" to let these show."
+            }
+            Amount { text: "Single color"; key: "phosphor"; prop: "phosphor" }
+            Amount { text: "Contrast"; key: "contrast"; prop: "contrast" }
+            Amount { text: "Saturation"; key: "saturation"; prop: "saturation" }
 
             Heading { text: "Effects" }
             Toggle { text: "Effects"; key: "effects"; prop: "effects" }
@@ -200,15 +326,22 @@ Rectangle {
                 width: parent.width
                 opacity: panel.o.effects ? 1 : 0.4
                 Amount { text: "Glow"; key: "bloom"; prop: "bloom" }
+                Amount { text: "Glow size"; key: "glow-radius"; prop: "glowRadius"; to: 100; digits: 0 }
+                Amount { text: "Brightness"; key: "brightness"; prop: "brightness" }
+                Amount { text: "Room light"; key: "ambient"; prop: "ambient" }
                 Amount { text: "Afterglow"; key: "persistence"; prop: "persistence" }
+                Amount { text: "Moving line"; key: "glow-line"; prop: "glowLine" }
+                Amount { text: "Line speed"; key: "glow-line-speed"; prop: "glowLineSpeed"; to: 5 }
+                Amount { text: "Line height"; key: "glow-line-size"; prop: "glowLineSize"; from: 4; to: 600; digits: 0 }
                 Amount { text: "Scanlines"; key: "scanlines"; prop: "scanlines" }
+                Amount { text: "Scanline size"; key: "scanline-size"; prop: "scanlineSize"; from: 2; to: 12; digits: 1 }
                 Amount { text: "Noise"; key: "noise"; prop: "noise" }
-                Amount { text: "Sweep line"; key: "glow-line"; prop: "glowLine" }
                 Amount { text: "Flicker"; key: "flicker"; prop: "flicker" }
+                Amount { text: "Jitter"; key: "jitter"; prop: "jitter" }
+                Amount { text: "Horizontal sync"; key: "horizontal-sync"; prop: "horizontalSync" }
                 Amount { text: "Color fringe"; key: "rgb-shift"; prop: "rgbShift" }
                 Amount { text: "Vignette"; key: "vignette"; prop: "vignette" }
             }
-            Amount { text: "Single color"; key: "phosphor"; prop: "phosphor" }
 
             Heading { text: "Text" }
             Picker {
@@ -216,10 +349,11 @@ Rectangle {
                 onPicked: name => Config.set("font-family", name)
             }
             Amount { text: "Size"; key: "font-size"; prop: "fontSize"; from: 7; to: 32; digits: 1 }
+            Amount { text: "Letter spacing"; key: "letter-spacing"; prop: "letterSpacing"; from: -3; to: 8; digits: 1 }
             Amount { text: "Line height"; key: "line-height"; prop: "lineHeight"; from: 0.8; to: 1.8 }
             Toggle { text: "Ligatures"; key: "ligatures"; prop: "ligatures" }
 
-            Heading { text: "Colors" }
+            Heading { text: "Color theme" }
             Picker {
                 entries: ["auto"].concat(Config.themes()); value: panel.o.theme
                 onPicked: name => Config.set("theme", name)

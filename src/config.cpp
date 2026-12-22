@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QRegularExpression>
@@ -62,39 +64,63 @@ const QList<Def> &defs()
         {"unfocused-split-opacity", 0.7},
         {"look", QStringLiteral("ibm-3278")},
         {"phosphor", 0.0},
+        {"text-color", QString()},   // empty: the look's
+        {"screen-color", QString()},
         {"effects", true},
         {"effects-fps", 30},
+        // The scales are cool-retro-term's, so its values can be used as they are.
+        {"brightness", 0.5},
+        {"contrast", 1.0},
+        {"saturation", 0.0},
         {"bloom", 0.0},
         {"persistence", 0.0},
         {"scanlines", 0.0},
         {"noise", 0.0},
         {"glow-line", 0.0},
         {"flicker", 0.0},
+        {"jitter", 0.0},
+        {"horizontal-sync", 0.0},
         {"rgb-shift", 0.0},
+        {"ambient", 0.0},
         {"vignette", 0.0},
+        {"glow-radius", 40.0},
+        {"glow-line-speed", 1.0},
+        {"glow-line-size", 120.0},
+        {"scanline-size", 3.0},
     };
     return d;
 }
 
-// Flat, practical looks after cool-retro-term's modern profiles. The colors of
-// each one live in resources/themes under the same name.
-struct Look { const char *name; const char *title; QList<QPair<const char *, QVariant>> values; };
-
-const QList<Look> &lookTable()
+// Everything that makes a look; the rest of the options are left alone by one.
+const QStringList &lookKeys()
 {
-    static const QList<Look> p = {
-        {"ibm-3278", "IBM 3278 Reborn", {{"phosphor", 1.0}, {"bloom", .22}, {"persistence", .35}}},
-        {"neon-cyan", "Neon Cyan", {{"bloom", .60}, {"persistence", .10}, {"glow-line", .12}, {"noise", .03}}},
-        {"ghost", "Ghost Terminal", {{"phosphor", .85}, {"bloom", .28}, {"persistence", .18}, {"noise", .03}}},
-        {"plasma", "Plasma", {{"bloom", .70}, {"persistence", .10}, {"glow-line", .12}, {"rgb-shift", .15}, {"noise", .03}}},
-        {"boring", "Boring", {{"bloom", .18}}},
-        {"e-ink", "E-Ink", {{"phosphor", 1.0}, {"persistence", .45}}},
-        {"amber", "Amber", {{"phosphor", 1.0}, {"bloom", .45}, {"persistence", .30}, {"scanlines", .12}}},
-        {"midnight", "Midnight", {{"bloom", .25}, {"persistence", .10}, {"vignette", .15}}},
-        {"plain", "Plain (no effects)", {}},
-    };
-    return p;
+    static const QStringList k = {"theme", "phosphor", "text-color", "screen-color", "contrast", "saturation", "brightness",
+        "bloom", "glow-radius", "persistence", "scanlines", "scanline-size", "noise", "glow-line", "glow-line-speed",
+        "glow-line-size", "flicker", "jitter", "horizontal-sync", "rgb-shift", "ambient", "vignette"};
+    return k;
 }
+
+// cool-retro-term's own profiles, value for value, minus curvature and bezel.
+QList<Look> builtinLooks()
+{
+    using S = QString;
+    return {
+        {"ibm-3278", "IBM 3278 Reborn", {{"text-color", S("#3cff7a")}, {"screen-color", S("#000000")}, {"phosphor", 1.0}, {"bloom", 0.2}, {"brightness", 0.5}, {"persistence", 0.5}, {"contrast", 0.8}, {"ambient", 0.2}}},
+        {"neon-cyan", "Neon Cyan", {{"text-color", S("#52f7ff")}, {"screen-color", S("#001018")}, {"bloom", 0.6}, {"brightness", 0.6}, {"persistence", 0.1}, {"contrast", 0.9}, {"saturation", 0.6}, {"ambient", 0.1}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.1}}},
+        {"ghost", "Ghost Terminal", {{"text-color", S("#a6b3c0")}, {"screen-color", S("#0b1014")}, {"phosphor", 1.0}, {"bloom", 0.3}, {"brightness", 0.6}, {"persistence", 0.2}, {"contrast", 0.5}, {"ambient", 0.3}, {"glow-line", 0.1}, {"noise", 0.1}}},
+        {"plasma", "Plasma", {{"text-color", S("#ff9bd6")}, {"screen-color", S("#070014")}, {"bloom", 0.7}, {"brightness", 0.6}, {"persistence", 0.1}, {"contrast", 0.8}, {"saturation", 0.8}, {"ambient", 0.1}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.1}, {"rgb-shift", 0.1}}},
+        {"boring", "Boring", {{"text-color", S("#ffffff")}, {"screen-color", S("#000000")}, {"bloom", 0.5}, {"brightness", 0.5}, {"persistence", 0.05}, {"contrast", 0.8}, {"ambient", 0.1}, {"glow-line", 0.1}}},
+        {"e-ink", "E-Ink", {{"text-color", S("#101010")}, {"screen-color", S("#f2f2ec")}, {"phosphor", 1.0}, {"brightness", 1.0}, {"persistence", 0.6}, {"contrast", 0.5}, {"ambient", 0.6}}},
+        {"amber", "Default Amber", {{"text-color", S("#ff8100")}, {"screen-color", S("#000000")}, {"phosphor", 0.8}, {"bloom", 0.6}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"saturation", 0.2}, {"ambient", 0.3}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
+        {"green", "Monochrome Green", {{"text-color", S("#0ccc68")}, {"screen-color", S("#000000")}, {"phosphor", 1.0}, {"bloom", 0.5}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"ambient", 0.3}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
+        {"deep-blue", "Deep Blue", {{"text-color", S("#7fb4ff")}, {"screen-color", S("#000000")}, {"bloom", 0.6}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"saturation", 0.2}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
+        {"midnight", "Midnight", {{"theme", S("midnight")}, {"bloom", 0.3}, {"glow-line", 0.1}, {"persistence", 0.1}, {"ambient", 0.1}}},
+        {"plain", "Plain (no effects)", {{"theme", S("plain")}}},
+    };
+}
+
+// What programs see while a look colors the screen: its "cool-retro-term" scheme.
+Theme rawTheme();
 
 QStringList defaultBindings()
 {
@@ -205,6 +231,73 @@ void fillPalette(Theme &t)
 }
 } // namespace
 
+namespace {
+Theme rawTheme()
+{
+    static const char *ansi[16] = {"#000000", "#ff2b2b", "#1cac78", "#f8d568", "#2b6cc4", "#ff1dce", "#18a7b5", "#b3b3b3",
+                                   "#6a6a6a", "#fd5e53", "#a8e4a0", "#fefe22", "#9aceeb", "#fc74fd", "#eceabe", "#ffffff"};
+    Theme t;
+    fillPalette(t);
+    for (size_t i = 0; i < 16; ++i) t.palette[i] = QColor(ansi[i]);
+    t.background = Qt::black;
+    t.foreground = Qt::white;
+    return t;
+}
+}
+
+QColor Tint::map(const QColor &c) const
+{
+    const double in[3] = {c.redF(), c.greenF(), c.blueF()};
+    const double grey = 0.21 * in[0] + 0.72 * in[1] + 0.04 * in[2];
+    double out[3];
+    for (int i = 0; i < 3; ++i)
+        out[i] = background[i] * (1 - grey) + grey * font[i] * (1 - chroma) + in[i] * font[i] * chroma;
+    return QColor::fromRgbF(float(qBound(0., out[0], 1.)), float(qBound(0., out[1], 1.)), float(qBound(0., out[2], 1.)));
+}
+
+Tint Config::makeTint(const QHash<QString, QVariant> &v)
+{
+    Tint t;
+    t.on = true;
+    t.chroma = 1 - qBound(0.0, v.value("phosphor", 0.0).toDouble(), 1.0);
+    const double contrast = v.value("contrast", 1.0).toDouble(), saturation = v.value("saturation", 0.0).toDouble();
+    QColor f = parseColor(v.value("text-color").toString()), b = parseColor(v.value("screen-color").toString());
+    if (!f.isValid()) f = Qt::white;
+    if (!b.isValid()) b = Qt::black;
+    const double fc[3] = {f.red() / 256., f.green() / 256., f.blue() / 256.}, bc[3] = {b.red() / 256., b.green() / 256., b.blue() / 256.};
+    const double k = 0.7 + 0.3 * contrast;
+    for (int i = 0; i < 3; ++i) {
+        const double s = fc[i] * (1 - saturation / 2) + saturation / 2;
+        t.font[i] = bc[i] * (1 - k) + s * k;
+        t.background[i] = s * (1 - k) + bc[i] * k;
+    }
+    return t;
+}
+
+double Config::fontPixels() const { return m_values.value("font-size").toDouble() * (kMac ? 1.0 : 96.0 / 72.0); }
+
+void Config::buildColors()
+{
+    const QString name = m_values["theme"].toString();
+    m_tint = Tint();
+    if (name == "auto") {
+        m_tint = makeTint(m_values);
+        m_theme = rawTheme();
+    }
+    if (!m_tint.on) {
+        if (auto t = loadTheme(name)) {
+            m_theme = *t;
+        } else {
+            m_errors << tr("theme \"%1\" was not found").arg(name);
+            m_theme = Theme();
+            fillPalette(m_theme);
+        }
+    }
+    for (const auto &l : std::as_const(m_themeLines))
+        if (!applyThemeLine(m_theme, l.first, l.second))
+            m_errors << tr("\"%1\" is not a valid value for %2").arg(l.second, l.first);
+}
+
 Config *Config::instance() { return g_instance; }
 
 Config::Config(const QString &path, QObject *parent)
@@ -250,7 +343,7 @@ QVariant Config::value(const QString &key) const { return m_values.value(key); }
 
 QColor Config::accent() const
 {
-    if (m_values.value("phosphor").toDouble() > 0.5) return m_theme.foreground;
+    if (m_tint.on) return foreground();
     return m_theme.palette[4];
 }
 
@@ -393,6 +486,7 @@ void Config::load()
 {
     if (!m_watcher.files().contains(m_path)) m_watcher.addPath(m_path);
     m_errors.clear();
+    loadLooks();
     m_lists.clear();
     m_bindings.clear();
     for (const QString &b : defaultBindings()) bind(b);
@@ -401,7 +495,7 @@ void Config::load()
     for (const Def &d : defs()) kinds.insert(d.key, d.value);
 
     QHash<QString, QVariant> user;
-    QList<QPair<QString, QString>> themeLines;
+    m_themeLines.clear();
     QFile f(m_path);
     if (f.open(QIODevice::ReadOnly)) {
         int n = 0;
@@ -417,7 +511,7 @@ void Config::load()
             if (eq < 0) m_errors << tr("line %1: expected \"key = value\"").arg(n);
             else if (key == "keybind") bind(val);
             else if (key == "env") m_lists[key] << val;
-            else if (themeKeys.contains(key)) themeLines.append({key, val});
+            else if (themeKeys.contains(key)) m_themeLines.append({key, val});
             else if (!kinds.contains(key)) m_errors << tr("line %1: unknown option \"%2\"").arg(n).arg(key);
             else {
                 bool ok = true;
@@ -440,30 +534,17 @@ void Config::load()
     // Defaults, then the preset, then whatever the file says explicitly.
     m_values = kinds;
     const QString look = user.value("look", kinds["look"]).toString();
-    QString themeName = user.value("theme", kinds["theme"]).toString();
-    const bool ownColors = themeName == "auto";
-    bool known = false;
-    for (const Look &p : lookTable()) {
-        if (look != p.name) continue;
-        known = true;
-        for (const auto &v : p.values)
+    m_user = user;
+    if (const Look *l = this->look(look)) {
+        const bool ownColors = !user.contains("theme") || user["theme"].toString() == "auto";
+        for (auto it = l->values.cbegin(); it != l->values.cend(); ++it)
             // Recoloring belongs to the look's own colors, not to a chosen theme.
-            if (ownColors || qstrcmp(v.first, "phosphor") != 0) m_values.insert(v.first, v.second);
-    }
-    if (!known) m_errors << tr("unknown look \"%1\"").arg(look);
-    if (ownColors) themeName = known ? look : QStringLiteral("boring");
-    m_values.insert(user);
-
-    if (auto t = loadTheme(themeName)) {
-        m_theme = *t;
+            if (ownColors || it.key() != "phosphor") m_values.insert(it.key(), it.value());
     } else {
-        m_errors << tr("theme \"%1\" was not found").arg(themeName);
-        m_theme = Theme();
-        fillPalette(m_theme);
+        m_errors << tr("unknown look \"%1\"").arg(look);
     }
-    for (const auto &l : themeLines)
-        if (!applyThemeLine(m_theme, l.first, l.second))
-            m_errors << tr("\"%1\" is not a valid value for %2").arg(l.second, l.first);
+    m_values.insert(user);
+    buildColors();
 
     for (auto it = m_values.cbegin(); it != m_values.cend(); ++it) {
         const QString k = camel(it.key());
@@ -484,7 +565,9 @@ void Config::set(const QString &key, const QVariant &wanted)
     m_pending.append({key, text});
     // Show it right away; the file follows once the slider rests.
     m_values.insert(key, value);
+    m_user.insert(key, value);
     m_opts->insert(camel(key), value);
+    buildColors();
     emit changed();
     m_flushTimer.start();
 }
@@ -502,14 +585,19 @@ void Config::flush()
         return; // unreadable: do not replace what we cannot see
     }
     for (const auto &p : std::as_const(m_pending)) {
-        if (p.second.isNull()) continue;
+        const qsizetype hash = p.first.indexOf('#'); // "palette#3" is the line "palette = 3=..."
+        const QString key = p.first.left(hash < 0 ? p.first.size() : hash);
+        const QString prefix = hash < 0 ? QString() : p.first.mid(hash + 1) + '=';
         // The last assignment wins when loading, so that is the one to change.
         qsizetype at = -1;
         for (qsizetype i = 0; i < lines.size(); ++i) {
             const qsizetype eq = lines[i].indexOf('=');
-            if (eq > 0 && lines[i].left(eq).trimmed() == p.first) at = i;
+            if (eq <= 0 || lines[i].left(eq).trimmed() != key || !lines[i].mid(eq + 1).trimmed().startsWith(prefix)) continue;
+            at = i;
+            if (p.second.isNull()) lines[i].prepend("# ");
         }
-        const QString line = p.first + " = " + p.second;
+        if (p.second.isNull()) continue;
+        const QString line = key + " = " + prefix + p.second;
         if (at >= 0) lines[at] = line;
         else lines << line;
     }
@@ -525,8 +613,7 @@ void Config::applyLook(const QString &name)
     flush();
     // Explicit effect lines would mask the look. Comment them out, so that
     // hand-tuned values can still be found and brought back.
-    static const QStringList masked = {"theme", "phosphor", "bloom", "persistence", "scanlines", "noise",
-                                       "glow-line", "flicker", "rgb-shift", "vignette"};
+    const QStringList &masked = lookKeys();
     QFile in(m_path);
     if (in.open(QIODevice::ReadOnly)) {
         QStringList lines = QString::fromUtf8(in.readAll()).split('\n');
@@ -551,17 +638,167 @@ void Config::applyLook(const QString &name)
 
 void Config::nextLook()
 {
-    const auto &t = lookTable();
     qsizetype i = 0;
-    while (i < t.size() && value("look").toString() != t[i].name) ++i;
-    applyLook(t[(i + 1) % t.size()].name);
+    while (i < m_looks.size() && value("look").toString() != m_looks[i].name) ++i;
+    applyLook(m_looks[(i + 1) % m_looks.size()].name);
 }
 
 QVariantList Config::looks() const
 {
     QVariantList l;
-    for (const Look &p : lookTable()) l << QVariantMap{{"name", p.name}, {"title", p.title}};
+    for (const Look &p : m_looks) l << QVariantMap{{"name", p.name}, {"title", p.title}, {"own", p.own}};
     return l;
+}
+
+const Look *Config::look(const QString &name) const
+{
+    for (const Look &l : m_looks)
+        if (l.name == name) return &l;
+    return nullptr;
+}
+
+QString Config::looksDir() const { return QFileInfo(m_path).absolutePath() + "/looks"; }
+
+void Config::loadLooks()
+{
+    m_looks = builtinLooks();
+    if (QDir(looksDir()).exists() && !m_watcher.directories().contains(looksDir())) m_watcher.addPath(looksDir());
+    QHash<QString, QVariant> kinds;
+    for (const Def &d : defs()) kinds.insert(d.key, d.value);
+    for (const QFileInfo &i : QDir(looksDir()).entryInfoList({"*.look"}, QDir::Files, QDir::Name)) {
+        QFile f(i.filePath());
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        Look l;
+        l.name = l.title = i.completeBaseName();
+        l.own = true;
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            const qsizetype eq = line.indexOf('=');
+            if (line.startsWith('#') || eq < 0) continue;
+            const QString key = line.left(eq).trimmed();
+            QVariant v = unquote(line.mid(eq + 1));
+            if (key == "title") l.title = v.toString();
+            else if (lookKeys().contains(key) && v.convert(kinds[key].metaType())) l.values.insert(key, v);
+        }
+        m_looks.removeIf([&](const Look &o) { return o.name == l.name; }); // yours wins
+        m_looks.append(l);
+    }
+}
+
+static QString slug(const QString &title)
+{
+    QString s;
+    for (QChar c : title.toLower()) s += c.isLetterOrNumber() ? c : QChar('-');
+    static const QRegularExpression dashes("-+");
+    s.replace(dashes, "-");
+    while (s.startsWith('-')) s.remove(0, 1);
+    while (s.endsWith('-')) s.chop(1);
+    return s.left(60);
+}
+
+static bool writeLook(const QString &file, const QString &title, const QHash<QString, QVariant> &values)
+{
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    QSaveFile f(file);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.write(("title = " + title + '\n').toUtf8());
+    for (const QString &k : lookKeys()) {
+        const QVariant v = values.value(k);
+        if (!v.isValid() || (v.typeId() == QMetaType::QString && v.toString().isEmpty())) continue;
+        const QString s = v.typeId() == QMetaType::Double ? QString::number(v.toDouble(), 'g', 4) : v.toString();
+        f.write((k + " = " + s + '\n').toUtf8());
+    }
+    return f.commit();
+}
+
+QString Config::saveLook(const QString &wanted)
+{
+    const QString title = wanted.simplified(), name = slug(title);
+    if (name.isEmpty()) return {};
+    if (!writeLook(looksDir() + '/' + name + ".look", title, m_values)) return {};
+    load();
+    applyLook(name);
+    return name;
+}
+
+void Config::deleteLook(const QString &name)
+{
+    const Look *l = look(name);
+    if (!l || !l->own) return;
+    const bool current = value("look").toString() == name;
+    if (!QFile::moveToTrash(looksDir() + '/' + name + ".look")) return;
+    load();
+    if (current) applyLook("ibm-3278");
+}
+
+QString Config::importLook(const QUrl &url)
+{
+    QFile f(url.isLocalFile() ? url.toLocalFile() : url.toString());
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 1 << 20) return {};
+    const QByteArray data = f.readAll();
+    QString title = QFileInfo(f).completeBaseName();
+    QHash<QString, QVariant> v;
+    const QJsonObject o = QJsonDocument::fromJson(data).object();
+    if (!o.isEmpty()) {
+        static const QHash<QString, QString> map = {{"ambientLight", "ambient"}, {"bloom", "bloom"}, {"brightness", "brightness"},
+            {"burnIn", "persistence"}, {"contrast", "contrast"}, {"flickering", "flicker"}, {"glowingLine", "glow-line"},
+            {"horizontalSync", "horizontal-sync"}, {"jitter", "jitter"}, {"rgbShift", "rgb-shift"},
+            {"saturationColor", "saturation"}, {"staticNoise", "noise"}};
+        for (auto it = map.cbegin(); it != map.cend(); ++it)
+            if (o.contains(it.key())) v.insert(it.value(), qBound(0.0, o[it.key()].toDouble(), 1.0));
+        if (!o.contains("fontColor")) return {};
+        v.insert("phosphor", 1 - qBound(0.0, o["chromaColor"].toDouble(), 1.0));
+        v.insert("text-color", o["fontColor"].toString());
+        v.insert("screen-color", o["backgroundColor"].toString());
+        const int raster = o["rasterization"].toInt();
+        v.insert("scanlines", raster >= 1 && raster <= 3 ? 1.0 : 0.0);
+        if (o.contains("name")) title = o["name"].toString();
+    } else {
+        for (const QByteArray &raw : data.split('\n')) {
+            const QString line = QString::fromUtf8(raw).trimmed();
+            const qsizetype eq = line.indexOf('=');
+            if (line.startsWith('#') || eq < 0) continue;
+            const QString key = line.left(eq).trimmed(), val = unquote(line.mid(eq + 1));
+            if (key == "title") title = val;
+            else if (lookKeys().contains(key)) v.insert(key, val);
+        }
+        if (v.isEmpty()) return {};
+    }
+    const QString name = slug(title);
+    if (name.isEmpty() || !writeLook(looksDir() + '/' + name + ".look", title.simplified(), v)) return {};
+    load();
+    applyLook(name);
+    return name;
+}
+
+void Config::unset(const QString &key)
+{
+    m_pending.removeIf([&](const auto &p) { return p.first == key; });
+    m_pending.append({key, QString()});
+    flush();
+    load();
+}
+
+QColor Config::color(const QString &which) const
+{
+    if (which == "text" || which == "screen") {
+        const QColor c = parseColor(m_values.value(which + "-color").toString());
+        return c.isValid() ? c : which == "text" ? QColor(Qt::white) : QColor(Qt::black);
+    }
+    return m_theme.palette[size_t(qBound(0, which.toInt(), 255))];
+}
+
+void Config::setPalette(int index, const QColor &color)
+{
+    if (index < 0 || index > 255 || !color.isValid()) return;
+    const QString n = QString::number(index);
+    m_themeLines.removeIf([&](const auto &l) { return l.first == "palette" && l.second.startsWith(n + '='); });
+    m_themeLines.append({"palette", n + '=' + color.name()});
+    m_pending.removeIf([&](const auto &p) { return p.first == "palette#" + n; });
+    m_pending.append({"palette#" + n, color.name()});
+    buildColors();
+    emit changed();
+    m_flushTimer.start();
 }
 
 QStringList Config::themes() const
@@ -578,7 +815,15 @@ QStringList Config::themes() const
 QVariantList Config::themeSwatch(const QString &name) const
 {
     QVariantList l;
-    if (auto t = loadTheme(name)) {
+    const Look *k = look(name);
+    if (k && k->values.value("theme", "auto").toString() == "auto") {
+        const Tint tint = makeTint(k->values);
+        const Theme raw = rawTheme();
+        l << tint.map(raw.background) << tint.map(raw.foreground);
+        for (size_t i = 1; i < 7; ++i) l << tint.map(raw.palette[i]);
+        return l;
+    }
+    if (auto t = loadTheme(k ? k->values.value("theme").toString() : name)) {
         l << t->background << t->foreground;
         for (size_t i = 1; i < 7; ++i) l << t->palette[i];
     }

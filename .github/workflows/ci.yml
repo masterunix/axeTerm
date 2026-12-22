@@ -20,7 +20,7 @@ jobs:
       - uses: jurplel/install-qt-action@v4
         with:
           version: 6.10.*
-          modules: qtshadertools
+          modules: qtshadertools qt5compat
       - uses: actions/cache@v4
         with:
           path: deps/ghostty-vt

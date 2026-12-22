@@ -259,6 +259,23 @@ private slots:
         QTRY_VERIFY(term()->hasActiveFocus());
     }
 
+    void colorPicker()
+    {
+        act("pick_text_color");
+        QCOMPARE(js("colors.open").toBool(), true);
+        type("#33cc99");
+        QCOMPARE(m_cfg->color("text"), QColor("#33cc99")); // live
+        key(Qt::Key_Return);
+        QTest::qWait(20);
+        act("pick_text_color");
+        type("ff0000");
+        QCOMPARE(m_cfg->color("text"), QColor("#ff0000"));
+        key(Qt::Key_Escape);
+        QCOMPARE(m_cfg->color("text"), QColor("#33cc99")); // put back
+        act("look:neon-cyan");
+        QCOMPARE(m_cfg->color("text"), QColor("#52f7ff"));
+    }
+
     void contextMenu()
     {
         QTest::mouseClick(m_win, Qt::RightButton, {}, {400, 300});

@@ -17,7 +17,7 @@ Item {
         ["Copy output of last command", "copy_last_output"], ["Jump to previous prompt", "previous_prompt"],
         ["Jump to next prompt", "next_prompt"], ["Clear scrollback", "clear"], ["Reset terminal", "reset"],
         ["Select all", "select_all"], ["Copy", "copy"], ["Paste", "paste"], ["Larger text", "increase_font"],
-        ["Smaller text", "decrease_font"], ["Default text size", "reset_font"], ["Next look", "next_look"],
+        ["Smaller text", "decrease_font"], ["Default text size", "reset_font"], ["Next look", "next_look"], ["Text color…", "pick_text_color"], ["Screen color…", "pick_screen_color"],
         ["Toggle effects", "toggle_effects"], ["Fullscreen", "toggle_fullscreen"], ["Settings", "settings"],
         ["Edit configuration file", "open_config"], ["Reload configuration", "reload_config"], ["Close window", "close_window"]]
 

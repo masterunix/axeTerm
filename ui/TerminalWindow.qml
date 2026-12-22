@@ -123,6 +123,8 @@ Window {
         else if (from > current && to <= current) ++current
     }
     function refocus() { if (page && page.current) page.current.forceActiveFocus() }
+    function pickColor(title, color, then) { colors.show(title, color, then) }
+    function say(text) { toast.show(text) }
     function ask(title, body, verb, then) { dialog.show(title, body, verb, then) }
 
     function perform(spec) {
@@ -176,6 +178,8 @@ Window {
         case "toggle_fullscreen": visibility === Window.FullScreen ? showNormal() : showFullScreen(); break
         case "toggle_effects": Config.set("effects", !Config.opts.effects); break
         case "next_look": Config.nextLook(); toast.show(Config.looks().find(l => l.name === Config.opts.look)?.title ?? ""); break
+        case "pick_text_color": pickColor("Text color", Config.color("text"), c => settings.colorize("text-color", c)); break
+        case "pick_screen_color": pickColor("Screen color", Config.color("screen"), c => settings.colorize("screen-color", c)); break
         case "look": Config.applyLook(arg); break
         case "set": Config.set(arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)); break
         case "text": t.sendEscaped(arg); break
@@ -230,6 +234,7 @@ Window {
     SettingsPanel { id: settings; win: win }
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
+    ColorPicker { id: colors }
     ConfirmDialog { id: dialog; onDone: win.refocus() }
 
     Rectangle {
