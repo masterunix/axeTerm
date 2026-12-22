@@ -1,0 +1,80 @@
+// itCRT - the few things that differ between Linux and macOS. GPL-3.0-or-later.
+#include "platform.h"
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QStandardPaths>
+#include <pwd.h>
+#include <unistd.h>
+
+QString Platform::loginShell()
+{
+    const QString s = qEnvironmentVariable("SHELL");
+    if (!s.isEmpty() && QFileInfo(s).isExecutable()) return s;
+    if (const passwd *p = getpwuid(getuid()); p && p->pw_shell && *p->pw_shell) return QString::fromLocal8Bit(p->pw_shell);
+    return QStringLiteral("/bin/sh");
+}
+
+// Shells can only source real files, so the bundled scripts are unpacked once.
+static QString resourcesDir()
+{
+    static const QString dir = [] {
+        const QString out = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/itcrt";
+        QDirIterator it(":/itcrt/shell-integration", QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString src = it.next(), dst = out + src.mid(int(qstrlen(":/itcrt")));
+            QFile in(src), have(dst);
+            if (!in.open(QIODevice::ReadOnly)) continue;
+            const QByteArray data = in.readAll();
+            if (have.open(QIODevice::ReadOnly) && have.readAll() == data) continue;
+            have.close();
+            QDir().mkpath(QFileInfo(dst).absolutePath());
+            if (have.open(QIODevice::WriteOnly | QIODevice::Truncate)) have.write(data);
+        }
+        return out;
+    }();
+    return dir;
+}
+
+void Platform::injectShellIntegration(const QString &shell, QStringList &args, QHash<QString, QString> &env)
+{
+    const QString root = resourcesDir(), base = root + "/shell-integration";
+    env["GHOSTTY_RESOURCES_DIR"] = root; // the name the bundled scripts look for
+    env["GHOSTTY_SHELL_FEATURES"] = "title";
+    if (shell == "zsh") {
+        if (env.contains("ZDOTDIR")) env["GHOSTTY_ZSH_ZDOTDIR"] = env["ZDOTDIR"];
+        env["ZDOTDIR"] = base + "/zsh";
+    } else if (shell == "fish" || shell == "elvish" || shell == "nu") {
+        env["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] = base;
+        const QString old = env.value("XDG_DATA_DIRS");
+        env["XDG_DATA_DIRS"] = base + ':' + (old.isEmpty() ? QStringLiteral("/usr/local/share:/usr/share") : old);
+    } else if (shell == "bash") {
+#ifdef Q_OS_MACOS
+        if (args.value(0) == "/bin/bash") return; // Apple's build ignores ENV
+#endif
+        if (args.size() > 1) return; // running a script or a custom command line
+        if (env.contains("ENV")) env["GHOSTTY_BASH_ENV"] = env["ENV"];
+        env["ENV"] = base + "/bash/ghostty.bash";
+        env["GHOSTTY_BASH_INJECT"] = "1";
+        if (!env.contains("HISTFILE")) { // POSIX mode would pick ~/.sh_history
+            env["HISTFILE"] = QDir::homePath() + "/.bash_history";
+            env["GHOSTTY_BASH_UNEXPORT_HISTFILE"] = "1";
+        }
+        args.insert(1, "--posix");
+    }
+}
+
+void Platform::notify(const QString &title, const QString &body)
+{
+    // Text is passed as arguments, never spliced into a script.
+#ifdef Q_OS_MACOS
+    QProcess::startDetached("/usr/bin/osascript",
+                            {"-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+                             "-e", "end run", title, body});
+#else
+    const QString exe = QStandardPaths::findExecutable("notify-send");
+    if (!exe.isEmpty()) QProcess::startDetached(exe, {"--app-name=itCRT", "--", title, body.toHtmlEscaped()});
+#endif
+}

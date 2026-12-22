@@ -1,0 +1,16 @@
+# itCRT configuration. Saved changes apply immediately.
+# The settings window edits this same file, one line at a time, and keeps
+# your comments. Every option is described in docs/configuration.md.
+
+# Looks: ibm-3278, neon-cyan, ghost, plasma, boring, e-ink, amber, midnight, plain
+look = ibm-3278
+
+# Keep the look's effects but use other colors. Accepts bundled themes, Ghostty
+# themes, iTerm2 .itermcolors files in ~/.config/itcrt/themes, or a full path.
+# theme = tokyo-night
+
+font-family = JetBrainsMono Nerd Font Mono
+# font-size = 13
+
+# Rebind anything: keybind = <keys>=<action>, or =unbind to free the keys.
+# keybind = ctrl+shift+s=split_right

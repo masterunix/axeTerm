@@ -1,0 +1,41 @@
+// itCRT - pseudo terminal, POSIX (Linux and macOS). GPL-3.0-or-later.
+#pragma once
+#include <functional>
+#include <memory>
+#include <string>
+#include <sys/types.h>
+#include <vector>
+
+struct PtyOptions {
+    std::string program;             // absolute path
+    std::vector<std::string> argv;   // includes argv[0]
+    std::vector<std::string> env;    // KEY=VALUE
+    std::string cwd;
+    int cols = 80, rows = 24, widthPx = 0, heightPx = 0;
+};
+
+// Owns the master side of a pty and the child running on it. Deliberately free
+// of Qt so that it can be compile-checked for other targets on its own.
+class Pty {
+public:
+    // onExit is called from a helper thread, never after the Pty is destroyed.
+    static std::unique_ptr<Pty> spawn(const PtyOptions &o, std::function<void(int)> onExit, std::string &error);
+    ~Pty();
+    int fd() const { return m_fd; }
+    pid_t pid() const { return m_pid; }
+    // Bytes read, 0 at end of file, -1 when nothing is available right now.
+    ssize_t read(char *buf, size_t len);
+    // Bytes accepted (possibly 0), or -1 on a fatal error.
+    ssize_t write(const char *buf, size_t len);
+    void resize(int cols, int rows, int widthPx, int heightPx);
+    pid_t foregroundPid() const;
+    static std::string processName(pid_t pid);
+    static std::string processCwd(pid_t pid);
+
+private:
+    struct Shared;
+    Pty() = default;
+    int m_fd = -1;
+    pid_t m_pid = -1;
+    std::shared_ptr<Shared> m_shared;
+};

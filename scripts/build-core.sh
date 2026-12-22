@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Builds Ghostty's terminal core (libghostty-vt) at the revision itCRT is
+# tested with, into deps/ghostty-vt. Needs git and Zig 0.17.
+set -euo pipefail
+rev=29aa6810edae6940382e7377da66bfebcb913715
+root=$(cd "$(dirname "$0")/.." && pwd)
+src=${GHOSTTY_SOURCE:-$root/deps/ghostty}
+command -v zig >/dev/null || { echo "Zig 0.17 is required: https://ziglang.org/download/" >&2; exit 1; }
+if [ ! -d "$src" ]; then
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 https://github.com/ghostty-org/ghostty.git "$rev"
+    git -C "$src" checkout -q FETCH_HEAD
+fi
+cd "$src"
+zig build -Demit-lib-vt -Doptimize=ReleaseFast --prefix "$root/deps/ghostty-vt" "$@"
+echo "Installed in $root/deps/ghostty-vt"

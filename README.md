@@ -1,30 +1,45 @@
-# cool-retro-term
+<img src="resources/icon.svg" width="96" align="left" alt="">
 
-|> Default Amber|C:\ IBM DOS|$ Default Green|
-|---|---|---|
-|![Default Amber Cool Retro Term](https://user-images.githubusercontent.com/121322/32070717-16708784-ba42-11e7-8572-a8fcc10d7f7d.gif)|![IBM DOS](https://user-images.githubusercontent.com/121322/32070716-16567e5c-ba42-11e7-9e64-ba96dfe9b64d.gif)|![Default Green Cool Retro Term](https://user-images.githubusercontent.com/121322/32070715-163a1c94-ba42-11e7-80bb-41fbf10fc634.gif)|
+# itCRT
 
-## Description
-cool-retro-term is a terminal emulator which mimics the look and feel of the old cathode tube screens.
-It has been designed to be eye-candy, customizable, and reasonably lightweight.
+A modern terminal for Linux and macOS with a phosphor glow: the practical looks of
+[cool-retro-term](https://github.com/Swordfish90/cool-retro-term), the terminal core of
+[Ghostty](https://github.com/ghostty-org/ghostty), and the conveniences of [iTerm2](https://iterm2.com).
+Flat and sharp. No bezel, no curvature.
 
-It uses the QML port of qtermwidget (Konsole): https://github.com/Swordfish90/qmltermwidget.
+- **Looks:** IBM 3278 Reborn, Neon Cyan, Ghost Terminal, Plasma, Boring, E-Ink, Amber, Midnight, Plain. Single-color
+  looks recolor the text itself, so it stays crisp and readable whatever colors a program picks.
+- **Tabs on any edge.** Vertical tabs are a slim rail that opens on hover without reflowing your text. Drag to reorder,
+  double-click to rename; tabs show running commands, failures and new output.
+- **Split panes** with zoom, directional focus and typing into all of them at once.
+- **Shift+Enter works**, along with every other key combination, through the Kitty keyboard protocol.
+- **Shell integration** for zsh, bash and fish with nothing to set up: jump between prompts, copy the last command's output,
+  see which commands failed, get told when long ones finish.
+- **Command palette, search, links, inline images** (Kitty and iTerm2 protocols), ligatures, emoji.
+- **One text file for settings**, applied as you save it, or a settings panel that edits that file and keeps your comments.
+  Reads Ghostty themes and `.itermcolors` files.
 
-This terminal emulator works under Linux and macOS and requires Qt6.
+## Build
 
-Settings such as colors, fonts, and effects can be accessed via context menu.
+Needs CMake, a C++20 compiler, Qt 6.7 or later (Quick, Shader Tools) and [Zig 0.17](https://ziglang.org/download/).
 
-## Screenshots
-![Image](<https://i.imgur.com/TNumkDn.png>)
-![Image](<https://i.imgur.com/hfjWOM4.png>)
-![Image](<https://i.imgur.com/GYRDPzJ.jpg>)
+```sh
+scripts/build-core.sh                 # Ghostty's core, once; takes several minutes
+cmake -S . -B out && cmake --build out --parallel
+ctest --test-dir out                  # optional
+cmake --install out --prefix ~/.local # Linux; on macOS open out/itcrt.app
+```
 
-## Install
+`scripts/update-app.sh` does all of it and installs the result only if the tests pass.
 
-If you want to get a hold of the latest version, just go to the Releases page and grab the latest AppImage (Linux) or dmg (macOS).
+See [docs/configuration.md](docs/configuration.md) for every option and shortcut.
 
-Alternatively, most distributions such as Ubuntu, Fedora or Arch already package cool-retro-term in their official repositories.
+## Not there yet
 
-## Building
+Sixel images, tmux control mode, triggers, and Windows. The macOS build has not been tried on a Mac yet.
 
-Check out the wiki and follow the instructions on how to build it on [Linux](https://github.com/Swordfish90/cool-retro-term/wiki/Build-Instructions-(Linux)) and [macOS](https://github.com/Swordfish90/cool-retro-term/wiki/Build-Instructions-(macOS)).
+## License and credits
+
+GPL-3.0-or-later. Built on cool-retro-term by Filippo Scognamiglio (GPL-3.0; its original sources are still in `app/`),
+libghostty-vt and shell integration from Ghostty by Mitchell Hashimoto and contributors (MIT; the zsh script is GPL-3.0,
+from Kitty), and the bundled fonts under their own licenses. iTerm2 inspired features; none of its code is used.

@@ -1,0 +1,98 @@
+cmake_minimum_required(VERSION 3.22)
+project(itCRT VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network ShaderTools)
+qt_standard_project_setup(REQUIRES 6.7)
+
+# Ghostty's terminal core. Point GHOSTTY_VT_PREFIX at an installed copy, or let
+# scripts/build-core.sh build the pinned revision (needs Zig).
+set(core_prefix "${CMAKE_SOURCE_DIR}/deps/ghostty-vt")
+if(NOT EXISTS "${core_prefix}")
+    set(core_prefix "${CMAKE_SOURCE_DIR}/../deps/ghostty-vt")
+endif()
+set(GHOSTTY_VT_PREFIX "${core_prefix}" CACHE PATH "Prefix with lib/libghostty-vt.a")
+find_library(GHOSTTY_VT_LIB NAMES libghostty-vt.a PATHS "${GHOSTTY_VT_PREFIX}/lib" NO_DEFAULT_PATH)
+find_path(GHOSTTY_VT_INCLUDE ghostty/vt.h PATHS "${GHOSTTY_VT_PREFIX}/include" NO_DEFAULT_PATH)
+if(NOT GHOSTTY_VT_LIB OR NOT GHOSTTY_VT_INCLUDE)
+    message(FATAL_ERROR "libghostty-vt not found in ${GHOSTTY_VT_PREFIX}. Run scripts/build-core.sh first.")
+endif()
+
+# Everything but main(), shared by the application and its tests.
+qt_add_library(itcrtcore OBJECT
+    src/app.cpp src/app.h src/config.cpp src/config.h src/glyphs.cpp src/glyphs.h
+    src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
+    src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
+target_include_directories(itcrtcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
+target_compile_definitions(itcrtcore PUBLIC ITCRT_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
+target_compile_options(itcrtcore PRIVATE -Wall -Wextra)
+target_link_libraries(itcrtcore PUBLIC Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network "${GHOSTTY_VT_LIB}")
+if(NOT APPLE)
+    target_link_libraries(itcrtcore PUBLIC util)
+endif()
+
+qt_add_shaders(itcrtcore shaders PREFIX "/itcrt" GLSL "300es,330" HLSL 50 MSL 12 FILES
+    shaders/cells.vert shaders/cells.frag shaders/screen.vert shaders/screen.frag shaders/blur.frag shaders/persist.frag)
+
+file(GLOB ui RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS ui/*.qml)
+qt_add_resources(itcrtcore ui PREFIX "/itcrt" FILES ${ui})
+
+set(font_dir app/qml/fonts)
+set(fonts
+    ${font_dir}/jetbrains-mono/JetBrainsMonoNerdFontMono-Regular.ttf
+    resources/fonts/JetBrainsMonoNerdFontMono-Bold.ttf
+    resources/fonts/JetBrainsMonoNerdFontMono-Italic.ttf
+    resources/fonts/JetBrainsMonoNerdFontMono-BoldItalic.ttf
+    ${font_dir}/iosevka/IosevkaTermNerdFontMono-Regular.ttf
+    ${font_dir}/fira-code/FiraCodeNerdFontMono-Regular.ttf
+    ${font_dir}/hack/HackNerdFontMono-Regular.ttf
+    ${font_dir}/ibm-3278/3270NerdFontMono-Regular.ttf)
+foreach(f ${fonts})
+    get_filename_component(n ${f} NAME)
+    set_source_files_properties(${f} PROPERTIES QT_RESOURCE_ALIAS ${n})
+endforeach()
+qt_add_resources(itcrtcore fonts PREFIX "/itcrt/fonts" FILES ${fonts})
+
+file(GLOB themes RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/themes/*)
+file(GLOB_RECURSE shell RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/shell-integration/*)
+qt_add_resources(itcrtcore data PREFIX "/itcrt" BASE resources FILES resources/config.default resources/icon.png ${themes} ${shell})
+
+qt_add_executable(itcrt src/main.cpp)
+if(APPLE)
+    target_sources(itcrt PRIVATE resources/itcrt.icns)
+    set_source_files_properties(resources/itcrt.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+endif()
+target_link_libraries(itcrt PRIVATE itcrtcore)
+
+set_target_properties(itcrt PROPERTIES
+    MACOSX_BUNDLE ON
+    MACOSX_BUNDLE_GUI_IDENTIFIER io.github.masterunix.itcrt
+    MACOSX_BUNDLE_BUNDLE_NAME itCRT
+    MACOSX_BUNDLE_ICON_FILE itcrt.icns
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+
+include(GNUInstallDirs)
+install(TARGETS itcrt BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(NOT APPLE)
+    install(FILES resources/itcrt.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES resources/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps RENAME itcrt.png)
+endif()
+
+option(ITCRT_TESTS "Build the tests" ON)
+if(ITCRT_TESTS)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    enable_testing()
+    foreach(name terminal ui)
+        qt_add_executable(test_${name} tests/test_${name}.cpp)
+        target_link_libraries(test_${name} PRIVATE itcrtcore Qt6::Test)
+        add_test(NAME ${name} COMMAND test_${name})
+        # The null backend runs the full scene graph without needing a GPU.
+        set_tests_properties(${name} PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QSG_RHI_BACKEND=null;QT_FORCE_STDERR_LOGGING=1")
+    endforeach()
+endif()

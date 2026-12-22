@@ -1,0 +1,167 @@
+// itCRT - pseudo terminal, POSIX (Linux and macOS). GPL-3.0-or-later.
+#include "shellpty.h"
+#include <cerrno>
+#include <climits>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <mutex>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <thread>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <util.h>
+#else
+#include <fstream>
+#include <pty.h>
+#endif
+
+struct Pty::Shared {
+    std::mutex lock;
+    std::function<void(int)> onExit;
+    bool reaped = false;
+};
+
+std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> onExit, std::string &error)
+{
+    // Everything that allocates happens before the fork.
+    std::vector<char *> argv, envp;
+    for (auto &a : o.argv) argv.push_back(const_cast<char *>(a.c_str()));
+    argv.push_back(nullptr);
+    for (auto &e : o.env) envp.push_back(const_cast<char *>(e.c_str()));
+    envp.push_back(nullptr);
+
+    winsize ws{};
+    ws.ws_col = static_cast<unsigned short>(o.cols);
+    ws.ws_row = static_cast<unsigned short>(o.rows);
+    ws.ws_xpixel = static_cast<unsigned short>(o.widthPx);
+    ws.ws_ypixel = static_cast<unsigned short>(o.heightPx);
+
+    int master = -1;
+    const pid_t pid = forkpty(&master, nullptr, nullptr, &ws);
+    if (pid < 0) {
+        error = std::string("could not open a pty: ") + std::strerror(errno);
+        return nullptr;
+    }
+    if (pid == 0) {
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, nullptr);
+        for (int s : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGCHLD, SIGTERM, SIGALRM, SIGTSTP, SIGTTIN, SIGTTOU})
+            signal(s, SIG_DFL);
+        for (int i = 3; i < 1024; ++i) close(i);
+        if (!o.cwd.empty() && chdir(o.cwd.c_str()) != 0) {
+            // Fall through: starting in the wrong folder beats not starting.
+        }
+        execve(o.program.c_str(), argv.data(), envp.data());
+        const char *msg = "itCRT: could not start ";
+        (void)!::write(2, msg, strlen(msg));
+        (void)!::write(2, o.program.c_str(), o.program.size());
+        (void)!::write(2, "\r\n", 2);
+        _exit(127);
+    }
+
+    fcntl(master, F_SETFD, FD_CLOEXEC);
+    fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);
+#ifdef IUTF8
+    termios t{};
+    if (tcgetattr(master, &t) == 0) {
+        t.c_iflag |= IUTF8;
+        tcsetattr(master, TCSANOW, &t);
+    }
+#endif
+
+    std::unique_ptr<Pty> p(new Pty);
+    p->m_fd = master;
+    p->m_pid = pid;
+    p->m_shared = std::make_shared<Shared>();
+    p->m_shared->onExit = std::move(onExit);
+    std::thread([shared = p->m_shared, pid] {
+        int status = 0;
+        // Wait without reaping first, so the pid cannot be recycled while the
+        // destructor is deciding whether to signal it.
+        siginfo_t info{};
+        while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+        std::lock_guard<std::mutex> g(shared->lock);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        shared->reaped = true;
+        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        if (shared->onExit) shared->onExit(code);
+    }).detach();
+    return p;
+}
+
+Pty::~Pty()
+{
+    {
+        std::lock_guard<std::mutex> g(m_shared->lock);
+        m_shared->onExit = nullptr;
+        if (!m_shared->reaped) kill(-m_pid, SIGHUP);
+    }
+    if (m_fd >= 0) close(m_fd);
+}
+
+ssize_t Pty::read(char *buf, size_t len)
+{
+    for (;;) {
+        const ssize_t n = ::read(m_fd, buf, len);
+        if (n >= 0) return n;
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return -1;
+        return 0; // EIO: every slave descriptor is closed
+    }
+}
+
+ssize_t Pty::write(const char *buf, size_t len)
+{
+    for (;;) {
+        const ssize_t n = ::write(m_fd, buf, len);
+        if (n >= 0) return n;
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+        return -1;
+    }
+}
+
+void Pty::resize(int cols, int rows, int widthPx, int heightPx)
+{
+    winsize ws{};
+    ws.ws_col = static_cast<unsigned short>(cols);
+    ws.ws_row = static_cast<unsigned short>(rows);
+    ws.ws_xpixel = static_cast<unsigned short>(widthPx);
+    ws.ws_ypixel = static_cast<unsigned short>(heightPx);
+    ioctl(m_fd, TIOCSWINSZ, &ws);
+}
+
+pid_t Pty::foregroundPid() const { return tcgetpgrp(m_fd); }
+
+std::string Pty::processName(pid_t pid)
+{
+    if (pid <= 0) return {};
+#ifdef __APPLE__
+    char name[2 * MAXCOMLEN + 1] = {};
+    return proc_name(pid, name, sizeof name) > 0 ? name : std::string();
+#else
+    std::ifstream f("/proc/" + std::to_string(pid) + "/comm");
+    std::string s;
+    std::getline(f, s);
+    return s;
+#endif
+}
+
+std::string Pty::processCwd(pid_t pid)
+{
+    if (pid <= 0) return {};
+#ifdef __APPLE__
+    proc_vnodepathinfo info{};
+    if (proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, sizeof info) <= 0) return {};
+    return info.pvi_cdir.vip_path;
+#else
+    char buf[PATH_MAX];
+    const ssize_t n = readlink(("/proc/" + std::to_string(pid) + "/cwd").c_str(), buf, sizeof buf);
+    return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
+#endif
+}
