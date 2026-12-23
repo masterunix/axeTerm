@@ -246,6 +246,21 @@ Item {
         if (!on && floating(current)) focusPane(order(tree)[0])
         else if (on && floats.length) focusPane(floats[floats.length - 1].pane)
     }
+    // Everything in it, for another window.
+    function hand() {
+        const s = { title: customTitle, tint: ownTint, group: group, tree: tree, floats: floats, panes: panes, current: current }
+        tree = null; panes = []; floats = []; current = null; zoomed = null; dividers = []
+        return s
+    }
+    function receive(s) {
+        for (const p of s.panes) { p.page = page; App.movePane(p, page) }
+        customTitle = s.title; ownTint = s.tint; group = s.group
+        panes = s.panes.slice(); tree = s.tree; floats = s.floats; current = s.current
+        for (const p of panes) paneCreated(p)
+        relayout()
+        if (visible) focusPane(current)
+    }
+    function nudge(dx, dy) { const f = floating(current); if (!f) return false; f.x = Math.max(0, f.x + dx); f.y = Math.max(0, f.y + dy); relayout(); return true }
     function swap(dx, dy) {
         const from = current
         if (floating(from)) return

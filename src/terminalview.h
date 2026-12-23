@@ -84,6 +84,7 @@ public:
     void setSsh(const QString &host, const QStringList &args);
     Q_INVOKABLE QString sshCommand() const; // another login to the same server, in the same folder
     Q_INVOKABLE void upload(const QStringList &files);
+    Q_INVOKABLE void download(const QString &file, const QString &to = {});
     static QHash<QString, TerminalView *> &panes();
     QString paneId() const { return m_id; }
     QVariantMap agent() const { return m_agent.map(); }
@@ -168,12 +169,20 @@ public:
     Q_INVOKABLE QVariantList marks() const;
     Q_INVOKABLE void forgetMarks();
     Q_INVOKABLE void scrollToRow(int row);
+    Q_INVOKABLE bool showSelection();
     Q_INVOKABLE QStringList links() const;
     Q_INVOKABLE QString noteAt(int row) const { return m_rowTimes.value(row); } // what is at the right edge there
     Q_INVOKABLE void follow(const QString &link) { openLink(link); }
     Q_INVOKABLE bool copyAs(const QString &how);     // styled, html, codes, line, base64
     Q_INVOKABLE QString pasteAs(const QString &how, const QString &file = {}); // line, spaces, base64, decoded, plain, file; what went wrong
     Q_INVOKABLE void restart();
+    // What programs switch: { name, on }
+    Q_INVOKABLE QVariantList modes() const;
+    Q_INVOKABLE void setMode(const QString &name, bool on);
+    Q_INVOKABLE void printPaper(const QString &what);    // screen, selection, all
+    Q_INVOKABLE QString saveRecording(const QString &file = {}) const; // of the replay, as asciinema does; its path
+    Q_INVOKABLE void forgetFrames() { m_frames.clear(); m_framesSize = 0; }
+    Q_INVOKABLE QString pretty(const QString &how) const; // the selection, as json, decoded or encoded; empty if it is not
     Q_INVOKABLE void listJobs();        // answers with jobsListed: pid, cpu, name
     Q_INVOKABLE void endJob(int pid);   // one of those
     Q_INVOKABLE bool startCoprocess(const QString &command);
@@ -185,6 +194,7 @@ public:
     Q_INVOKABLE int frames() const { return int(m_frames.size()); }
     Q_INVOKABLE QVariantMap frame(int i) const;
     Q_INVOKABLE void showFrame(const QByteArray &data);
+    Q_INVOKABLE void showMore(const QByteArray &data) { feed(data.constData(), size_t(data.size())); damage(true); }
     QStringList visibleRows() const; // exactly what is in view, empty rows included
 
 signals:
@@ -278,6 +288,8 @@ private:
     void tellCoprocess(const char *data, size_t len);
     void remember();
     void stampTime();
+    QStringList scpOptions() const;
+    void copyFiles(const QStringList &args, const QString &before, const QString &after, const QString &failed);
     void watchOutput(const char *data, size_t len);
     QString openLog(const QString &dir);
     QString rowText(int y) const; // one unit per cell

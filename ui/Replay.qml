@@ -14,7 +14,21 @@ Rectangle {
     anchors.fill: parent
     visible: open
     color: win.cfg.background
+    property var events: null // of a recording from a file
+    function play(file) {
+        const r = App.readRecording(file)
+        if (!r.events || !r.events.length) { win.say("That is no recording"); return }
+        pane = win.page.current
+        events = r.events; count = events.length; at = -1
+        open = true
+        old.fixedGrid = r.grid
+        old.term.showFrame("")
+        go(0)
+        playing.start()
+        forceActiveFocus()
+    }
     function show() {
+        events = null
         pane = win.page.current
         count = pane.term.frames()
         if (!count) { pane = null; win.say("Nothing to replay yet"); return }
@@ -24,11 +38,23 @@ Rectangle {
         go(count - 1)
         forceActiveFocus()
     }
-    function hide() { if (open) { open = false; playing.stop(); pane = null; win.refocus() } }
+    function hide() { if (open) { open = false; playing.stop(); pane = null; events = null; win.refocus() } }
     // Frames leave at the old end while we look; the one in view stays.
     function go(i) {
         if (!pane) return
-        at = Math.max(0, Math.min(count - 1, i))
+        const to = Math.max(0, Math.min(count - 1, i))
+        if (events) { // each goes on where the last one stopped
+            if (to < at) { old.term.showFrame(""); at = -1 }
+            for (let k = at + 1; k <= to; ++k) {
+                const e = events[k]
+                if (e.kind === "r") { const [w, h] = e.text.split("x").map(Number); old.fixedGrid = Qt.size(w, h) }
+                else old.term.showMore(e.data)
+            }
+            at = to
+            shown = { at: 0, secs: events[to].at }
+            return
+        }
+        at = to
         shown = pane.term.frame(at)
         if (!shown.grid) return
         old.fixedGrid = shown.grid
@@ -45,7 +71,7 @@ Rectangle {
         else if (e.key === Qt.Key_End) go(count - 1)
         else if (e.key === Qt.Key_Space) { if (at === count - 1) go(0); playing.running = !playing.running }
     }
-    Timer { id: playing; interval: 180; repeat: true; onTriggered: { replay.go(replay.at + 1); if (replay.at >= replay.count - 1) stop() } }
+    Timer { id: playing; interval: replay.events && replay.at >= 0 && replay.at < replay.count - 1 ? Math.max(1, Math.min(2000, (replay.events[replay.at + 1].at - replay.events[replay.at].at) * 1000)) : 180; repeat: true; onTriggered: { replay.go(replay.at + 1); if (replay.at >= replay.count - 1) stop() } }
     MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: w => replay.go(replay.at + (w.angleDelta.y > 0 ? -1 : 1)) }
     Pane {
         id: old
@@ -62,7 +88,7 @@ Rectangle {
         height: 58
         Text {
             anchors { left: parent.left; leftMargin: 16; top: parent.top; topMargin: 8 }
-            text: replay.shown.at ? replay.clock(replay.shown.at) + "   " + (replay.at + 1) + " of " + replay.count : ""
+            text: replay.shown.secs !== undefined ? replay.shown.secs.toFixed(1) + " s   " + (replay.at + 1) + " of " + replay.count : replay.shown.at ? replay.clock(replay.shown.at) + "   " + (replay.at + 1) + " of " + replay.count : ""
             color: replay.win.cfg.accent
             font { family: replay.win.cfg.opts.fontFamily; pixelSize: 13 }
         }

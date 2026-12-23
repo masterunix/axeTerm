@@ -5,9 +5,12 @@
 #include <QClipboard>
 #include <QDir>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QMimeData>
 #include <QProcess>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -49,6 +52,16 @@ void TerminalView::forgetMarks()
         it = m_marks.erase(it);
     }
     damage(true);
+}
+
+bool TerminalView::showSelection()
+{
+    GhosttySelection s{};
+    GhosttyPointCoordinate at{};
+    if (!m_hasSelection || ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS
+        || ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return false;
+    scrollToRow(int(at.y));
+    return true;
 }
 
 void TerminalView::scrollToRow(int row) { scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, qMax(0, row - m_rows / 3)); }
@@ -250,6 +263,19 @@ QStringList App::passwords() const
     return l;
 }
 
+QString App::newScript(const QString &title)
+{
+    const QString dir = QFileInfo(Config::instance()->path()).absolutePath() + "/scripts";
+    QString name = title.simplified().toLower();
+    name.replace(QRegularExpression("[^a-z0-9_-]+"), "-");
+    if (name.isEmpty()) return {};
+    QDir().mkpath(dir);
+    QFile f(dir + '/' + name + ".py");
+    if (!f.exists() && f.open(QIODevice::WriteOnly))
+        f.write("import axeterm\n\n\nasync def main(app):\n    pane = await app.pane()  # the one in use\n    await app.say(f\"Hello from {pane.title}\")\n\n\naxeterm.run(main)\n");
+    return f.fileName();
+}
+
 QString App::notes() const
 {
     QFile f(QFileInfo(sessionFile()).absolutePath() + "/notes.txt");
@@ -405,6 +431,96 @@ void TerminalView::stampTime()
     if (ghostty_terminal_grid_ref_track(m_term, pt, &s.ref) != GHOSTTY_SUCCESS) return;
     m_times.push_back(s);
     if (m_times.size() > 5000) { ghostty_tracked_grid_ref_free(m_times.front().ref); m_times.pop_front(); }
+}
+
+// asciinema's format, version 2, so that others can play it.
+QString TerminalView::saveRecording(const QString &wanted) const
+{
+    if (m_frames.empty()) return {};
+    QString path = wanted;
+    if (path.isEmpty()) {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+        QDir().mkpath(dir);
+        path = dir + "/axeTerm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".cast";
+    }
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) return {};
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    auto put = [&](const auto &json) { f.write(QJsonDocument(json).toJson(QJsonDocument::Compact) + '\n'); };
+    const qint64 start = m_frames.front().at;
+    QSize grid = m_frames.front().grid;
+    put(QJsonObject{{"version", 2}, {"width", grid.width()}, {"height", grid.height()}, {"timestamp", start / 1000}});
+    for (const Frame &one : m_frames) {
+        const double at = double(one.at - start) / 1000;
+        if (one.grid != grid) { grid = one.grid; put(QJsonArray{at, "r", QString("%1x%2").arg(grid.width()).arg(grid.height())}); }
+        put(QJsonArray{at, "o", "\x1b[0m\x1b[2J\x1b[H" + QString::fromUtf8(qUncompress(one.packed))});
+    }
+    return f.commit() ? path : QString();
+}
+
+QVariantMap App::readRecording(const QString &file) const
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024 * 1024) return {};
+    const QJsonObject head = QJsonDocument::fromJson(f.readLine()).object();
+    if (head.value("version").toInt() != 2) return {};
+    QVariantList l;
+    while (!f.atEnd()) {
+        const QJsonArray e = QJsonDocument::fromJson(f.readLine()).array();
+        if (e.size() == 3 && (e[1] == QString("o") || e[1] == QString("r"))) l << QVariantMap{{"at", e[0].toDouble()}, {"kind", e[1].toString()}, {"data", e[2].toString().toUtf8()}, {"text", e[1] == QString("r") ? e[2].toString() : QString()}};
+    }
+    return {{"grid", QSize(qBound(2, head.value("width").toInt(80), 1000), qBound(1, head.value("height").toInt(24), 1000))}, {"events", l}};
+}
+
+// ---- what programs switch -------------------------------------------------------------
+
+static const QList<std::tuple<QString, GhosttyMode, QByteArray>> &switches()
+{
+    static const QList<std::tuple<QString, GhosttyMode, QByteArray>> l = {
+        {"Alternate screen", GHOSTTY_MODE_ALT_SCREEN_SAVE_CURSOR_CLEAR_ENTER, "1049"}, {"Bracketed paste", GHOSTTY_MODE_BRACKETED_PASTE, "2004"},
+        {"Mouse clicks", GHOSTTY_MODE_MOUSE_EVENT_NORMAL, "1000"}, {"Mouse movement", GHOSTTY_MODE_MOUSE_EVENT_ANY, "1003"},
+        {"Focus reports", GHOSTTY_MODE_FOCUS_EVENT, "1004"}, {"Application cursor keys", GHOSTTY_MODE_CURSOR_KEYS, "1"},
+        {"Application keypad", GHOSTTY_MODE_KEYPAD_KEYS, "66"}, {"Cursor visible", GHOSTTY_MODE_CURSOR_VISIBLE, "25"},
+        {"Wrap long lines", GHOSTTY_MODE_WRAPAROUND, "7"}, {"Reverse colors", GHOSTTY_MODE_REVERSE_COLORS, "5"}};
+    return l;
+}
+
+QVariantList TerminalView::modes() const
+{
+    QVariantList l;
+    for (const auto &[name, id, code] : switches()) l << QVariantMap{{"name", name}, {"on", mode(id)}};
+    return l;
+}
+
+void TerminalView::setMode(const QString &wanted, bool on)
+{
+    for (const auto &[name, id, code] : switches())
+        if (name == wanted) { const QByteArray b = "\x1b[?" + code + (on ? 'h' : 'l'); vt(b.constData(), size_t(b.size())); damage(true); }
+}
+
+void TerminalView::printPaper(const QString &what)
+{
+    const QString text = what == "selection" ? selectedText() : what == "screen" ? visibleRows().join('\n') : screenText();
+    if (text.trimmed().isEmpty()) { emit said(tr("Nothing to print")); return; }
+    auto *p = new QProcess(this);
+    connect(p, &QProcess::finished, this, [this, p](int code) { emit said(code ? tr("Printing failed: %1").arg(QString::fromUtf8(p->readAllStandardError()).simplified().right(160)) : tr("Sent to the printer")); p->deleteLater(); });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { emit said(tr("lp is not installed")); p->deleteLater(); } });
+    p->start("lp", {"-t", "axeTerm"});
+    p->write(text.toUtf8() + '\n');
+    p->closeWriteChannel();
+}
+
+QString TerminalView::pretty(const QString &how) const
+{
+    const QByteArray t = selectedText().toUtf8().trimmed();
+    if (how == "json") {
+        const auto d = QJsonDocument::fromJson(t);
+        return d.isNull() ? QString() : QString::fromUtf8(d.toJson()).trimmed();
+    }
+    if (how == "encoded") return QString::fromLatin1(t.toBase64());
+    QByteArray packed = t;
+    const auto r = QByteArray::fromBase64Encoding(packed.replace('\n', ""), QByteArray::AbortOnBase64DecodingErrors);
+    return r ? QString::fromUtf8(*r) : QString();
 }
 
 // ---- triggers ---------------------------------------------------------------------

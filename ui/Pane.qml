@@ -26,6 +26,8 @@ FocusScope {
     readonly property var cfg: term.config || Config // that of its profile
     onRulesChanged: term.ruleProfile = rules.profile ?? ""
     property bool alertWhenDone: false
+    property bool hears: false     // typing goes to all that do
+    function findCursor() { ring.restart() }
     readonly property bool lit: pane.cfg.opts.backgroundImage !== ""
 
     // {title} {folder} {path} {process} {host} {user} {size}
@@ -184,6 +186,22 @@ FocusScope {
         }
     }
 
+    Rectangle { // where the cursor is
+        id: target
+        readonly property real cx: (term.cursorRect.x + term.cursorRect.width / 2) * term.zx
+        readonly property real cy: (term.cursorRect.y + term.cursorRect.height / 2) * term.pixelZoom
+        property real far: 0
+        visible: ring.running
+        width: 30 + far * Math.max(pane.width, pane.height); height: width; radius: width / 2
+        x: cx - width / 2; y: cy - height / 2
+        color: "transparent"
+        border { width: 3; color: pane.cfg.accent }
+        SequentialAnimation {
+            id: ring
+            NumberAnimation { target: target; property: "far"; from: 1; to: 0; duration: 450; easing.type: Easing.OutCubic }
+            PauseAnimation { duration: 500 }
+        }
+    }
     Rectangle { // text being composed by an input method
         visible: term.preedit !== ""
         x: term.cursorRect.x * term.zx; y: term.cursorRect.y * term.pixelZoom
@@ -246,7 +264,7 @@ FocusScope {
     Text { // what is unusual about this pane
         visible: text !== ""
         anchors { right: parent.right; bottom: parent.bottom; margins: 8 }
-        text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", term.coprocess ? "coprocess" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
+        text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", term.coprocess ? "coprocess" : "", pane.hears ? "hears typing" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
         color: pane.cfg.accent
         font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
     }

@@ -314,6 +314,15 @@ for line in sys.stdin:
         term()->upload({d.filePath("a file.txt")});
         QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(d.filePath("up/a file.txt")), said.isEmpty() ? "" : qPrintable(said.last()[0].toString()), 8000);
 
+        write("up/report.txt", "numbers");
+        QTemporaryDir here;
+        term()->download("report.txt", here.path());
+        QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(here.filePath("report.txt")), said.isEmpty() ? "" : qPrintable(said.last()[0].toString()), 8000);
+        QTRY_VERIFY(said.last()[0].toString().startsWith("Downloaded"));
+        write("up/report.txt", "other");
+        term()->download("report.txt", here.path()); // never over what is there
+        QVERIFY(said.last()[0].toString().contains("already"));
+
         // The server goes away
         while (session.elapsed() < 6000) QTest::qWait(50);
         QProcess::execute("pkill", {"-P", QString::number(server.processId())});
@@ -1216,6 +1225,125 @@ for line in sys.stdin:
         p.start("python3", {"-c", "import axeterm\nasync def main(app): await app.panes()\naxeterm.run(main)"});
         QTRY_VERIFY_WITH_TIMEOUT(p.state() == QProcess::NotRunning, 8000);
         QVERIFY(p.exitCode() != 0 && p.readAllStandardError().contains("not a cookie of mine"));
+    }
+    void wholeTabsMove()
+    {
+        act("split_right");
+        act("new_tab");
+        act("goto_tab:1");
+        type("travels");
+        QTRY_VERIFY(term()->screenText().contains("travels"));
+        const QString id = term()->paneId();
+        act("group_tab:trip");
+        act("tab_to_new_window");
+        QCOMPARE(tabs(), 1);
+        QCOMPARE(m_app->windows().size(), 2);
+        QQuickWindow *first = m_win;
+        m_win = qobject_cast<QQuickWindow *>(m_app->windows().last().value<QObject *>());
+        QVERIFY(m_win != first && QTest::qWaitForWindowExposed(m_win));
+        QCOMPARE(panes(), 2);
+        QCOMPARE(term()->paneId(), id);
+        QCOMPARE(js("page.group").toString(), QString("trip"));
+        QCOMPARE(js("tabModel.count").toInt(), 1);
+        act("merge_windows"); // the other one comes here
+        QTRY_COMPARE(m_app->windows().size(), 1);
+        QCOMPARE(tabs(), 2);
+        act("next_group");
+        QCOMPARE(term()->paneId(), id);
+        m_win->requestActivate();
+        QTRY_VERIFY(term()->hasActiveFocus());
+        type("!");
+        QTRY_VERIFY(term()->screenText().contains("travels!"));
+    }
+    void chosenPanesHear()
+    {
+        act("toggle_hears");
+        act("split_right");
+        act("toggle_hears");
+        act("split_right"); // does not
+        act("previous_pane");
+        QTRY_VERIFY(term()->hasActiveFocus());
+        type("psst");
+        QTRY_COMPARE(js("page.panes.filter(p => p.term.screenText().includes('psst')).length").toInt(), 2);
+        QVERIFY(!js("page.panes[2].term.screenText().includes('psst')").toBool());
+    }
+    void recordingsPlay()
+    {
+        type("early");
+        QTRY_VERIFY(term()->frames() > 0);
+        QTest::qWait(400);
+        const int then = term()->frames();
+        type("-late");
+        QTRY_VERIFY(term()->frames() > then);
+        const QString file = term()->saveRecording(m_dir.filePath("try.cast"));
+        QVERIFY(!file.isEmpty());
+        act("clear_replay");
+        QCOMPARE(term()->frames(), 0);
+        act("play_recording:" + file);
+        QVERIFY(js("replay.open").toBool());
+        js("replay.go(replay.count - 1)");
+        QVERIFY(js("replay.view.screenText()").toString().contains("early-late"));
+        js("replay.go(" + QString::number(then - 1) + ")");
+        const QString shown = js("replay.view.screenText()").toString();
+        QVERIFY2(shown.contains("early") && !shown.contains("-late"), qPrintable(shown));
+        key(Qt::Key_Escape);
+        QVERIFY(!js("replay.open").toBool());
+        QVERIFY(m_app->readRecording(m_dir.filePath("config")).isEmpty());
+    }
+    void smallHelpers()
+    {
+        auto on = [&](const char *name) { for (const QVariant &v : term()->modes()) if (v.toMap()["name"] == name) return v.toMap()["on"].toBool(); return false; };
+        QVERIFY(!on("Bracketed paste") && on("Cursor visible"));
+        term()->setMode("Bracketed paste", true);
+        QVERIFY(on("Bracketed paste"));
+        term()->setMode("Bracketed paste", false);
+        term()->setMode("Alternate screen", true);
+        QVERIFY(on("Alternate screen"));
+        term()->setMode("Alternate screen", false);
+
+        print("{\"a\":[1,2]}\r\n");
+        term()->selectAll();
+        QCOMPARE(term()->pretty("json"), QString("{\n    \"a\": [\n        1,\n        2\n    ]\n}"));
+        QVERIFY(term()->pretty("decoded").isEmpty());
+        act("show_as:json");
+        QVERIFY(js("composer.open").toBool());
+        js("composer.hide()");
+
+        const QByteArray path = qgetenv("PATH");
+        script("bin/lp", "#!/bin/sh\ncat > " + m_dir.filePath("paper").toUtf8() + "\n");
+        qputenv("PATH", m_dir.path().toUtf8() + "/bin:" + path);
+        act("print:selection");
+        QTRY_VERIFY(QFileInfo(m_dir.filePath("paper")).size() > 5);
+        qputenv("PATH", path);
+
+        for (int i = 0; i < 100; ++i) print("more\r\n");
+        QVERIFY(term()->showSelection());
+        QTRY_VERIFY(term()->visibleRows().contains("{\"a\":[1,2]}"));
+        act("find_cursor");
+        QTRY_VERIFY(!term()->visibleRows().contains("{\"a\":[1,2]}"));
+        term()->clearSelection();
+        QVERIFY(!term()->showSelection());
+
+        QFile f(m_cfg->path());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray before = f.readAll();
+        f.close();
+        QVERIFY(!m_cfg->addLine("trigger", "nonsense").isEmpty());
+        QVERIFY(m_cfg->errors().isEmpty() && m_cfg->triggers().isEmpty());
+        QCOMPARE(m_cfg->addLine("trigger", "title:\"got \\1\" ^go (.*)$"), QString());
+        QCOMPARE(m_cfg->triggers().size(), 1);
+        act("toggle_triggers");
+        QVERIFY(m_cfg->triggers().isEmpty());
+        act("toggle_triggers");
+        QCOMPARE(m_cfg->triggers().size(), 1);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(before);
+        f.close();
+        m_cfg->reload();
+        const QString made = m_app->newScript("My Try!");
+        QCOMPARE(QFileInfo(made).fileName(), QString("my-try-.py"));
+        QVERIFY(QFileInfo(made).size() > 50);
+        QFile::remove(made);
     }
     void toolbeltHelps()
     {

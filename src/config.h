@@ -93,7 +93,9 @@ public:
     QVariant value(const QString &key) const;
     QStringList list(const QString &key) const { return m_lists.value(key); }
 
-    const QList<Trigger> &triggers() const { return m_triggers; }
+    const QList<Trigger> &triggers() const { static const QList<Trigger> none; return value("triggers").toBool() ? m_triggers : none; }
+    // One more line in the file. What was wrong with it, or nothing.
+    Q_INVOKABLE QString addLine(const QString &key, const QString &value);
     // Bindings of several chords. `typed` collects them; pending: more must follow.
     QString sequenceFor(QList<QKeyCombination> &typed, const QKeyEvent *e, bool *pending) const;
     Qt::KeyboardModifiers remapped(Qt::KeyboardModifiers held) const;

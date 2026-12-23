@@ -63,6 +63,7 @@ public:
     Q_INVOKABLE void openConfig();
     Q_INVOKABLE QQuickWindow *frontWindow() const { return front(); }
     Q_INVOKABLE void openFolder(const QString &path);
+    Q_INVOKABLE void openFile(const QString &path) { openFolder(path); }
     Q_INVOKABLE QStringList sshHosts() const; // from ~/.ssh/config
     Q_INVOKABLE QString sshCommand(const QString &host) const;
     Q_INVOKABLE QString clipboardText() const;
@@ -82,6 +83,9 @@ public:
     Q_INVOKABLE void visited(const QString &dir);
     Q_INVOKABLE QStringList folders();
     Q_INVOKABLE QString notes() const;
+    Q_INVOKABLE QString newScript(const QString &title); // its file
+    Q_INVOKABLE QVariantMap readRecording(const QString &file) const; // grid, events
+    Q_INVOKABLE QVariantList windows() const { QVariantList l; for (const auto &w : m_windows) if (w && w != m_dropDown) l << QVariant::fromValue(w.data()); return l; }
     Q_INVOKABLE void setNotes(const QString &text);
     Q_INVOKABLE QObject *webProfile(); // for web pages in panes
     Q_INVOKABLE void openOutside(const QString &url) { QDesktopServices::openUrl(QUrl(url)); }

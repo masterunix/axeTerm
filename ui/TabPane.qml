@@ -9,7 +9,7 @@ Pane {
     readonly property var host: page ? page.host : null
     current: page ? page.current === p : false
     alone: page ? page.panes.length < 2 || page.zoomed !== null : true
-    broadcasting: page ? page.broadcast || (host ? host.broadcastAll : false) : false
+    broadcasting: page ? page.broadcast || hears || (host ? host.broadcastAll : false) : false
     opaque: page ? page.opaque : false
     soft: page ? page.soft : false
     res: page ? page.res : 1
@@ -22,6 +22,7 @@ Pane {
     term.onCommandFinished: (code) => { page.failed = code !== 0; if (!page.inView) page.finished = true }
     term.onTyped: bytes => {
         if (!p.term.activeFocus) return
+        if (hears && host && !host.broadcastAll && !page.broadcast) { for (const other of host.allPanes()) if (other !== p && other.hears) other.term.sendBytes(bytes); return }
         for (const other of host && host.broadcastAll ? host.allPanes() : page.broadcast ? page.panes : []) if (other !== p) other.term.sendBytes(bytes)
     }
 }

@@ -131,6 +131,7 @@ const QList<Def> &defs()
         {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
         {"command-times", false},
         {"line-times", false},
+        {"triggers", true},                // all of them
         {"toolbelt", false},
         {"toolbelt-width", 240},
         {"toolbelt-items", QStringLiteral("notes folders commands jobs")},
@@ -1565,4 +1566,20 @@ Qt::KeyboardModifiers Config::remapped(Qt::KeyboardModifiers held) const
     for (const QString &p : pairs) if (held & modifierFromName(p.section('=', 0, 0).trimmed())) out &= ~Qt::KeyboardModifiers(modifierFromName(p.section('=', 0, 0).trimmed()));
     for (const QString &p : pairs) if (held & modifierFromName(p.section('=', 0, 0).trimmed())) out |= modifierFromName(p.section('=', 1).trimmed());
     return out;
+}
+
+QString Config::addLine(const QString &key, const QString &value)
+{
+    if (value.trimmed().isEmpty() || value.contains('\n')) return tr("needs a value");
+    flush();
+    QFile in(m_path);
+    const QByteArray before = in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
+    in.close();
+    const qsizetype wrong = m_errors.size();
+    auto write = [&](const QByteArray &b) { QSaveFile out(m_path); if (out.open(QIODevice::WriteOnly)) { out.write(b); if (out.commit()) load(); } };
+    write(before + (before.isEmpty() || before.endsWith('\n') ? "" : "\n") + (key + " = " + value.trimmed() + '\n').toUtf8());
+    if (m_errors.size() <= wrong) return {};
+    const QString why = m_errors.last(); // not something to leave behind
+    write(before);
+    return why;
 }

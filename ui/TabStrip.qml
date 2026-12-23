@@ -106,7 +106,7 @@ Item {
             readonly property bool roomy: !strip.vertical || strip.width > strip.rail + 2
             // The first of a group carries its name; a folded group is only that.
             readonly property string group: page.group
-            readonly property bool first: { strip.win.groupStamp; strip.tabs.count; return group !== "" && (index === 0 || strip.tabs.get(index - 1).page.group !== group) }
+            readonly property bool first: { strip.win.groupStamp; strip.tabs.count; return group !== "" && (index === 0 || strip.tabs.get(index - 1)?.page?.group !== group) }
             readonly property bool away: group !== "" && strip.win.folded.includes(group)
             readonly property int head: !first ? 0 : strip.vertical ? 22 : Math.min(120, groupWidth.width + 18)
             readonly property int bodyWidth: strip.vertical ? list.width : away ? 0 : list.tabWidth

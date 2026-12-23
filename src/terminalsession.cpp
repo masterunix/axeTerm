@@ -640,9 +640,9 @@ QString TerminalView::sshCommand() const
     return l.join(' ');
 }
 
-void TerminalView::upload(const QStringList &files)
+// What scp needs to go the way our ssh went.
+QStringList TerminalView::scpOptions() const
 {
-    if (m_sshHost.isEmpty() || files.isEmpty()) return;
     // scp spells two of ssh's options differently, and cannot ask for a password here.
     QStringList args{"-r", "-o", "BatchMode=yes"};
     const QString run = qEnvironmentVariable("XDG_RUNTIME_DIR");
@@ -656,19 +656,39 @@ void TerminalView::upload(const QStringList &files)
         else if (a[1] == 'p') args << "-o" << "Port=" + value;
         else args << a.left(2) << value;
     }
-    args << "--" << files;
-    args << m_sshHost + ':' + (m_remoteDir.isEmpty() ? QString() : m_remoteDir + '/');
+    return args << "--";
+}
+
+void TerminalView::copyFiles(const QStringList &args, const QString &before, const QString &after, const QString &failed)
+{
     auto *p = new QProcess(this);
     p->setProcessChannelMode(QProcess::MergedChannels);
     p->setStandardInputFile(QProcess::nullDevice());
-    const QString what = files.size() == 1 ? QFileInfo(files[0]).fileName() : tr("%1 files").arg(files.size());
-    emit said(tr("Uploading %1").arg(what));
-    connect(p, &QProcess::finished, this, [this, p, what](int code) {
-        emit said(code == 0 ? tr("Uploaded %1 to %2").arg(what, m_sshHost) : tr("The upload failed: %1").arg(QString::fromUtf8(p->readAll()).simplified().right(160)));
+    emit said(before);
+    connect(p, &QProcess::finished, this, [this, p, after, failed](int code) {
+        emit said(code == 0 ? after : failed + QString::fromUtf8(p->readAll()).simplified().right(160));
         p->deleteLater();
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { emit said(tr("scp is not installed")); p->deleteLater(); } });
     p->start("scp", args);
+}
+
+void TerminalView::upload(const QStringList &files)
+{
+    if (m_sshHost.isEmpty() || files.isEmpty()) return;
+    const QString what = files.size() == 1 ? QFileInfo(files[0]).fileName() : tr("%1 files").arg(files.size());
+    copyFiles(scpOptions() << files << m_sshHost + ':' + (m_remoteDir.isEmpty() ? QString() : m_remoteDir + '/'),
+              tr("Uploading %1").arg(what), tr("Uploaded %1 to %2").arg(what, m_sshHost), tr("The upload failed: "));
+}
+
+void TerminalView::download(const QString &file, const QString &to)
+{
+    if (m_sshHost.isEmpty() || file.trimmed().isEmpty()) return;
+    const QString from = file.startsWith('/') || file.startsWith('~') || m_remoteDir.isEmpty() ? file : m_remoteDir + '/' + file;
+    const QString folder = to.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) : to, what = QFileInfo(from).fileName();
+    QDir().mkpath(folder);
+    if (QFileInfo::exists(folder + '/' + what)) { emit said(tr("%1 is in %2 already").arg(what, folder)); return; } // nothing gets overwritten
+    copyFiles(scpOptions() << m_sshHost + ':' + from << folder + '/', tr("Downloading %1").arg(what), tr("Downloaded %1").arg(what), tr("The download failed: "));
 }
 
 // ---- agents ------------------------------------------------------------------------

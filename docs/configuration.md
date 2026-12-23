@@ -124,6 +124,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `open-links-in` | `browser` | `pane` opens web links beside the terminal |
 | `toolbelt` | `false` | A panel at the side. `toolbelt-items` says what is in it: `notes folders commands jobs caught snippets marks`; `toolbelt-width` how wide |
 | `tab-status-colors` | `true` | A stripe on each tab: blue works, yellow waits for you, green is done, red failed |
+| `triggers` | `true` | `false` turns all of them off |
 | `line-times` | `false` | When each line was printed, at the right edge |
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
@@ -188,6 +189,7 @@ A rule holds while the pane's `folder:`, `process:`, `title:` or `host:` fits, a
 
 - **Instant replay** steps back through what a pane showed, also what a full-screen program has painted over since. `instant-replay` is the
   memory for it in megabytes per pane, 4 by default and 0 for off. Nothing is written to disk.
+- **Recordings**: "Save a recording" writes what the replay holds to a file in asciinema's format, "Play a recording…" shows one.
 - **Notes**: "Write a note on this line…" puts one at the right edge, "Marks and notes…" lists them all.
 - **Passwords** are kept in the system's keychain (libsecret on Linux, Keychain on macOS); axeTerm only stores their names. A password is
   typed where a program asks for one; anywhere else you are asked first. "Save a password…" adds one.
@@ -221,6 +223,7 @@ times and agents on the server show up as if they were here. Nothing stays insta
 
 - New tabs and splits open on the same server. "New tab on this computer" gives you a local one.
 - Drop files on the pane to upload them into its folder. axeTerm asks first.
+- "Download a file from the server…" fetches one into your downloads. Nothing there is overwritten.
 - When the connection breaks, Enter connects again.
 - "Log in to a server…" lists the names from your ssh configuration.
 
@@ -294,7 +297,9 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
 `pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
-`float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
+`toggle_hears`, `tab_to_new_window`, `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
+`add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
+`find_cursor`, `show_selection`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
@@ -304,7 +309,7 @@ use the mouse, Ctrl+wheel zooms.
 ## A window that drops down
 
 `axeterm --drop-down` shows a terminal at an edge of the screen, over everything else, and hides it again; what runs in it goes on. Bind it to
-a key in your desktop, in Hyprland for example with `bind = SUPER, grave, exec, axeterm --drop-down`. It uses the layer shell on Wayland if
+a key in your desktop, in Hyprland for example with `bind = SUPER ALT, grave, exec, axeterm --drop-down`. It uses the layer shell on Wayland if
 axeTerm was built with layer-shell-qt, and an ordinary window without a frame elsewhere.
 
 | Option | Default | |

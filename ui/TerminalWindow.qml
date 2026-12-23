@@ -37,13 +37,16 @@ Window {
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
         ["Reopen closed tab", "reopen_tab"], ["Show all tabs", "tab_overview"], ["Open quickly…", "open_quickly"], ["Recent folders…", "recent_folders"],
-        ["Hide tab, keep it running", "bury_tab"], ["Hidden tabs…", "buried_tabs"], ["Restart the shell here", "restart"], ["Instant replay", "instant_replay"],
+        ["Hide tab, keep it running", "bury_tab"], ["Hidden tabs…", "buried_tabs"], ["Restart the shell here", "restart"], ["Instant replay", "instant_replay"], ["Clear instant replay", "clear_replay"], ["Save a recording", "save_recording"], ["Play a recording…", "play_recording"], ["What programs switched…", "modes"], ["Download a file from the server…", "download"],
+        ["Add a trigger…", "add_trigger"], ["Turn triggers on or off", "toggle_triggers"], ["New Python script…", "new_script"], ["Folder of the scripts", "scripts_folder"], ["Take a screenshot", "screenshot"],
+        ["Print the screen", "print:screen"], ["Print the selection", "print:selection"], ["Print everything", "print:all"],
         ["Save windows as…", "save_arrangement"], ["Open saved windows…", "restore_arrangement"], ["New window", "new_window"], ["Close window", "close_window"],
         ["Split right", "split_right"], ["Split down", "split_down"], ["Split left", "split_left"], ["Split up", "split_up"], ["Close pane", "close_pane"],
         ["Zoom pane", "toggle_zoom"], ["Equalize panes", "equalize_panes"],
         ["Move divider left", "resize_split:left"], ["Move divider right", "resize_split:right"],
         ["Move divider up", "resize_split:up"], ["Move divider down", "resize_split:down"], ["Float pane, or put it back", "float_pane"], ["New floating pane", "new_float"], ["Show or hide floating panes", "toggle_floats"],
         ["Put tab into a group…", "group_tab"], ["Take tab out of its group", "ungroup_tab"], ["Fold or unfold group", "fold_group"], ["Type in all panes at once", "toggle_broadcast"], ["Type in all tabs at once", "toggle_broadcast_all"],
+        ["Type in this pane together with others", "toggle_hears"], ["Move tab to a new window", "tab_to_new_window"], ["Bring all windows together", "merge_windows"], ["Next tab group", "next_group"],
         ["Move pane to a new tab", "pane_to_new_tab"], ["Move pane to a new window", "pane_to_new_window"], ["Move pane to another tab…", "pane_to_tab"],
         ["Swap pane with the one to the left", "swap_pane:left"], ["Swap pane with the one to the right", "swap_pane:right"], ["Swap pane with the one above", "swap_pane:up"], ["Swap pane with the one below", "swap_pane:down"],
         ["Next pane", "next_pane"], ["Previous pane", "previous_pane"], ["Pane to the left", "focus_left"],
@@ -51,6 +54,7 @@ Window {
         ["Copy", "copy"], ["Paste", "paste"], ["Paste selection", "paste_selection"], ["Paste as one quoted word", "paste_escaped"],
         ["Paste slowly", "paste_slowly"], ["Edit, then paste", "paste_edited"], ["Paste as one line", "paste_as:line"], ["Paste with tabs as spaces", "paste_as:spaces"], ["Paste as plain characters", "paste_as:plain"],
         ["Paste as Base64", "paste_as:base64"], ["Paste, decoding Base64", "paste_as:decoded"], ["Paste a file as Base64…", "paste_file"],
+        ["Copy the last command", "copy_last_command"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
         ["Copy with colors", "copy_as:styled"], ["Copy as HTML", "copy_as:html"], ["Copy with escape codes", "copy_as:codes"], ["Copy as one line", "copy_as:line"],
         ["Type a password…", "password"], ["Save a password…", "save_password"], ["Forget a password…", "forget_password"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Complete a word from the screen", "autocomplete"],
         ["Select with the keyboard", "copy_mode"], ["Write a command in a box", "composer"], ["Select all", "select_all"],
@@ -60,7 +64,7 @@ Window {
         ["Save output to a file", "save_output"], ["Start or stop logging", "toggle_logging"], ["Alert when this command ends", "alert_when_done"],
         ["Jump to previous prompt", "previous_prompt"], ["Jump to next prompt", "next_prompt"],
         ["Mark this line", "set_mark"], ["Write a note on this line…", "annotate"], ["Marks and notes…", "marks"], ["Remove all marks", "clear_marks"], ["Links on the screen…", "links"],
-        ["Show only lines with…", "filter"], ["Lines caught by triggers…", "captured_output"], ["Run a coprocess…", "coprocess"], ["Stop the coprocess", "stop_coprocess"], ["Previous mark", "previous_mark"], ["Next mark", "next_mark"],
+        ["Show only lines with…", "filter"], ["Lines caught by triggers…", "captured_output"], ["Run a coprocess…", "coprocess"], ["Stop the coprocess", "stop_coprocess"], ["Previous mark", "previous_mark"], ["Where is the cursor?", "find_cursor"], ["Go to the selection", "show_selection"], ["Next mark", "next_mark"],
         ["Scroll page up", "scroll_page_up"], ["Scroll page down", "scroll_page_down"],
         ["Scroll to top", "scroll_top"], ["Scroll to bottom", "scroll_bottom"],
         ["Scroll line up", "scroll_lines:-1"], ["Scroll line down", "scroll_lines:1"],
@@ -167,7 +171,8 @@ Window {
     Component.onCompleted: {
         if (Config.opts.windowState === "maximized") showMaximized()
         else if (Config.opts.windowState === "fullscreen") showFullScreen()
-        if (restoreState && restoreState.pane) { addPage().adopt(restoreState.pane, true); selectTab(0) }
+        if (restoreState && restoreState.page) { addPage().receive(restoreState.page); selectTab(0) }
+        else if (restoreState && restoreState.pane) { addPage().adopt(restoreState.pane, true); selectTab(0) }
         else if (restoreState && restoreState.tabs && restoreState.tabs.length) {
             for (const t of restoreState.tabs) if (t) addPage().restore(t)
             selectTab(Math.max(0, Math.min(restoreState.current || 0, tabs.count - 1)))
@@ -452,7 +457,47 @@ Window {
         }
         case "split_right": page.split(true); break
         case "split_down": page.split(false); break
+        case "toggle_hears": page.current.hears = !page.current.hears; break
+        case "tab_to_new_window": {
+            if (page.tmux) { say("tmux decides where its windows are"); break }
+            if (tabs.count < 2) break
+            const p = page
+            App.newWindow("", "", { page: p.hand() })
+            removePage(p)
+            break
+        }
+        case "merge_windows":
+            for (const w of App.windows()) {
+                if (w === win) continue
+                for (const p of w.allPages()) if (!p.tmux) addPage().receive(p.hand())
+                w.closing = true
+                w.close()
+            }
+            selectTab(tabs.count - 1)
+            break
+        case "next_group": {
+            const l = groups()
+            if (!l.length) { toast.show("There are no groups"); break }
+            const g = l[(l.indexOf(page.group) + 1) % l.length]
+            for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.group === g) { selectTab(i); break }
+            break
+        }
+        case "clear_replay": t.forgetFrames(); toast.show("The replay is empty"); break
+        case "save_recording": { const f = t.saveRecording(); toast.show(f ? "Saved " + f : "Nothing recorded yet"); break }
+        case "play_recording": if (arg) replay.play(arg); else pickRecording.open(); break
+        case "modes": palette.choose("Switch", t.modes().map(m => ({ title: m.name, hint: m.on ? "on" : "off", run: () => t.setMode(m.name, !m.on) }))); break
+        case "download": if (!t.sshHost) toast.show("This pane is not on a server"); else if (arg) t.download(arg); else palette.type("File or folder on " + t.sshHost, q => t.download(q)); break
+        case "add_trigger": palette.type("For example: notify ^Build done", q => { const wrong = Config.addLine("trigger", q); toast.show(wrong || "Added") }); break
+        case "toggle_triggers": Config.set("triggers", !Config.opts.triggers); toast.show(Config.opts.triggers ? "Triggers are on" : "Triggers are off"); break
+        case "new_script": palette.type("Name of the script", q => { const f = App.newScript(q); if (f) App.openFile(f) }); break
+        case "scripts_folder": App.newScript("example"); App.openFolder(Config.path.replace(/[^/]*$/, "scripts")); break
+        case "print": t.printPaper(arg || "screen"); break
+        case "copy_last_command": { const c = t.lastRun(false).command; if (c) App.copyText(c); toast.show(c ? "Copied " + c : "No command yet"); break }
+        case "show_as": { const s = t.pretty(arg); if (s) composer.show(s); else toast.show(t.selectedText() ? "The selection is not that" : "Select something first"); break }
+        case "find_cursor": t.scrollToEdge(false); page.current.findCursor(); break
+        case "show_selection": if (!t.showSelection()) toast.show("Nothing is selected"); break
         case "script": Api.runScript(arg); break
+        case "move_float": if (!page.nudge(arg === "left" ? -0.05 : arg === "right" ? 0.05 : 0, arg === "up" ? -0.05 : arg === "down" ? 0.05 : 0)) toast.show("This pane does not float"); break
         case "float_pane": if (!page.toggleFloat()) toast.show("It needs another pane to float over"); break
         case "new_float": page.newFloat(); break
         case "toggle_floats": if (page.floats.length) page.showFloats(!page.floatsShown); else page.newFloat(); break
@@ -721,6 +766,7 @@ Window {
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
     ColorPicker { id: colors; cfg: win.cfg }
+    FileDialog { id: pickRecording; title: "Recording to play"; nameFilters: ["Recordings (*.cast)"]; onAccepted: replay.play(decodeURIComponent(String(selectedFile).replace("file://", ""))) }
     FileDialog { id: pickFile; title: "File to paste as Base64"; onAccepted: { const wrong = win.term.pasteAs("file", decodeURIComponent(String(selectedFile).replace("file://", ""))); if (wrong) toast.show(wrong) } }
     ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }
 
