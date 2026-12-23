@@ -126,7 +126,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `term` | `xterm-256color` | |
 | `log-name` | `axeterm-{date}-{time}-{id}` | Name of the file, also with `{folder}` `{process}` `{title}` `{host}` |
 | `log-directory` | | Record every pane into a file there |
-| `open-with` | | Opens files you Ctrl+click: `code -g {file}:{line}`. Without it their folder is shown |
+| `open-with` | | Opens files you Ctrl+click, also names like `src/main.c:12`: `code -g {file}:{line}`. Without it their folder is shown |
 | `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |
 | `open-links-in` | `browser` | `pane` opens web links beside the terminal |
 | `toolbelt` | `false` | A panel at the side. `toolbelt-items` says what is in it: `notes folders commands jobs caught snippets marks`; `toolbelt-width` how wide |

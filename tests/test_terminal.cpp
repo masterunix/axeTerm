@@ -746,6 +746,38 @@ private slots:
         QTRY_VERIFY(f.exists() && f.size() > 0);
         QVERIFY(f.open(QIODevice::ReadOnly));
         QCOMPARE(QString::fromUtf8(f.readAll()).trimmed(), src + " 12");
+        f.close();
+        // Names as compilers print them, seen from where the program is
+        QDir(m_dir.path()).mkpath("sub/deep");
+        file("sub/deep/util.c", "x");
+        QFile::remove(out);
+        setOption("working-directory", m_dir.path());
+        t = show("sub/deep/util.c:3:1: warning\r\nmain.c:4: note\r\nnope/none.c:5: gone\r\n");
+        QTRY_VERIFY(t->screenText().contains("gone"));
+        for (const auto &[row, want] : {std::pair(0.5, m_dir.filePath("sub/deep/util.c") + " 3"), std::pair(1.5, src + " 4")}) {
+            QFile::remove(out);
+            QTest::mouseClick(m_win.get(), Qt::LeftButton, Qt::ControlModifier, cell(t, 4.5, row));
+            QTRY_VERIFY(f.exists() && f.size() > 0);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(QString::fromUtf8(f.readAll()).trimmed(), want);
+            f.close();
+        }
+        QFile::remove(out);
+        QTest::mouseClick(m_win.get(), Qt::LeftButton, Qt::ControlModifier, cell(t, 4.5, 2.5));
+        QTest::qWait(150);
+        QVERIFY(!f.exists());
+        setOption("working-directory", "");
+        // A link comes from anybody. Behind the plus of vim, this would be run.
+        for (const auto &[line, want] : {std::pair("L:!touch x", "1"), std::pair("L7:!touch x", "7"), std::pair("L30-L40", "30"), std::pair("L99999999999", "1"), std::pair("top", "1")}) {
+            QFile::remove(out);
+            QUrl url = QUrl::fromLocalFile(src);
+            url.setFragment(line);
+            t->follow(url.toString());
+            QTRY_VERIFY(f.exists() && f.size() > 0);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(QString::fromUtf8(f.readAll()).trimmed(), src + ' ' + want);
+            f.close();
+        }
     }
     void copyModeSelectsWithKeys()
     {
@@ -871,11 +903,16 @@ private slots:
         QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, cell(t, 3.5, 2.5));
         QTRY_COMPARE(keys(), QByteArray("\x1b[<0;4;3M\x1b[<0;4;3m"));
         QVERIFY(!t->hasSelection());
+        // Shift in the middle: what was pressed is let go, too
+        QTest::mousePress(m_win.get(), Qt::LeftButton, {}, cell(t, 3.5, 2.5));
+        QTest::mouseRelease(m_win.get(), Qt::LeftButton, Qt::ShiftModifier, cell(t, 3.5, 2.5));
+        QTRY_VERIFY(keys().size() > 18 && keys().endsWith('m'));
+        const QByteArray soFar = keys();
         // Shift overrides the program.
         QTest::mousePress(m_win.get(), Qt::LeftButton, Qt::ShiftModifier, cell(t, 0.1, 0.5));
         QTest::mouseRelease(m_win.get(), Qt::LeftButton, Qt::ShiftModifier, cell(t, 0.1, 0.5));
         QTest::qWait(50);
-        QCOMPARE(keys(), QByteArray("\x1b[<0;4;3M\x1b[<0;4;3m"));
+        QCOMPARE(keys(), soFar);
     }
 
     void searchCountsAndMoves()

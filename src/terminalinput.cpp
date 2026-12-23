@@ -391,6 +391,7 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
         return;
     }
     if (mouseTracked(e->modifiers())) {
+        m_reported = true;
         sendMouse(GHOSTTY_MOUSE_ACTION_PRESS, toButton(e->button()), e->position(), e->modifiers(), true);
         return;
     }
@@ -420,7 +421,7 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e)
         gestureEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG, e->position(), e->modifiers());
         const bool outside = e->position().y() < 0 || e->position().y() > height();
         if (outside != m_scrollTimer.isActive()) outside ? m_scrollTimer.start() : m_scrollTimer.stop();
-    } else if (m_pressed && mouseTracked(e->modifiers())) {
+    } else if (m_pressed && m_reported) { // also with Shift by now: who heard of the press hears of the rest
         const int b = m_pressed & Qt::LeftButton ? GHOSTTY_MOUSE_BUTTON_LEFT
             : m_pressed & Qt::MiddleButton       ? GHOSTTY_MOUSE_BUTTON_MIDDLE : GHOSTTY_MOUSE_BUTTON_RIGHT;
         sendMouse(GHOSTTY_MOUSE_ACTION_MOTION, b, e->position(), e->modifiers(), true);
@@ -446,10 +447,11 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *e)
         else if (m_pressCell.x() >= 0 && m_pressCell == cellAt(e->position())) {
             moveCursorTo(m_pressCell);
         }
-    } else if (m_pressed && mouseTracked(e->modifiers())) {
+    } else if (m_pressed && m_reported) {
         sendMouse(GHOSTTY_MOUSE_ACTION_RELEASE, toButton(e->button()), e->position(), e->modifiers(), e->buttons());
     }
     m_pressed = e->buttons();
+    if (!m_pressed) m_reported = false;
 }
 
 // Clicking into the command line moves the cursor there, by arrow keys.
@@ -506,7 +508,10 @@ void TerminalView::openLink(const QString &link)
     QStringList args = Platform::splitWords(config()->value("open-with").toString());
     if (args.isEmpty()) { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath())); return; }
     if (args.filter("{file}").isEmpty()) args << "{file}";
-    const QString line = url.fragment().startsWith('L') ? url.fragment().mid(1) : QStringLiteral("1");
+    // The link may come from whatever printed something, and vim runs what stands behind a plus: only a number is a line.
+    static const QRegularExpression number("^L(\\d{1,9})(?!\\d)");
+    const auto at = number.match(url.fragment());
+    const QString line = at.hasMatch() ? at.captured(1) : QStringLiteral("1");
     for (QString &a : args) a.replace("{line}", line).replace("{file}", file);
     const QString program = args.takeFirst();
     if (!QProcess::startDetached(program, args, QFileInfo(file).absolutePath()))
@@ -1116,7 +1121,9 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
     QString text;
     for (int y = first; y <= last; ++y) text += rowText(y);
     static const QRegularExpression re(QStringLiteral(
-        R"((?:https?://|file://|mailto:)[^\s<>"'`│┃║]+|(?<![\w./~-])(?:~|\.{1,2})?/[\w.+@%-]+(?:/[\w.+@%-]+)*(?::\d+)?)"));
+        R"((?:https?://|file://|mailto:)[^\s<>"'`│┃║]+|(?<![\w./~-])(?:~|\.{1,2})?/[\w.+@%-]+(?:/[\w.+@%-]+)*(?::\d+)?)"
+        // As compilers and grep print them. Only what exists is a link.
+        R"(|(?<![\w./~-])[\w.+@%-]+(?:/[\w.+@%-]+)+(?::\d+)?|(?<![\w./~-])[\w+@%-][\w.+@%-]*\.\w+:\d+)"));
     const int at = (cell.y() - first) * m_cols + cell.x();
     for (auto it = re.globalMatch(text); it.hasNext();) {
         QString m;
@@ -1128,6 +1135,7 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
         const int from = int(match.capturedStart()), to = from + int(m.size()) - 1;
         if (at < from || at > to) continue;
         if (!m.contains("://") && !m.startsWith("mailto:")) {
+            if (!m_sshHost.isEmpty()) return {}; // it is over there
             QString path = m;
             static const QRegularExpression line(":(\\d+)$");
             const QString number = line.match(path).captured(1);
