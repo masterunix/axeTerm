@@ -6,6 +6,7 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QMimeData>
 #include <QProcess>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -92,6 +93,9 @@ class TestUi : public QObject {
         f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
         return f.fileName();
     }
+
+    void print(const QByteArray &b) { QMetaObject::invokeMethod(term(), "printForTest", Q_ARG(QByteArray, b)); }
+    QStringList offered() { QStringList l; for (const QVariant &v : js("palette.hits.map(h => h.title)").toList()) l << v.toString(); return l; }
 
 private slots:
     void initTestCase()
@@ -710,6 +714,254 @@ for line in sys.stdin:
         QVERIFY2(glow > dark + 8 && glow < bright, qPrintable(QString("%1 between %2 and %3").arg(glow).arg(dark).arg(bright)));
         QTRY_VERIFY_WITH_TIMEOUT(light() < dark + 4, 5000); // and gone
         act("look:neon-cyan");
+    }
+    void panesMoveWithTheirProgram()
+    {
+        act("split_right");
+        QCOMPARE(panes(), 2);
+        type("moving");
+        QTRY_VERIFY(term()->screenText().contains("moving"));
+        const QString id = term()->paneId();
+        const auto across = [&] { return js("page.current.x").toDouble(); };
+        QVERIFY(across() > 100);
+        act("swap_pane:left");
+        QCOMPARE(term()->paneId(), id);
+        QCOMPARE(across(), 0.0);
+
+        act("pane_to_new_tab");
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(panes(), 1);
+        QCOMPARE(term()->paneId(), id);
+        QCOMPARE(js("tabModel.get(0).page.panes.length").toInt(), 1);
+        QTRY_VERIFY(term()->hasActiveFocus());
+        type("-on");
+        QTRY_VERIFY(term()->screenText().contains("moving-on"));
+
+        act("pane_to_tab"); // the list offers the other one
+        QCOMPARE(offered().size(), 1);
+        js("palette.run(0)");
+        QTRY_COMPARE(tabs(), 1);
+        QCOMPARE(panes(), 2);
+        QCOMPARE(term()->paneId(), id);
+
+        QQuickWindow *first = m_win;
+        act("pane_to_new_window");
+        QCOMPARE(panes(), 1);
+        QVERIFY(term()->paneId() != id);
+        for (QWindow *w : QGuiApplication::topLevelWindows()) // OpenGL has a hidden one of its own
+            if (auto *q = qobject_cast<QQuickWindow *>(w); q && q != first && q->isVisible()) m_win = q;
+        QVERIFY(m_win != first);
+        QVERIFY(QTest::qWaitForWindowExposed(m_win));
+        m_win->requestActivate();
+        QTRY_VERIFY(term() && term()->paneId() == id && term()->hasActiveFocus());
+        type("-again");
+        QTRY_VERIFY(term()->screenText().contains("moving-on-again"));
+        // The window it came from may go; the pane is no longer its.
+        first->setProperty("closing", true);
+        first->close();
+        QTest::qWait(60);
+        type("!");
+        QTRY_VERIFY(term()->screenText().contains("again!"));
+    }
+    void tabsHide()
+    {
+        act("new_tab");
+        type("still-here");
+        QTRY_VERIFY(term()->screenText().contains("still-here"));
+        const QString id = term()->paneId();
+        act("bury_tab");
+        QCOMPARE(tabs(), 1);
+        QVERIFY(term()->paneId() != id);
+        act("bury_tab"); // not the last one
+        QCOMPARE(tabs(), 1);
+        act("buried_tabs");
+        QCOMPARE(offered().size(), 1);
+        js("palette.run(0)");
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(term()->paneId(), id);
+        QVERIFY(term()->screenText().contains("still-here"));
+    }
+    void typingInEveryTab()
+    {
+        act("new_tab");
+        QTRY_VERIFY(term()->hasActiveFocus());
+        act("toggle_broadcast_all");
+        type("both");
+        QTRY_VERIFY(js("tabModel.get(0).page.current.term.screenText().includes('both') && tabModel.get(1).page.current.term.screenText().includes('both')").toBool());
+        act("toggle_broadcast_all");
+        type("one");
+        QTRY_VERIFY(term()->screenText().contains("bothone"));
+        QVERIFY(!js("tabModel.get(0).page.current.term.screenText().includes('one')").toBool());
+    }
+    void restartKeepsTheText()
+    {
+        type("before");
+        QTRY_VERIFY(term()->screenText().contains("before"));
+        const QString id = term()->paneId();
+        for (int i = 0; i < 3; ++i) { term()->restart(); QTest::qWait(40); }
+        type("after");
+        QTRY_VERIFY(term()->screenText().contains("after"));
+        QVERIFY(term()->screenText().contains("before") && term()->screenText().contains("[restarted]"));
+        QCOMPARE(term()->paneId(), id);
+        QCOMPARE(tabs(), 1); // the end of the old program closed nothing
+    }
+    void notesAndLinks()
+    {
+        print("first line\r\nsee https://a.example/x, and (https://b.example/y).\r\n");
+        act("annotate:look here");
+        print("third\r\n");
+        for (int i = 0; i < 200; ++i) print("filler\r\n");
+        const QVariantList l = term()->marks();
+        QCOMPARE(l.size(), 1);
+        QCOMPARE(l[0].toMap()["note"].toString(), QString("look here"));
+        QCOMPARE(l[0].toMap()["text"].toString(), QString("third"));
+        act("marks");
+        js("palette.run(0)");
+        QTRY_VERIFY(term()->visibleRows().contains("third"));
+        QCOMPARE(term()->links(), QStringList({"https://b.example/y", "https://a.example/x"}));
+        act("clear_marks");
+        QVERIFY(term()->marks().isEmpty());
+        act("filter");
+        type("first");
+        QCOMPARE(offered(), QStringList{"first line"});
+        js("palette.hide()");
+    }
+    void specialCopyAndPaste()
+    {
+        auto *board = QGuiApplication::clipboard();
+        print("\x1b[31mred\x1b[0m   end\r\n");
+        QVERIFY(!term()->copyAs("styled"));
+        term()->selectAll();
+        QVERIFY(term()->copyAs("styled"));
+        QVERIFY(board->mimeData()->hasHtml() && board->mimeData()->html().contains("red"));
+        QVERIFY(board->text().contains("red   end"));
+        QVERIFY(term()->copyAs("codes"));
+        QVERIFY(board->text().contains("\x1b["));
+        QVERIFY(term()->copyAs("line"));
+        QCOMPARE(board->text(), QString("red end"));
+        term()->clearSelection();
+
+        auto pasted = [&](const QString &what, const char *how) {
+            board->setText(what);
+            print("\x1b[2J\x1b[H");
+            const QString wrong = term()->pasteAs(how);
+            QTest::qWait(60);
+            return wrong.isEmpty() ? term()->screenText().trimmed() : wrong;
+        };
+        QCOMPARE(pasted("a\nb", "line"), QString("a b"));
+        QCOMPARE(pasted("a\tb", "spaces"), QString("a    b"));
+        QCOMPARE(pasted("hello", "base64"), QString("aGVsbG8="));
+        QCOMPARE(pasted("aGVsbG8=", "decoded"), QString("hello"));
+        QCOMPARE(pasted(QString::fromUtf8("\u201cx\u201d\u200b \u2013y"), "plain"), QString("\"x\" -y"));
+        QVERIFY(!term()->pasteAs("file", "/does/not/exist").isEmpty());
+    }
+    void triggersAct()
+    {
+        const QString made = m_dir.filePath("made");
+        QFile f(m_cfg->path());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray before = f.readAll();
+        f.close();
+        auto write = [&](const QByteArray &b) { QVERIFY(f.open(QIODevice::WriteOnly)); f.write(b); f.close(); m_cfg->reload(); };
+        write(before + "\ntrigger = title:\"Building \\1\" ^build (\\w+)\ntrigger = capture ^error:\ntrigger = stop ^error: ignore"
+              "\ntrigger = send:yes-\\1 ^Continue with (\\S+)\\?\ntrigger = run:\"printf %s \\\"$1\\\" > " + made.toUtf8() + "\" ^name (.*)$\ntrigger = mark:\"it broke\" ^error\ntrigger = nonsense x\n");
+        QCOMPARE(m_cfg->errors().size(), 1);
+        QVERIFY(m_cfg->errors()[0].contains("a trigger is"));
+        print("build kernel\r\nerror: ignore this\r\nerror: real\r\nname $(touch " + m_dir.filePath("bad").toUtf8() + ")\r\nContinue with a;b?\r\n");
+        QTRY_COMPARE(term()->title().isEmpty() ? QString() : js("page.title").toString(), QString("Building kernel"));
+        QTRY_VERIFY(term()->screenText().contains("yes-a;b"));
+        QCOMPARE(js("caught.length").toInt(), 2);
+        QCOMPARE(term()->marks().value(0).toMap()["note"].toString(), QString("it broke"));
+        QTRY_VERIFY(QFileInfo(made).size() > 0);
+        QFile g(made);
+        QVERIFY(g.open(QIODevice::ReadOnly));
+        QVERIFY(g.readAll().startsWith("$(touch")); // as text, never as a command
+        QVERIFY(!QFile::exists(m_dir.filePath("bad")));
+        write(before);
+        QVERIFY(m_cfg->errors().isEmpty());
+    }
+    void coprocessTalks()
+    {
+        QVERIFY(!term()->startCoprocess(" "));
+        QVERIFY(term()->startCoprocess("while read -r l; do case $l in *ping*) printf 'pong\\r';; esac; done"));
+        QVERIFY(term()->coprocess());
+        type("ping");
+        key(Qt::Key_Return);
+        QTRY_VERIFY(term()->screenText().contains("pong"));
+        term()->stopCoprocess();
+        QVERIFY(!term()->coprocess());
+    }
+    void passwordsStayInTheKeychain()
+    {
+        const QByteArray path = qgetenv("PATH");
+#ifdef Q_OS_MACOS
+        QSKIP("the fake keychain is Linux's");
+#endif
+        script("bin/secret-tool", "#!/bin/sh\nd=" + m_dir.path().toUtf8() + "/keys; mkdir -p \"$d\"\nfor n; do :; done\ncase $1 in store) cat > \"$d/$n\";; lookup) cat \"$d/$n\";; clear) rm -f \"$d/$n\";; esac\n");
+        qputenv("PATH", m_dir.path().toUtf8() + "/bin:" + path);
+        act("save_password");
+        type("server");
+        js("palette.run(0)");
+        QTRY_VERIFY(js("palette.hidden").toBool());
+        type("s3cret");
+        key(Qt::Key_Return);
+        QTRY_COMPARE(m_app->passwords(), QStringList{"server"});
+        QFile names(m_dir.filePath("axeterm/passwords"));
+        QVERIFY(names.open(QIODevice::ReadOnly));
+        QCOMPARE(names.readAll(), QByteArray("server\n"));
+
+        // cat shows what is typed, so it has to be confirmed
+        act("password:server");
+        QTRY_VERIFY(js("dialog.open").toBool());
+        QVERIFY(!term()->screenText().contains("s3cret"));
+        js("dialog.finish(false)");
+        // This asks the way sudo does
+        const QString got = m_dir.filePath("got");
+        js(QString("newTab('', '%1')").arg(script("ask", "#!/bin/sh\nstty -echo\nprintf 'Password: '\nread -r p\nprintf %s \"$p\" > " + got.toUtf8() + "\nsleep 20\n")));
+        QTRY_VERIFY(term()->screenText().contains("Password:") && term()->asksForSecret());
+        act("password:server");
+        QTRY_COMPARE(QFileInfo(got).size(), 6);
+        QVERIFY(!js("dialog.open").toBool());
+        QVERIFY(!term()->screenText().contains("s3cret"));
+        m_app->forgetPassword("server");
+        QVERIFY(m_app->passwords().isEmpty());
+        qputenv("PATH", path);
+    }
+    void replayShowsThePast()
+    {
+        type("early");
+        QTRY_VERIFY(term()->frames() > 0);
+        QTest::qWait(400);
+        const int then = term()->frames();
+        type("-late");
+        QTRY_VERIFY(term()->frames() > then);
+        act("instant_replay");
+        QVERIFY(js("replay.open").toBool());
+        auto shown = [&] { return js("replay.view.screenText()").toString(); };
+        QVERIFY2(shown().contains("early-late"), qPrintable(shown()));
+        while (js("replay.at").toInt() > then - 1) key(Qt::Key_Left);
+        QVERIFY2(shown().contains("early") && !shown().contains("-late"), qPrintable(shown()));
+        key(Qt::Key_X); // goes nowhere
+        key(Qt::Key_Escape);
+        QVERIFY(!js("replay.open").toBool());
+        QVERIFY(term()->screenText().contains("early-late") && !term()->screenText().contains("x"));
+        set("instant-replay", 0);
+        type("z");
+        QTRY_COMPARE(term()->frames(), 0);
+        set("instant-replay", 4);
+    }
+    void foldersAreRemembered()
+    {
+        ghosttyFolder("/usr/share");
+        ghosttyFolder("/usr/lib");
+        QTRY_COMPARE(m_app->folders().value(0), QString("/usr/lib"));
+        QCOMPARE(m_app->folders().value(1), QString("/usr/share"));
+        act("open_quickly");
+        type("usr/share");
+        QTRY_COMPARE(offered().value(0), QString("/usr/share"));
+        js("palette.run(0)");
+        QTRY_COMPARE(tabs(), 2);
+        QTRY_COMPARE(term()->currentDirectory(), QString("/usr/share"));
     }
     void typingAfterClickingTabs()
     {

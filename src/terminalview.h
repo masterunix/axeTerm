@@ -43,6 +43,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(bool mouseReporting MEMBER m_mouseReporting NOTIFY flagsChanged)
     Q_PROPERTY(bool copyMode MEMBER m_copyMode NOTIFY flagsChanged)
     Q_PROPERTY(bool logging READ logging NOTIFY flagsChanged)
+    Q_PROPERTY(bool coprocess READ coprocess NOTIFY flagsChanged)
     Q_PROPERTY(bool bare READ bare WRITE setBare NOTIFY flagsChanged) // leaves its background to what is behind
     Q_PROPERTY(QSizeF cellSize READ cellSize NOTIFY gridChanged)
     Q_PROPERTY(QSize gridSize READ gridSize NOTIFY gridChanged)
@@ -161,6 +162,25 @@ public:
     Q_INVOKABLE QString busyProcess() const; // empty while the shell is idle
     Q_INVOKABLE QString currentDirectory() const;
     Q_INVOKABLE QString screenText() const;
+    // Marks somebody set, the latest first: note, text, row
+    Q_INVOKABLE void addMark(const QString &note);
+    Q_INVOKABLE QVariantList marks() const;
+    Q_INVOKABLE void forgetMarks();
+    Q_INVOKABLE void scrollToRow(int row);
+    Q_INVOKABLE QStringList links() const;
+    Q_INVOKABLE void follow(const QString &link) { openLink(link); }
+    Q_INVOKABLE bool copyAs(const QString &how);     // styled, html, codes, line, base64
+    Q_INVOKABLE QString pasteAs(const QString &how, const QString &file = {}); // line, spaces, base64, decoded, plain, file; what went wrong
+    Q_INVOKABLE void restart();
+    Q_INVOKABLE bool startCoprocess(const QString &command);
+    Q_INVOKABLE void stopCoprocess();
+    bool coprocess() const { return m_co; }
+    Q_INVOKABLE void typePassword(const QString &name, bool anyway = false);
+    bool asksForSecret() const;
+    // Instant replay: how the screen looked at, grid, data
+    Q_INVOKABLE int frames() const { return int(m_frames.size()); }
+    Q_INVOKABLE QVariantMap frame(int i) const;
+    Q_INVOKABLE void showFrame(const QByteArray &data);
     QStringList visibleRows() const; // exactly what is in view, empty rows included
 
 signals:
@@ -197,6 +217,8 @@ signals:
     void bell();
     void painted();
     void typed(const QByteArray &bytes);
+    void captured(const QString &line);
+    void passwordDoubtful(const QString &name);
     void contextMenuRequested(double x, double y);
     void pasteNeedsConfirmation(const QString &text);
     void notification(const QString &title, const QString &body);
@@ -228,7 +250,8 @@ private:
     struct Row { QList<Vertex> back, front; bool blinks = false; };
     struct Placement { quint32 image; int layer, z; QRectF target, source; };
     struct Image { quint64 generation = 0; QImage pixels; };
-    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; };
+    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note; };
+    struct Frame { qint64 at; QSize grid; QByteArray packed; };
     struct Span { int row, x0, x1; bool current; };
 
     // session
@@ -244,6 +267,10 @@ private:
     void installCallbacks();
     bool mode(GhosttyMode m) const;
     bool writeUser(const QByteArray &bytes); // what the user does, unlike the terminal's own answers
+    bool pull(const Trigger &t, const QRegularExpressionMatch &m, const QString &line);
+    QByteArray formatted(GhosttyFormatterFormat how, const GhosttySelection &s) const;
+    void tellCoprocess(const char *data, size_t len);
+    void remember();
     void watchOutput(const char *data, size_t len);
     QString openLog(const QString &dir);
     QString rowText(int y) const; // one unit per cell
@@ -352,7 +379,13 @@ private:
     bool m_readOnly = false, m_mouseReporting = true, m_bare = false;
     QFile m_log;
     QByteArray m_line;           // the line of output that triggers wait for
-    QElapsedTimer m_lastTrigger;
+    QHash<QString, qint64> m_pulled; // when each trigger last did something
+    class QProcess *m_co = nullptr;
+    int m_run = 0;                   // counts restarts
+    std::deque<Frame> m_frames;
+    qsizetype m_framesSize = 0;
+    size_t m_lastFrame = 0;
+    QTimer m_frameTimer;
     // Options the drawing code asks for in every row
     struct Drawing {
         double contrast = 1, faint = 0.5, cursorOpacity = 1;

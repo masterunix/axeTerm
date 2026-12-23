@@ -1,0 +1,26 @@
+// axeTerm - a pane in a tab. It asks its page for everything, so that it can move to another one. GPL-3.0-or-later.
+import QtQuick
+import AxeTerm
+
+Pane {
+    id: p
+    property var page: null
+    property var unwire: null // the window that shows it lets go of it
+    readonly property var host: page ? page.host : null
+    current: page ? page.current === p : false
+    alone: page ? page.panes.length < 2 || page.zoomed !== null : true
+    broadcasting: page ? page.broadcast || (host ? host.broadcastAll : false) : false
+    opaque: page ? page.opaque : false
+    soft: page ? page.soft : false
+    res: page ? page.res : 1
+    ratio: page ? page.ratio : 1
+    onActivated: if (page.tmux) page.focusPane(p); else page.current = p
+    term.onFinished: page.closePane(p)
+    term.onPainted: { if (page.visible) page.painted(); else page.attention = true }
+    term.onAgentChanged: if (page) page.look()
+    term.onCommandFinished: (code) => page.failed = code !== 0
+    term.onTyped: bytes => {
+        if (!p.term.activeFocus) return
+        for (const other of host && host.broadcastAll ? host.allPanes() : page.broadcast ? page.panes : []) if (other !== p) other.term.sendBytes(bytes)
+    }
+}

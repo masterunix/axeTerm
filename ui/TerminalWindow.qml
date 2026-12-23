@@ -1,5 +1,6 @@
 // axeTerm - a window full of tabs. GPL-3.0-or-later.
 import QtQuick
+import QtQuick.Dialogs
 import QtQuick.Window
 import AxeTerm
 
@@ -32,23 +33,30 @@ Window {
         ["Rename tab", "rename_tab"], ["Color of tab…", "pick_tab_color"], ["Remove color of tab", "tab_color:"],
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
-        ["Reopen closed tab", "reopen_tab"], ["Show all tabs", "tab_overview"],
+        ["Reopen closed tab", "reopen_tab"], ["Show all tabs", "tab_overview"], ["Open quickly…", "open_quickly"], ["Recent folders…", "recent_folders"],
+        ["Hide tab, keep it running", "bury_tab"], ["Hidden tabs…", "buried_tabs"], ["Restart the shell here", "restart"], ["Instant replay", "instant_replay"],
         ["Save windows as…", "save_arrangement"], ["Open saved windows…", "restore_arrangement"], ["New window", "new_window"], ["Close window", "close_window"],
         ["Split right", "split_right"], ["Split down", "split_down"], ["Split left", "split_left"], ["Split up", "split_up"], ["Close pane", "close_pane"],
         ["Zoom pane", "toggle_zoom"], ["Equalize panes", "equalize_panes"],
         ["Move divider left", "resize_split:left"], ["Move divider right", "resize_split:right"],
-        ["Move divider up", "resize_split:up"], ["Move divider down", "resize_split:down"], ["Type in all panes at once", "toggle_broadcast"],
+        ["Move divider up", "resize_split:up"], ["Move divider down", "resize_split:down"], ["Type in all panes at once", "toggle_broadcast"], ["Type in all tabs at once", "toggle_broadcast_all"],
+        ["Move pane to a new tab", "pane_to_new_tab"], ["Move pane to a new window", "pane_to_new_window"], ["Move pane to another tab…", "pane_to_tab"],
+        ["Swap pane with the one to the left", "swap_pane:left"], ["Swap pane with the one to the right", "swap_pane:right"], ["Swap pane with the one above", "swap_pane:up"], ["Swap pane with the one below", "swap_pane:down"],
         ["Next pane", "next_pane"], ["Previous pane", "previous_pane"], ["Pane to the left", "focus_left"],
         ["Pane to the right", "focus_right"], ["Pane above", "focus_up"], ["Pane below", "focus_down"],
         ["Copy", "copy"], ["Paste", "paste"], ["Paste selection", "paste_selection"], ["Paste as one quoted word", "paste_escaped"],
-        ["Paste slowly", "paste_slowly"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Complete a word from the screen", "autocomplete"],
+        ["Paste slowly", "paste_slowly"], ["Edit, then paste", "paste_edited"], ["Paste as one line", "paste_as:line"], ["Paste with tabs as spaces", "paste_as:spaces"], ["Paste as plain characters", "paste_as:plain"],
+        ["Paste as Base64", "paste_as:base64"], ["Paste, decoding Base64", "paste_as:decoded"], ["Paste a file as Base64…", "paste_file"],
+        ["Copy with colors", "copy_as:styled"], ["Copy as HTML", "copy_as:html"], ["Copy with escape codes", "copy_as:codes"], ["Copy as one line", "copy_as:line"],
+        ["Type a password…", "password"], ["Save a password…", "save_password"], ["Forget a password…", "forget_password"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Complete a word from the screen", "autocomplete"],
         ["Select with the keyboard", "copy_mode"], ["Write a command in a box", "composer"], ["Select all", "select_all"],
         ["Copy output of last command", "copy_last_output"], ["Ask AI", "ai_ask"], ["Explain with AI", "ai_explain"], ["Fix the last command with AI", "ai_fix"], ["Describe a command to AI", "ai_command"],
         ["Show all agents", "agents"], ["Go to the agent that needs you", "next_agent"],
         ["Find", "search"], ["Find selection", "search_selection"], ["Find in every tab", "search_all"], ["Copy title", "copy_title"], ["Copy folder path", "copy_path"], ["Open folder", "open_folder"],
         ["Save output to a file", "save_output"], ["Start or stop logging", "toggle_logging"], ["Alert when this command ends", "alert_when_done"],
         ["Jump to previous prompt", "previous_prompt"], ["Jump to next prompt", "next_prompt"],
-        ["Mark this line", "set_mark"], ["Previous mark", "previous_mark"], ["Next mark", "next_mark"],
+        ["Mark this line", "set_mark"], ["Write a note on this line…", "annotate"], ["Marks and notes…", "marks"], ["Remove all marks", "clear_marks"], ["Links on the screen…", "links"],
+        ["Show only lines with…", "filter"], ["Lines caught by triggers…", "captured_output"], ["Run a coprocess…", "coprocess"], ["Stop the coprocess", "stop_coprocess"], ["Previous mark", "previous_mark"], ["Next mark", "next_mark"],
         ["Scroll page up", "scroll_page_up"], ["Scroll page down", "scroll_page_down"],
         ["Scroll to top", "scroll_top"], ["Scroll to bottom", "scroll_bottom"],
         ["Scroll line up", "scroll_lines:-1"], ["Scroll line down", "scroll_lines:1"],
@@ -62,6 +70,46 @@ Window {
 
     ListModel { id: tabs; dynamicRoles: true }
 
+    property bool broadcastAll: false
+    property var buried: []        // hidden, and running
+    property var caught: []        // what "capture" triggers found: { text, pane }
+    readonly property real ratio: effects.ratio
+    function allPanes() { const l = []; for (let i = 0; i < tabs.count; ++i) l.push(...tabs.get(i).page.panes); return l }
+    function reveal(pane) {
+        for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.panes.includes(pane)) { selectTab(i); page.focusPane(pane); return true }
+        return false
+    }
+    // A folder: go there if the shell is idle, or open a tab
+    function enter(dir) {
+        if (term && !term.busyProcess() && !term.sshHost) { term.sendEscaped("\\x15"); term.pasteText("cd '" + dir.replace(/'/g, "'\\''") + "'", true); term.sendEscaped("\\r") }
+        else newTab(dir, "")
+    }
+    function movePane(to) { // a page, or nothing for a new tab
+        const from = page, q = from.current
+        if (from.tmux) { say("tmux decides where its panes are"); return }
+        if (!to && from.panes.length < 2) return
+        if (!from.release(q)) return
+        if (!to) to = addPage(current + 1)
+        to.adopt(q, true)
+        if (!from.panes.length) removePage(from)
+        for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === to) selectTab(i)
+    }
+    function bury() {
+        if (tabs.count < 2) { say("The only tab stays"); return }
+        const p = page, i = current
+        if (p.tmux) { say("tmux keeps its windows by itself"); return }
+        buried = buried.concat([p])
+        p.visible = false
+        tabs.remove(i)
+        current = -1
+        selectTab(Math.min(i, tabs.count - 1))
+        say("Hidden. It keeps running")
+    }
+    function unbury(p) {
+        buried = buried.filter(b => b !== p)
+        tabs.append({ page: p })
+        selectTab(tabs.count - 1)
+    }
     property var closed: []        // tabs that can be reopened, the latest last
     property var parted: []        // closed a moment ago, and still alive: { page, at, until }
     readonly property alias finished: picture
@@ -87,7 +135,8 @@ Window {
     Component.onCompleted: {
         if (Config.opts.windowState === "maximized") showMaximized()
         else if (Config.opts.windowState === "fullscreen") showFullScreen()
-        if (restoreState && restoreState.tabs && restoreState.tabs.length) {
+        if (restoreState && restoreState.pane) { addPage().adopt(restoreState.pane, true); selectTab(0) }
+        else if (restoreState && restoreState.tabs && restoreState.tabs.length) {
             for (const t of restoreState.tabs) if (t) addPage().restore(t)
             selectTab(Math.max(0, Math.min(restoreState.current || 0, tabs.count - 1)))
         }
@@ -108,10 +157,11 @@ Window {
         for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page.save())
         return { tabs: l, current: current }
     }
+    function allPages() { const l = buried.slice(); for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l }
     function busyList(only) {
         const l = []
-        for (let i = 0; i < tabs.count; ++i)
-            for (const p of tabs.get(i).page.panes)
+        for (const g of allPages())
+            for (const p of g.panes)
                 if ((!only || only.includes(p)) && p.term.busyProcess()) l.push(p.term.busyProcess())
         return l
     }
@@ -151,10 +201,16 @@ Window {
         })
     }
     function wire(p, pane) {
-        const t = pane.term
-        t.tmuxStarted.connect(tm => attachTmux(tm))
-        t.notification.connect((title, body) => notify(p, title || "axeTerm", body))
-        t.commandFinished.connect((code, secs) => {
+        const t = pane.term, held = []
+        const on = (signal, f) => { signal.connect(f); held.push([signal, f]) }
+        if (pane.unwire) pane.unwire()
+        pane.unwire = () => { for (const [signal, f] of held) signal.disconnect(f); pane.unwire = null }
+        on(t.captured, line => win.caught = [{ text: line, pane: pane }].concat(win.caught).slice(0, 500))
+        on(t.passwordDoubtful, name => ask("Type the password " + name + " here?", "Nothing here seems to ask for one, so it may show on the screen.", "Type it", () => t.typePassword(name, true)))
+        on(t.cwdChanged, () => { if (!t.sshHost) App.visited(t.cwd) })
+        on(t.tmuxStarted, tm => attachTmux(tm))
+        on(t.notification, (title, body) => notify(p, title || "axeTerm", body))
+        on(t.commandFinished, (code, secs) => {
             const limit = Config.opts.notifyAfter
             if (pane.alertWhenDone) {
                 pane.alertWhenDone = false
@@ -164,21 +220,21 @@ Window {
             if (limit > 0 && secs >= limit)
                 notify(p, code ? "Command failed (" + code + ")" : "Command finished", p.title + " after " + (secs < 90 ? secs + " s" : Math.round(secs / 60) + " min"))
         })
-        t.pasteNeedsConfirmation.connect(text => ask("Paste several lines?", text.length > 400 ? text.slice(0, 400) + "…" : text, "Paste", () => t.pasteText(text, true)))
-        t.contextMenuRequested.connect((x, y) => { const at = t.mapToItem(null, x, y); menu.popup(at.x, at.y) })
-        t.copied.connect(text => { if (text.trim()) win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30) })
-        t.commandStarted.connect(c => win.commands = [c].concat(win.commands.filter(o => o !== c)).slice(0, 500))
-        t.said.connect(text => say(text))
-        t.uploadAsked.connect(files => ask("Upload to " + t.sshHost + "?", files.map(f => f.split("/").pop()).join("\n") + (t.cwd ? "\n\ninto " + t.cwd : ""), "Upload", () => t.upload(files)))
-        t.agentTurned.connect((from, to) => {
+        on(t.pasteNeedsConfirmation, text => ask("Paste several lines?", text.length > 400 ? text.slice(0, 400) + "…" : text, "Paste", () => t.pasteText(text, true)))
+        on(t.contextMenuRequested, (x, y) => { const at = t.mapToItem(null, x, y); menu.popup(at.x, at.y) })
+        on(t.copied, text => { if (text.trim()) win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30) })
+        on(t.commandStarted, c => win.commands = [c].concat(win.commands.filter(o => o !== c)).slice(0, 500))
+        on(t.said, text => say(text))
+        on(t.uploadAsked, files => ask("Upload to " + t.sshHost + "?", files.map(f => f.split("/").pop()).join("\n") + (t.cwd ? "\n\ninto " + t.cwd : ""), "Upload", () => t.upload(files)))
+        on(t.agentTurned, (from, to) => {
             if (!Config.opts.aiNotify || !["waiting", "done", "failed"].includes(to) || (from === "" && to === "done")) return
             if (win.active && p === win.page) return
             const a = t.agent
             App.notify((a.task || p.title) + (to === "waiting" ? ": waits for you" : to === "failed" ? ": failed" : ": done"), a.message || a.detail)
             if (!win.active) win.alert(0)
         })
-        t.inputBlocked.connect(() => say("This pane is read-only"))
-        t.bell.connect(() => { App.playBell(Config.opts.bellSound); if (!win.active && Config.opts.bellAttention) win.alert(0); if (!p.visible) p.attention = true })
+        on(t.inputBlocked, () => say("This pane is read-only"))
+        on(t.bell, () => { App.playBell(Config.opts.bellSound); if (!win.active && Config.opts.bellAttention) win.alert(0); if (!p.visible) p.attention = true })
     }
     function notify(p, title, body) {
         if (win.active && p === win.page && !Config.opts.notifyFocused) return
@@ -225,6 +281,7 @@ Window {
         }
     }
     function removePage(p) {
+        if (buried.includes(p)) { buried = buried.filter(b => b !== p); p.destroy(); return }
         if (parted.some(d => d.page === p)) { // its time was up, or its shell ended
             parted = parted.filter(d => d.page !== p)
             if (p.last) closed = closed.concat([p.last]).slice(-20)
@@ -355,6 +412,53 @@ Window {
         }
         case "split_right": page.split(true); break
         case "split_down": page.split(false); break
+        case "toggle_broadcast_all": broadcastAll = !broadcastAll; toast.show(broadcastAll ? "Typing goes to every pane of every tab" : "Typing goes to one pane"); break
+        case "pane_to_new_tab": movePane(null); break
+        case "pane_to_new_window": {
+            const from = page, q = from.current
+            if (from.tmux || (from.panes.length < 2 && tabs.count < 2) || !from.release(q)) break
+            App.newWindow("", "", { pane: q })
+            if (!from.panes.length) removePage(from)
+            break
+        }
+        case "pane_to_tab": {
+            const l = []
+            for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p !== page && !p.tmux) l.push({ title: (i + 1) + "  " + p.title, hint: "", run: () => movePane(p) }) }
+            if (l.length) palette.choose("Move this pane to", l); else toast.show("There is no other tab")
+            break
+        }
+        case "swap_pane": page.swap(arg === "left" ? -1 : arg === "right" ? 1 : 0, arg === "up" ? -1 : arg === "down" ? 1 : 0); break
+        case "bury_tab": bury(); break
+        case "buried_tabs": if (buried.length) palette.choose("Bring back", buried.map(p => ({ title: p.title, hint: p.running ? "running" : "", run: () => unbury(p) }))); else toast.show("No tab is hidden"); break
+        case "restart": { const go = () => t.restart(), busy = t.busyProcess(); if (busy) ask("Restart this pane?", "Still running: " + busy, "Restart", go); else go(); break }
+        case "instant_replay": replay.open ? replay.hide() : replay.show(); break
+        case "recent_folders": palette.choose("Go to a folder", App.folders().map(d => ({ title: d, hint: "", run: () => enter(d) }))); break
+        case "open_quickly": {
+            const l = []
+            for (let i = 0; i < tabs.count; ++i) for (const q of tabs.get(i).page.panes) l.push({ title: q.term.title + (q.term.folder ? "  " + q.term.folder : ""), hint: "tab " + (i + 1), run: () => reveal(q) })
+            for (const p of buried) l.push({ title: p.title, hint: "hidden tab", run: () => unbury(p) })
+            for (const n of Config.profiles()) l.push({ title: n, hint: "profile", run: () => newTab("", "", n) })
+            for (const n of App.arrangements()) l.push({ title: n, hint: "saved windows", run: () => App.restoreArrangement(n) })
+            for (const h of App.sshHosts()) l.push({ title: h, hint: "server", run: () => perform("ssh:" + h) })
+            for (const d of App.folders()) l.push({ title: d, hint: "folder", run: () => newTab(d, "") })
+            palette.choose("A tab, folder, server, profile or saved windows", l)
+            break
+        }
+        case "annotate": if (arg) t.addMark(arg); else palette.type("A note for this line", q => t.addMark(q)); break
+        case "marks": { const l = t.marks(); if (l.length) palette.choose("Go to a mark", l.map(m => ({ title: m.note ? m.note + (m.text ? "  |  " + m.text : "") : m.text || "(empty line)", hint: "", run: () => t.scrollToRow(m.row) }))); else toast.show("No marks yet"); break }
+        case "clear_marks": t.forgetMarks(); toast.show("Removed all marks"); break
+        case "links": { const l = t.links(); if (l.length) palette.choose("Open a link", l.map(u => ({ title: u, hint: "", run: () => t.follow(u) }))); else toast.show("No links here"); break }
+        case "filter": palette.choose("Show only lines with", [], q => q.length < 2 ? [] : t.find(q, 300).map(s => ({ title: s, hint: "", run: () => { search.show(t); search.look(q) } }))); break
+        case "captured_output": if (caught.length) palette.choose("Caught by triggers", caught.map(c => ({ title: c.text, hint: "", run: () => { if (reveal(c.pane)) { search.show(c.pane.term); search.look(c.text) } } }))); else toast.show("Nothing caught yet. Add a \"capture\" trigger"); break
+        case "coprocess": if (arg) t.startCoprocess(arg); else palette.type("Command that reads the output and types for you", q => t.startCoprocess(q)); break
+        case "stop_coprocess": t.stopCoprocess(); break
+        case "copy_as": toast.show(t.copyAs(arg) ? "Copied" : "Select something first"); break
+        case "paste_as": { const wrong = t.pasteAs(arg); if (wrong) toast.show(wrong); break }
+        case "paste_file": pickFile.open(); break
+        case "paste_edited": composer.show(App.clipboardText()); break
+        case "password": if (arg) t.typePassword(arg); else if (App.passwords().length) palette.choose("Type a password", App.passwords().map(n => ({ title: n, hint: "", run: () => t.typePassword(n) }))); else toast.show("No password saved yet"); break
+        case "save_password": palette.type("A name for the password", n => Qt.callLater(() => palette.type("Password for " + n, s => App.storePassword(n, s, win), true))); break
+        case "forget_password": palette.choose("Forget a password", App.passwords().map(n => ({ title: n, hint: "", run: () => { App.forgetPassword(n); toast.show("Forgot " + n) } }))); break
         case "next_pane": page.cycle(1); break
         case "previous_pane": page.cycle(-1); break
         case "focus_left": page.focusTowards(-1, 0); break
@@ -526,7 +630,7 @@ Window {
             y: area.y + area.height
         }
     }
-    Component { id: pageComponent; TabPage { anchors.fill: parent; visible: false; opaque: effects.glassy; soft: effects.soft; res: effects.res; ratio: effects.ratio } }
+    Component { id: pageComponent; TabPage { host: win; anchors.fill: parent; visible: false; opaque: effects.glassy; soft: effects.soft; res: effects.res; ratio: effects.ratio } }
 
     Effects { id: effects; width: stage.width; height: stage.height; content: stage; cfg: win.cfg; still: strip; still2: status }
     }
@@ -548,9 +652,11 @@ Window {
     Agents { id: agentList; win: win }
     Overview { id: overview; win: win }
     SettingsPanel { id: settings; win: win }
+    Replay { id: replay; win: win }
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
     ColorPicker { id: colors; cfg: win.cfg }
+    FileDialog { id: pickFile; title: "File to paste as Base64"; onAccepted: { const wrong = win.term.pasteAs("file", decodeURIComponent(String(selectedFile).replace("file://", ""))); if (wrong) toast.show(wrong) } }
     ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }
 
     Rectangle {

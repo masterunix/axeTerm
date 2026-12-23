@@ -225,7 +225,7 @@ FocusScope {
     Text { // what is unusual about this pane
         visible: text !== ""
         anchors { right: parent.right; bottom: parent.bottom; margins: 8 }
-        text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
+        text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", term.coprocess ? "coprocess" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
         color: pane.cfg.accent
         font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
     }

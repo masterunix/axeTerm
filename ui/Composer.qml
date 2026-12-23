@@ -11,7 +11,7 @@ Rectangle {
     anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 34 }
     color: Qt.tint(composer.win.cfg.background, Qt.alpha(composer.win.cfg.foreground, 0.07))
     border.color: Qt.alpha(composer.win.cfg.foreground, 0.4)
-    function show() { open = true; edit.forceActiveFocus() }
+    function show(text) { if (text) edit.text = text; open = true; edit.forceActiveFocus() }
     function hide() { if (open) { open = false; win.refocus() } }
     function send() {
         const t = edit.text

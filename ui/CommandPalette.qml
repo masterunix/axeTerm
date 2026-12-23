@@ -13,8 +13,11 @@ Item {
     anchors.fill: parent
     visible: open
 
-    function choose(text, entries, live) { prompt = text; chosen = entries; source = live || null; begin() }
-    function show() { prompt = "Type a command, look or color theme"; chosen = null; source = null; begin() }
+    property bool hidden: false  // a password
+    function choose(text, entries, live) { hidden = false; prompt = text; chosen = entries; source = live || null; begin() }
+    // One line of text, handed to then().
+    function type(text, then, secret) { choose(text, [], q => q ? [{ title: secret ? "Enter saves it" : q, hint: "", run: () => then(q) }] : []); hidden = !!secret }
+    function show() { hidden = false; prompt = "Type a command, look or color theme"; chosen = null; source = null; begin() }
     function begin() {
         open = true
         input.text = ""
@@ -77,6 +80,7 @@ Item {
 
         TextInput {
             id: input
+            echoMode: palette.hidden ? TextInput.Password : TextInput.Normal
             x: 20; y: 18; width: parent.width - 40
             color: win.cfg.foreground
             selectionColor: win.cfg.accent

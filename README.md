@@ -26,6 +26,9 @@ reopening it brings back the same running shell.
 **A shell that explains itself.** See when each command ran, how long it took and whether it failed. Jump between prompts, copy the
 output of the last command, click into the command line to move the cursor.
 
+**Nothing is lost.** Step back in time to see what a pane showed before, leave notes on lines, hide a tab while it keeps working, and move
+panes between tabs and windows without stopping what runs in them.
+
 **At home on your servers.** Log in with ssh and prompts, folders and agents over there show up as they do here. New splits open on the
 same server, dropped files are uploaded, and a lost connection is one key away. Tmux sessions open as ordinary tabs and panes.
 [More](docs/configuration.md#servers)

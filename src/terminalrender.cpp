@@ -184,6 +184,9 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
     });
     m_searchTimer.setInterval(16);
     connect(&m_searchTimer, &QTimer::timeout, this, &TerminalView::searchTick);
+    m_frameTimer.setSingleShot(true);
+    m_frameTimer.setInterval(300);
+    connect(&m_frameTimer, &QTimer::timeout, this, &TerminalView::remember);
     m_metaTimer.setSingleShot(true);
     m_metaTimer.setInterval(250); // the foreground process changes without telling us
     connect(&m_metaTimer, &QTimer::timeout, this, &TerminalView::updateMeta);
@@ -193,6 +196,7 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
 
 TerminalView::~TerminalView()
 {
+    stopCoprocess();
     panes().remove(m_id);
     m_pty.reset();
     if (m_search) ghostty_search_free(m_search);
@@ -351,7 +355,7 @@ void TerminalView::applyConfig()
     else m_idle.start(qMax(1, cfg->value("idle-after").toInt()) * 1000);
     m_look.highlights.clear();
     for (const Trigger &t : cfg->triggers())
-        if (t.kind == "highlight") m_look.highlights << t;
+        if (t.kind.startsWith("highlight")) m_look.highlights << t;
     m_blink.setInterval(qBound(100, cfg->value("cursor-blink-interval").toInt(), 5000));
     const uint64_t images = uint64_t(qBound(0, cfg->value("image-storage-limit").toInt(), 4096)) << 20;
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images);
@@ -513,6 +517,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         for (const Trigger &t : std::as_const(m_look.highlights))
             for (auto it = t.pattern.globalMatch(text); it.hasNext();) {
                 const auto m = it.next();
+                if (t.kind == "highlight-line") { marked.append({{y, 0, m_cols - 1, false}, t.color}); break; }
                 if (m.capturedLength() > 0) marked.append({{y, int(m.capturedStart()), int(m.capturedEnd()) - 1, false}, t.color});
             }
     }
@@ -826,7 +831,8 @@ void TerminalView::updatePolish()
                     if (v.y < rows && !marks.contains(int(v.y))) {
                         if (!it->manual && !ticks) { if (!m_look.times) continue; }
                         marks.insert(int(v.y), it->manual ? kManualMark : ticks ? it->exit : kNoMark);
-                        if (m_look.times && it->at) {
+                        if (!it->note.isEmpty()) times.insert(int(v.y), it->note);
+                        else if (m_look.times && it->at) {
                             QString s = QDateTime::fromMSecsSinceEpoch(it->at).toString("HH:mm:ss");
                             const int ms = it->ms;
                             if (ms >= 3600'000) s += QString("  %1h %2m").arg(ms / 3600'000).arg(ms / 60'000 % 60);

@@ -141,6 +141,7 @@ void TerminalView::printed(const QByteArray &b)
     if (m_metaDirty) updateMeta();
     else if (!m_agent.name.isEmpty()) watchAgent();
     if (!m_metaTimer.isActive()) m_metaTimer.start();
+    if (!m_frameTimer.isActive()) m_frameTimer.start();
     damage();
 }
 
@@ -196,9 +197,9 @@ void TerminalView::start()
 
     std::string error;
     QPointer<TerminalView> guard(this);
-    m_pty = Pty::spawn(o, [guard](int code) {
+    m_pty = Pty::spawn(o, [guard, run = m_run](int code) {
         // On a helper thread: hop over, and let the pointer be checked there.
-        QMetaObject::invokeMethod(qApp, [guard, code] { if (guard) guard->childExited(code); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(qApp, [guard, code, run] { if (guard && guard->m_run == run) guard->childExited(code); }, Qt::QueuedConnection);
     }, error);
     m_age.start();
     if (!m_pty) {
@@ -227,11 +228,13 @@ void TerminalView::readPty()
         const ssize_t n = m_pty->read(buf, sizeof buf);
         if (n < 0) break;
         if (n == 0) { m_readable->setEnabled(false); break; }
+        if (m_co) tellCoprocess(buf, size_t(n));
         feed(buf, size_t(n));
     } while (budget.nsecsElapsed() < 6'000'000);
     if (m_metaDirty) updateMeta();
     else if (!m_agent.name.isEmpty()) watchAgent();
     if (!m_metaTimer.isActive()) m_metaTimer.start();
+    if (!m_frameTimer.isActive()) m_frameTimer.start();
     if (config()->value("scroll-on-output").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
     damage();
 }
@@ -393,15 +396,10 @@ void TerminalView::watchOutput(const char *data, size_t len)
         if (nl - from > 4096) continue; // no message for a person is this long
         QString line;
         for (const Trigger &t : config()->triggers()) {
-            if (t.kind == "highlight") continue;
+            if (t.kind.startsWith("highlight")) continue;
             if (line.isNull()) line = QString::fromUtf8(m_line.constData() + from, nl - from).remove(codes).trimmed();
-            if (line.isEmpty() || !t.pattern.match(line).hasMatch()) continue;
-            if (m_lastTrigger.isValid() && m_lastTrigger.elapsed() < 1000) break; // a flood is one event
-            m_lastTrigger.start();
-            if (t.kind == "mark") QMetaObject::invokeMethod(this, &TerminalView::setMark, Qt::QueuedConnection);
-            else if (t.kind == "bell") QMetaObject::invokeMethod(this, &TerminalView::bell, Qt::QueuedConnection);
-            else QMetaObject::invokeMethod(this, [this, line] { emit notification(title(), line.left(300)); }, Qt::QueuedConnection);
-            break;
+            if (line.isEmpty()) break;
+            if (const auto m = t.pattern.match(line); m.hasMatch() && !pull(t, m, line)) break;
         }
     }
     m_line.remove(0, from);

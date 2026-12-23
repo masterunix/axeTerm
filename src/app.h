@@ -9,6 +9,7 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QTimer>
 #include <QQuickWindow>
 
 // The scale a window is really drawn at. With fractional scaling, the screen's
@@ -61,6 +62,7 @@ public:
     Q_INVOKABLE void openFolder(const QString &path);
     Q_INVOKABLE QStringList sshHosts() const; // from ~/.ssh/config
     Q_INVOKABLE QString sshCommand(const QString &host) const;
+    Q_INVOKABLE QString clipboardText() const;
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void playBell(const QString &sound); // "system" or a file
     // Shadertoy-style GLSL to something the GPU takes. The path, or "" with the reason in shaderError().
@@ -70,6 +72,17 @@ public:
     Q_INVOKABLE void saveArrangement(const QString &name);
     Q_INVOKABLE bool restoreArrangement(const QString &name);
     Q_INVOKABLE QStringList arrangements() const;
+    // A pane that belongs to no tab, so that it can move to another one, or another window.
+    Q_INVOKABLE QQuickItem *createPane(QQuickItem *page, const QVariantMap &properties);
+    Q_INVOKABLE void movePane(QQuickItem *pane, QQuickItem *page) { pane->setParent(page); pane->setParentItem(page); }
+    // Folders worked in, the latest first
+    Q_INVOKABLE void visited(const QString &dir);
+    Q_INVOKABLE QStringList folders();
+    // In the system's keychain; only their names are known here
+    Q_INVOKABLE QStringList passwords() const;
+    Q_INVOKABLE void storePassword(const QString &name, const QString &secret, QObject *asker);
+    Q_INVOKABLE void forgetPassword(const QString &name);
+    static QString sessionFile();
     // For the status bar
     Q_INVOKABLE QString gitBranch(const QString &dir) const;
     Q_INVOKABLE QVariantMap system() const; // load, memory (%), battery (%), charging; what the system tells
@@ -91,8 +104,9 @@ private:
     static QString stateDir();
     void remote(const QString &line);
     QQuickWindow *front() const;
-    static QString sessionFile();
-    QQmlComponent m_component;
+    QQmlComponent m_component, m_pane;
+    QStringList m_folders;
+    QTimer m_foldersTimer;
     QList<QPointer<QQuickWindow>> m_windows;
     QLocalServer m_server;
     QPointer<QQuickWindow> m_capture;

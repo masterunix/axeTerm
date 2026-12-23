@@ -28,8 +28,18 @@
 #include <QUrl>
 #include <cstdlib>
 
-App::App(QQmlEngine *engine, Config *config) : m_component(engine)
+App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engine)
 {
+    m_foldersTimer.setSingleShot(true);
+    connect(&m_foldersTimer, &QTimer::timeout, this, [this] {
+        const QString file = QFileInfo(sessionFile()).absolutePath() + "/folders";
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QSaveFile f(file);
+        if (!f.open(QIODevice::WriteOnly)) return;
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        f.write(m_folders.join('\n').toUtf8() + '\n');
+        f.commit();
+    });
     qmlRegisterType<PixelRatio>("AxeTerm", 1, 0, "PixelRatio");
     qmlRegisterType<TerminalView>("AxeTerm", 1, 0, "TerminalView");
     qmlRegisterSingletonInstance("AxeTerm", 1, 0, "Config", config);
@@ -171,6 +181,37 @@ void App::newWindow(const QString &dir, const QString &command, const QVariant &
     }
     QQmlEngine::setObjectOwnership(w, QQmlEngine::CppOwnership);
     m_windows.append(w);
+}
+
+QQuickItem *App::createPane(QQuickItem *page, const QVariantMap &properties)
+{
+    if (m_pane.status() == QQmlComponent::Null) m_pane.loadUrl(QUrl("qrc:/axeterm/ui/TabPane.qml"));
+    QVariantMap p = properties;
+    p["page"] = QVariant::fromValue(page);
+    p["parent"] = QVariant::fromValue(page);
+    auto *o = qobject_cast<QQuickItem *>(m_pane.createWithInitialProperties(p));
+    if (!o) { qCritical("%s", qPrintable(m_pane.errorString())); return nullptr; }
+    o->setParent(page); // ends with it, if nothing else ends it first
+    QQmlEngine::setObjectOwnership(o, QQmlEngine::JavaScriptOwnership); // lets QML destroy it
+    return o;
+}
+
+QStringList App::folders()
+{
+    if (m_folders.isEmpty()) {
+        QFile f(QFileInfo(sessionFile()).absolutePath() + "/folders");
+        if (f.open(QIODevice::ReadOnly)) m_folders = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+    }
+    return m_folders;
+}
+
+void App::visited(const QString &dir)
+{
+    if (dir.isEmpty() || dir == QDir::homePath() || dir.contains('\n') || folders().value(0) == dir) return;
+    m_folders.removeAll(dir);
+    m_folders.prepend(dir);
+    m_folders = m_folders.mid(0, 200);
+    m_foldersTimer.start(1000);
 }
 
 void App::windowClosed(QQuickWindow *w)
@@ -383,6 +424,7 @@ QString App::sshCommand(const QString &host) const
     return '"' + QCoreApplication::applicationDirPath() + "/axectl\" ssh \"" + QString(host).remove('"') + '"';
 }
 
+QString App::clipboardText() const { return QGuiApplication::clipboard()->text(); }
 void App::copyText(const QString &text) { QGuiApplication::clipboard()->setText(text); }
 
 void App::playBell(const QString &sound)

@@ -119,6 +119,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `term` | `xterm-256color` | |
 | `log-directory` | | Record every pane into a file there |
 | `open-with` | | Opens files you Ctrl+click: `code -g {file}:{line}`. Without it their folder is shown |
+| `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
 | `env` | | `env = NAME=value`, repeatable |
@@ -158,15 +159,35 @@ Each can be repeated.
 trigger = highlight:#ffcc00 WARN.*      # colors what matches
 trigger = notify ^Build (done|failed)   # tells you when such a line is printed
 trigger = bell panic                    # rings
-trigger = mark ^== RUN                  # marks the line, see previous_mark
+trigger = mark:"tests" ^== RUN          # marks the line, with a note if you like
+trigger = highlight-line:#803030 ^FATAL # colors the whole line
+trigger = title:"Building \1" ^build (\w+)
+trigger = send:y\r ^Continue\?          # types an answer
+trigger = password:server ^Password:    # types a saved password
+trigger = capture ^error:               # collects the line, see "Lines caught by triggers"
+trigger = run:"notify-send \"$1\"" ^done (.*)
+trigger = stop ^debug                   # no later trigger sees this line
 rule = process:ssh* tab-color=#ff0000 badge=REMOTE
 rule = folder:~/prod* tint=#ff0000 badge=PROD
 snippet = Last commits=git log --oneline -20\r
 profile = Server=ssh me@server
 ```
 
+In `title`, `send`, `notify` and `mark`, `\0` is what matched and `\1` to `\9` are the groups. `run` gets them as `$0` to `$9`, so output
+can never become a command.
+
 A rule holds while the pane's `folder:`, `process:`, `title:` or `host:` fits, and sets `tab-color`, `tint`, `badge`, `title` or
 `profile`. Snippets are typed, and a `profile =` line opens a new tab with that command; both are in the command palette.
+
+## Going back, and keeping things
+
+- **Instant replay** steps back through what a pane showed, also what a full-screen program has painted over since. `instant-replay` is the
+  memory for it in megabytes per pane, 4 by default and 0 for off. Nothing is written to disk.
+- **Notes**: "Write a note on this line…" puts one at the right edge, "Marks and notes…" lists them all.
+- **Passwords** are kept in the system's keychain (libsecret on Linux, Keychain on macOS); axeTerm only stores their names. A password is
+  typed where a program asks for one; anywhere else you are asked first. "Save a password…" adds one.
+- **Hidden tabs** keep running out of sight: "Hide tab, keep it running" and "Hidden tabs…".
+- **Coprocess**: a command that reads what the pane prints, and whose output is typed into it.
 
 ## Profiles
 
@@ -259,6 +280,9 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `split_left`, `split_up`, `duplicate_tab`, `close_other_tabs`, `close_tabs_after`, `pick_tab_color`, `tab_color:#rrggbb`, `set_tab_title:name`,
 `search_selection`, `paste_escaped`, `copy_title`, `copy_path`, `open_folder`, `save_output`, `toggle_logging`, `alert_when_done`,
 `toggle_read_only`, `toggle_mouse_reporting`, `toggle_status_bar`, `toggle_tab_bar`, `toggle_decoration`, `toggle_opacity`,
+`open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
+`pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
+`forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
 `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.

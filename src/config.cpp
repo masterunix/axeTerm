@@ -129,6 +129,8 @@ const QList<Def> &defs()
         {"status-bar", false},
         {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
         {"command-times", false},
+        {"instant-replay", 4},           // megabytes for each pane, 0 is off
+        {"paste-tab-width", 4},
         {"cursor-style", QStringLiteral("block")},
         {"cursor-blink", true},
         {"cursor-blink-interval", 530},
@@ -944,12 +946,17 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
             else if (!val.startsWith('?') || QFile::exists(other)) readFile(other, depth + 1, kinds, user);
         }
         else if (key == "trigger") {
-            // "highlight:#ffcc00 WARN.*", "notify done$", "bell error"
-            const QString what = val.section(' ', 0, 0), kind = what.section(':', 0, 0);
-            Trigger t{kind, parseColor(what.section(':', 1)), QRegularExpression(val.section(' ', 1))};
-            const bool known = kind == "notify" || kind == "bell" || kind == "mark" || (kind == "highlight" && t.color.isValid());
+            // "highlight:#ffcc00 WARN.*", "notify done$", "run:\"notify-send \\\"$1\\\"\" (\\w+) failed"
+            static const QRegularExpression parts(R"(^([\w-]+)(?::("(?:[^"\\]|\\.)*"|\S*))?\s+(.+)$)");
+            const auto m = parts.match(val);
+            QString text = m.captured(2);
+            if (text.size() > 1 && text.startsWith('"')) text = text.mid(1, text.size() - 2).replace("\\\"", "\"");
+            const Trigger t{m.captured(1), m.captured(1).startsWith("highlight") ? parseColor(text) : QColor(), QRegularExpression(m.captured(3)), text};
+            static const QStringList bare{"notify", "bell", "mark", "capture", "stop"}, needy{"title", "send", "run", "password"};
+            const bool known = bare.contains(t.kind) || (needy.contains(t.kind) && !text.isEmpty())
+                || ((t.kind == "highlight" || t.kind == "highlight-line") && t.color.isValid());
             if (known && t.pattern.isValid() && !t.pattern.pattern().isEmpty()) m_triggers.append(t);
-            else m_errors << in + tr("line %1: a trigger is \"highlight:#color\", \"notify\", \"bell\" or \"mark\", then a pattern").arg(n);
+            else m_errors << in + tr("line %1: a trigger is an action like \"notify\", \"highlight:#color\" or \"run:command\", then a pattern").arg(n);
         }
         else if (key == "plugin") { if (!m_lists[key].contains(val)) m_lists[key] << val; }
         else if (key == "rule") {

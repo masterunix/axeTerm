@@ -37,9 +37,10 @@ struct Look {
 
 // iTerm2-style: something to do when a line of output matches.
 struct Trigger {
-    QString kind; // highlight | notify | bell
+    QString kind; // highlight, highlight-line, notify, bell, mark, title, send, password, run, capture, stop
     QColor color;
     QRegularExpression pattern;
+    QString text; // what to send, run, show ...
 };
 
 // iTerm2 calls it automatic profile switching: how a pane looks while a condition holds.

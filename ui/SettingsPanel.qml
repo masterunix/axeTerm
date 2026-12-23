@@ -700,6 +700,7 @@ Rectangle {
 
                 Heading { text: "Scrolling" }
                 Field { text: "Lines to keep"; key: "scrollback-lines"; prop: "scrollbackLines"; number: true }
+                Field { text: "Instant replay, MB per pane"; key: "instant-replay"; prop: "instantReplay"; number: true }
                 Amount { text: "Wheel speed"; key: "scroll-multiplier"; prop: "scrollMultiplier"; from: 0.5; to: 10; digits: 1 }
 
                 Toggle { text: "Typing scrolls to the bottom"; key: "scroll-on-keystroke"; prop: "scrollOnKeystroke" }

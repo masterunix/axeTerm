@@ -27,7 +27,7 @@ endif()
 qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/glyphs.cpp src/glyphs.h
-    src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
+    src/extras.cpp src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
     src/tmux.cpp src/tmux.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
 target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
@@ -146,7 +146,7 @@ if(AXETERM_TESTS)
         # The same resizing with an allocator that notices writes to freed memory.
         add_library(guard SHARED tests/guard.c)
         target_link_libraries(guard PRIVATE ${CMAKE_DL_LIBS})
-        add_test(NAME memory COMMAND ${draw} afterglowSurvivesResizing)
+        add_test(NAME memory COMMAND ${draw} afterglowSurvivesResizing panesMoveWithTheirProgram replayShowsThePast tabsHide)
         add_test(NAME memory-selftest COMMAND ${draw} afterglowSurvivesResizing)
         set_tests_properties(drawing memory memory-selftest PROPERTIES SKIP_RETURN_CODE 77)
         set_tests_properties(memory PROPERTIES ENVIRONMENT "GUARD=$<TARGET_FILE:guard>")

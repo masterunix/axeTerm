@@ -5,6 +5,7 @@ import AxeTerm
 
 Item {
     id: page
+    property var host: null        // its window
     property var tree: null        // { pane } or { across, ratio, a, b }
     property var panes: []
     property var current: null
@@ -61,7 +62,7 @@ Item {
     onGapChanged: relayout()
 
     function makePane(dir, command, profile) {
-        const p = paneComponent.createObject(page, { startDirectory: dir || "", command: command || "", profile: profile ?? Config.opts.defaultProfile })
+        const p = App.createPane(page, { startDirectory: dir || "", command: command || "", profile: profile ?? Config.opts.defaultProfile })
         panes = panes.concat([p])
         paneCreated(p)
         return p
@@ -83,7 +84,7 @@ Item {
             if (n.a) return { across: n.across, ratio: n.ratio, a: build(n.a), b: build(n.b) }
             const grid = Qt.size(n.columns, n.rows), i = left.findIndex(p => p.tmuxPane === n.pane)
             if (i >= 0) { const p = left.splice(i, 1)[0]; p.fixedGrid = grid; return { pane: p } }
-            const p = paneComponent.createObject(page, { tmux: page.tmux, tmuxPane: n.pane, fixedGrid: grid, profile: Config.opts.defaultProfile })
+            const p = App.createPane(page, { tmux: page.tmux, tmuxPane: n.pane, fixedGrid: grid, profile: Config.opts.defaultProfile })
             panes = panes.concat([p])
             paneCreated(p)
             return { pane: p }
@@ -142,6 +143,48 @@ Item {
         pane.destroy()
         relayout()
         if (visible) focusPane(current)
+    }
+    // Takes a pane out without ending it.
+    function release(pane) {
+        const hit = find(tree, pane, null)
+        if (!hit || tmux) return false
+        zoomed = null
+        panes = panes.filter(p => p !== pane)
+        if (!hit.parent) { tree = null; current = null; return true }
+        const up = hit.parent, other = up.a === hit.node ? up.b : up.a
+        delete up.a; delete up.b; delete up.across; delete up.ratio
+        Object.assign(up, other)
+        if (current === pane) current = order(up)[0]
+        relayout()
+        return true
+    }
+    // And puts one in, beside the current one if there is any.
+    function adopt(pane, across, before) {
+        const beside = current // moving also moves the focus, and with it "current"
+        pane.page = page
+        App.movePane(pane, page)
+        panes = panes.concat([pane])
+        zoomed = null
+        if (!tree) tree = { pane: pane }
+        else {
+            const at = find(tree, beside, null).node, old = at.pane
+            delete at.pane
+            Object.assign(at, { across: across, ratio: 0.5, a: { pane: before ? pane : old }, b: { pane: before ? old : pane } })
+        }
+        current = pane
+        paneCreated(pane)
+        relayout()
+        if (visible) focusPane(pane)
+    }
+    function swap(dx, dy) {
+        const from = current
+        focusTowards(dx, dy)
+        const to = current
+        if (from === to || tmux) return
+        const a = find(tree, from, null).node, b = find(tree, to, null).node
+        a.pane = to; b.pane = from
+        relayout()
+        focusPane(from)
     }
     function focusPane(p) {
         if (!p) return
@@ -240,29 +283,6 @@ Item {
     onSoftChanged: relayout()
     onRatioChanged: relayout()
     onVisibleChanged: if (visible) { attention = false; relayout(); if (current) current.forceActiveFocus() }
-
-    Component {
-        id: paneComponent
-        Pane {
-            id: p
-            current: page.current === p
-            alone: page.panes.length < 2 || page.zoomed !== null
-            broadcasting: page.broadcast
-            opaque: page.opaque
-            soft: page.soft
-            res: page.res
-            ratio: page.ratio
-            onActivated: page.tmux ? page.focusPane(p) : page.current = p
-            term.onFinished: page.closePane(p)
-            term.onPainted: { if (page.visible) page.painted(); else page.attention = true }
-            term.onAgentChanged: page.look()
-            term.onCommandFinished: (code) => page.failed = code !== 0
-            term.onTyped: bytes => {
-                if (!page.broadcast || !p.term.activeFocus) return
-                for (const other of page.panes) if (other !== p) other.term.sendBytes(bytes)
-            }
-        }
-    }
 
     Repeater {
         model: page.dividers.length // a count, so that delegates survive a drag
