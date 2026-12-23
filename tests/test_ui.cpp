@@ -442,8 +442,9 @@ for line in sys.stdin:
         QCOMPARE(tmux({"list-windows", "-F", "x"}).count('x'), 2);
         tmux({"rename-window", "logs; rm 'x'"});
         QTRY_COMPARE(js("page.title").toString(), QString("logs; rm 'x'"));
-        js("page.tmux.rename(page.tmuxWindow, \"it's \\\"mine\\\" $HOME\")");
-        QTRY_COMPARE(tmux({"display-message", "-p", "#{window_name}"}), QString("it's \"mine\" $HOME"));
+        // No letter after the dollar: tmux 3.4 puts a backslash before it in its own names.
+        js("page.tmux.rename(page.tmuxWindow, \"it's \\\"mine\\\" $5\")");
+        QTRY_COMPARE(tmux({"display-message", "-p", "#{window_name}"}), QString("it's \"mine\" $5"));
         m_win->resize(700, 500);
         QTRY_VERIFY(term()->gridSize().width() < before * 2);
         QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_width}"}).toInt(), term()->gridSize().width());
@@ -651,6 +652,7 @@ for line in sys.stdin:
     {
         const auto api = m_win->rendererInterface()->graphicsApi();
         if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        if (qEnvironmentVariableIsSet("NO_PIXELS")) QSKIP("the picture cannot be read here");
         act("look:ibm-3278");
         set("tab-position", "left");
         m_win->resize(760, 500);
@@ -694,6 +696,7 @@ for line in sys.stdin:
             type("x");
             QTest::qWait(60);
         }
+        if (qEnvironmentVariableIsSet("NO_PIXELS")) { QTest::qWait(700); return; }
         m_win->resize(760, 500);
         QTest::qWait(700);
         auto light = [&] {
@@ -1100,6 +1103,7 @@ for line in sys.stdin:
     {
         const auto api = m_win->rendererInterface()->graphicsApi();
         if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        if (qEnvironmentVariableIsSet("NO_PIXELS")) QSKIP("the picture cannot be read here");
         m_win->resize(600, 400); // fits a hidden screen at any scale
         set("effects", false);
         set("link-color", "#d040a0");

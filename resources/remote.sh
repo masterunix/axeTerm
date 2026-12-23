@@ -10,9 +10,15 @@ cat > "$T/rc" <<"END"
 for __axe_f in ~/.bash_profile ~/.bash_login ~/.profile; do [ -r "$__axe_f" ] && { . "$__axe_f"; break; }; done
 unset __axe_f
 __axe_before() { __axe_r=$?; [ "$__axe_ran" = 1 ] && printf "\033]133;D;%s\007" "$__axe_r"; __axe_ran=0; printf "\033]7;file://%s%s\007" "${HOSTNAME:-remote}" "$PWD"; return $__axe_r; }
-__axe_after() { __axe_r=$?; case $PS1 in *"133;A"*) ;; *) PS1="\[\033]133;A\007\]$PS1\[\033]133;B\007\]" ;; esac; return $__axe_r; }
+__axe_after() { __axe_r=$?; case $PS1 in *"133;A"*) ;; *) PS1="\[\033]133;A\007\]$PS1\[\033]133;B\007\]" ;; esac; __axe_ready=1; return $__axe_r; }
 PROMPT_COMMAND="__axe_before${PROMPT_COMMAND:+; $PROMPT_COMMAND}; __axe_after"
-PS0="\033]133;C\007\${__axe_none:\$((__axe_ran=1,0)):0}"
+if [ "${BASH_VERSINFO[0]}" -gt 4 ] || [ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 4.4 ]; then
+__axe_some=1 # must not be empty, or older versions never get to the second half
+PS0="\033]133;C\007\${__axe_some:\$((__axe_ran=1,0)):0}"
+else # no PS0 yet: the first command after a prompt, unless that is the next prompt
+__axe_debug() { [ "$__axe_ready" = 1 ] && [ -z "$COMP_LINE" ] || return 0; __axe_ready=0; case $BASH_COMMAND in __axe_before*) ;; *) __axe_ran=1; printf "\033]133;C\007" ;; esac; return 0; }
+trap __axe_debug DEBUG
+fi
 END
 printf "rm -rf \"%s\"\n" "$T" >> "$T/rc"
 exec bash --rcfile "$T/rc" -i ;;
