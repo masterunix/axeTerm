@@ -68,7 +68,9 @@ int main(int argc, char *argv[])
     const QCommandLineOption toggle("toggle", "Show or hide the running axeTerm; start it if there is none.");
     const QCommandLineOption exec("e", "Run a command instead of the shell: everything after -e.");
     const QCommandLineOption importCrt("import-crt", "Copy the settings of cool-retro-term, then exit.");
-    cli.addOptions({dir, config, cls, act, toggle, exec, importCrt});
+    const QCommandLineOption title("title", "Title of the window.", "text");
+    const QCommandLineOption hold("hold", "Stay open when the command has ended.");
+    cli.addOptions({dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     // Everything after -e belongs to the command, dashes included.
     QStringList args = app.arguments(), command;
@@ -123,6 +125,7 @@ int main(int argc, char *argv[])
     QString start = cli.isSet(dir) ? QDir(cli.value(dir)).absolutePath() : QString();
     // Typed into a shell, "axeterm" means "here"; from a launcher it means home.
     if (start.isEmpty() && isatty(STDIN_FILENO)) start = QDir::currentPath();
+    axeterm.firstWindow = {{"fixedTitle", cli.value(title)}, {"hold", cli.isSet(hold)}};
     axeterm.restoreOrOpen(start, quoted.join(' '));
     return QGuiApplication::exec();
 }

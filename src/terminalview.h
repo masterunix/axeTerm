@@ -38,6 +38,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(QString givenTitle MEMBER m_givenTitle NOTIFY givenChanged)
     Q_PROPERTY(QString givenBadge MEMBER m_givenBadge NOTIFY givenChanged)
     Q_PROPERTY(QString givenColor MEMBER m_givenColor NOTIFY givenChanged)
+    Q_PROPERTY(bool hold MEMBER m_hold)
     Q_PROPERTY(bool readOnly MEMBER m_readOnly NOTIFY flagsChanged)
     Q_PROPERTY(bool mouseReporting MEMBER m_mouseReporting NOTIFY flagsChanged)
     Q_PROPERTY(bool copyMode MEMBER m_copyMode NOTIFY flagsChanged)
@@ -331,7 +332,7 @@ private:
     QList<QByteArray> m_promptCommands;
     QString m_lastKey, m_lastCommand, m_sshHost, m_remoteDir;
     QStringList m_sshArgs;
-    bool m_pwdFresh = false, m_direct = false;
+    bool m_pwdFresh = false, m_direct = false, m_hold = false;
     QString m_profile, m_ruleProfile;
     QPointer<Config> m_config;
     void followProfile();

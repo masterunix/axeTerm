@@ -46,6 +46,7 @@ class App : public QObject {
     Q_OBJECT
 public:
     App(QQmlEngine *engine, class Config *config);
+    QVariantMap firstWindow; // what the command line says about it
     static QString socketName();
     static QString ownSocket(); // the one this process answers on; what runs in a pane is told
     void listen();

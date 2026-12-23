@@ -542,7 +542,7 @@ void TerminalView::childExited(int code)
         damage();
         return;
     }
-    if (config()->value("wait-after-command").toBool()) {
+    if (m_hold || config()->value("wait-after-command").toBool()) {
         const QByteArray msg = "\r\n\x1b[0;2m[finished with code " + QByteArray::number(code) + " - press any key to close]\x1b[0m";
         vt(msg.constData(), size_t(msg.size()));
         m_waitKey = true;

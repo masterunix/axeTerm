@@ -8,6 +8,8 @@ Window {
     property string startDirectory: ""
     property string command: ""
     property var restoreState: null
+    property string fixedTitle: ""
+    property bool hold: false
     property int current: 0
     property bool closing: false
     readonly property var page: current >= 0 && tabs.count > current ? tabs.get(current).page : null
@@ -20,7 +22,7 @@ Window {
     minimumWidth: 200
     minimumHeight: 120
     visible: true
-    title: !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
+    title: fixedTitle ? fixedTitle : !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
     color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
     flags: Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
 
@@ -89,7 +91,7 @@ Window {
             for (const t of restoreState.tabs) if (t) addPage().restore(t)
             selectTab(Math.max(0, Math.min(restoreState.current || 0, tabs.count - 1)))
         }
-        if (!tabs.count) newTab(startDirectory, command)
+        if (!tabs.count) { newTab(startDirectory, command); if (hold) term.hold = true }
     }
     onClosing: e => {
         const busy = busyList(null)
