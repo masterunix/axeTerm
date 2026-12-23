@@ -389,7 +389,9 @@ bool App::restartApp()
 
 QString App::sessionFile()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/axeterm/session.json";
+    // Qt knows this variable on Linux only. The tests need it on a Mac as well, or they would empty the history of whoever runs them.
+    const QString own = qEnvironmentVariable("XDG_STATE_HOME");
+    return (own.startsWith('/') ? own : QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)) + "/axeterm/session.json";
 }
 
 QJsonArray App::windowStates() const

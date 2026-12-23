@@ -123,6 +123,7 @@ private slots:
         m_engine = std::make_unique<QQmlEngine>();
         m_cfg = std::make_unique<Config>(f.fileName());
         m_app = std::make_unique<App>(m_engine.get(), m_cfg.get());
+        QVERIFY(App::sessionFile().startsWith(m_dir.path())); // nothing of whoever runs this
     }
     void init()
     {
