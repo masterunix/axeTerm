@@ -142,7 +142,7 @@ Window {
     }
     // A folder: go there if the shell is idle, or open a tab
     function enter(dir) {
-        if (term && !term.busyProcess() && !term.sshHost) { term.sendEscaped("\\x15"); term.pasteText("cd '" + dir.replace(/'/g, "'\\''") + "'", true); term.sendEscaped("\\r") }
+        if (term && !term.busyProcess() && !term.sshHost) { term.sendEscaped("\\x15"); term.pasteText("cd -- '" + dir.replace(/'/g, "'\\''") + "'", true); term.sendEscaped("\\r") }
         else newTab(dir, "")
     }
     function showCaught(c) { if (reveal(c.pane)) { search.show(c.pane.term); search.look(c.text) } }
@@ -415,7 +415,7 @@ Window {
     function closeTab(i) {
         const tm = tabs.get(i).page.tmux
         if (tm) { tm.run("kill-window -t " + tabs.get(i).page.tmuxWindow); return }
-        const p = tabs.get(i).page, go = () => { if (!part(p)) shut(p) }
+        const p = tabs.get(i).page, go = () => { if (indexOf(p) >= 0 && !part(p)) shut(p) } // it may have ended while we asked
         const busy = busyList(p.panes)
         if (Config.opts.confirmClose && busy.length) ask("Close this tab?", "Still running: " + busy.join(", "), "Close", go)
         else go()
@@ -467,7 +467,7 @@ Window {
         const pages = []
         for (let i = 0; i < tabs.count; ++i) if (which(i)) pages.push(tabs.get(i).page)
         if (!pages.length) return
-        const go = () => { for (const p of pages) { if (p.tmux) p.tmux.run("kill-window -t " + p.tmuxWindow); else if (!part(p)) shut(p) } }
+        const go = () => { for (const p of pages) { if (indexOf(p) < 0) continue; if (p.tmux) p.tmux.run("kill-window -t " + p.tmuxWindow); else if (!part(p)) shut(p) } }
         const busy = busyList([].concat(...pages.map(p => p.panes)))
         if (Config.opts.confirmClose && busy.length) ask("Close " + pages.length + (pages.length > 1 ? " tabs?" : " tab?"), "Still running: " + busy.join(", "), "Close", go)
         else go()
@@ -478,7 +478,8 @@ Window {
             parted = parted.slice(0, -1)
             if (at >= tabs.count) tabs.append({ page: d.page })
             else { tabs.insert(at, { page: d.page }); if (current >= at) ++current }
-            selectTab(at)
+            seat(d.page)
+            selectTab(indexOf(d.page))
             return
         }
         if (!closed.length) { say("No closed tab to reopen"); return }
@@ -504,7 +505,7 @@ Window {
     function closePane(from, pane) { // somebody wants it, unlike page.closePane()
         const p = from || page
         if (!p) return
-        const q = pane || p.current, busy = q.term.busyProcess(), go = () => { if (p.panes.includes(q)) p.closePane(q) }
+        const q = pane || p.current, busy = q.term.busyProcess(), go = () => { if (allPages().includes(p) && p.panes.includes(q)) p.closePane(q) }
         if (Config.opts.confirmClose && busy) ask("Close this pane?", "Still running: " + busy, "Close", go)
         else go()
     }

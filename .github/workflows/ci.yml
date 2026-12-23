@@ -3,9 +3,9 @@ on:
   push:
     branches: [master]
   pull_request:
-concurrency: # a newer push makes the older one uninteresting, and free machines are rare
+concurrency: # one at a time; a newer push replaces one that waits, but whoever got a free Mac may finish
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:

@@ -2311,6 +2311,37 @@ for line in sys.stdin:
         QCOMPARE(tabs(), 2);
         write("");
     }
+    void askedAndGone()
+    {
+        set("confirm-close", true);
+        act("new_tab");
+        for (const char *what : {"close_tab", "close_pane"}) {
+            js("newTab('', 'sleep 30')");
+            QTRY_COMPARE(term()->busyProcess(), QString("sleep"));
+            act(what);
+            QCOMPARE(js("dialog.open").toBool(), true);
+            js("page.closePane(page.current)"); // as if it had ended by itself
+            QTRY_COMPARE(tabs(), 2);
+            key(Qt::Key_Return); // cleanup() looks for errors
+            QTest::qWait(30);
+            QCOMPARE(tabs(), 2);
+        }
+        set("confirm-close", false);
+        // A pinned tab comes back among the pinned ones
+        set("undo-timeout", 5);
+        act("goto_tab:2");
+        act("pin_tab");
+        act("goto_tab:1");
+        act("close_tab");
+        act("new_tab");
+        act("new_tab");
+        act("goto_tab:3");
+        act("pin_tab");
+        act("reopen_tab");
+        QCOMPARE(js("page.pinned").toBool(), true);
+        QCOMPARE(js("outline().tabs.map((t, i) => tabModel.get(i).page.pinned ? 'p' : '-').join('')").toString(), QString("pp--"));
+        m_cfg->unset("undo-timeout");
+    }
     void floatsAreNotTiles()
     {
         TerminalView *left = term();
