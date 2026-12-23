@@ -1131,6 +1131,7 @@ for line in sys.stdin:
         for (const char *edge : {"top", "left"}) {
             set("tab-position", edge);
             auto size = [&](int i) { auto *t = js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>(); return edge == QString("top") ? t->width() : t->height(); };
+            for (int i : {0, 1, 3}) QTRY_VERIFY(js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>()); // rows are made when they are drawn
             const double plain = size(3), first = size(0);
             QVERIFY(first > plain);
             act("fold_group");

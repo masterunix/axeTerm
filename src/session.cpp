@@ -29,7 +29,7 @@ Session *Session::s_self = nullptr;
 
 static constexpr qint64 kTogether = 10'000;               // closed within these ms: one goodbye, not several
 static constexpr qint64 kForget = 2LL * 24 * 3600 * 1000; // windows closed on purpose
-static constexpr int kSaveEvery = 2000, kTextEvery = 10'000, kGone = 10;
+static constexpr int kSaveEvery = 2000, kTextEvery = 10'000, kQuiet = 700, kGone = 10;
 
 static qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
@@ -181,7 +181,7 @@ void Session::tick()
     for (TerminalView *t : std::as_const(TerminalView::panes())) {
         if (!t->unsaved()) continue;
         more = true;
-        if (t->savedAgo() >= kTextEvery && (!next || t->savedAgo() > next->savedAgo())) next = t;
+        if ((t->savedAgo() >= kTextEvery || (t->quietFor() >= kQuiet && t->savedAgo() >= kQuiet)) && (!next || t->savedAgo() > next->savedAgo())) next = t;
     }
     if (next) saveText(next);
     if (!more) { save(); m_tick.stop(); }

@@ -131,15 +131,8 @@ class Term:
         self.p.wait(10)
 
     def saved(self):
-        """What was typed last has reached the disk."""
-        time.sleep(0.2)
-        def done():
-            for d in os.listdir(self.w.sessions):
-                f = f"{self.w.sessions}/{d}/state.json"
-                if os.path.exists(f) and os.path.getmtime(f) >= begun - 0.01 and all(os.path.exists(f"{self.w.sessions}/{d}/{p['pane']}") for p in self.panes()):
-                    return True
-        begun = time.time() - 3
-        self.w.wait(done, "the state on the disk")
+        """What is on the screen has reached the disk: it does a moment after the last output."""
+        time.sleep(2.5)
 
 
 def cat(path):

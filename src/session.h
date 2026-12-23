@@ -64,7 +64,7 @@ public:
 
 private:
     struct Alive { int fd; pid_t pid; };
-    void tick();
+    void tick();                            // text goes to the disk when a pane falls quiet, and now and then while it does not
     void save();
     QJsonObject look(QQuickWindow *w);
     QHash<QQuickWindow *, QJsonObject> places() const;

@@ -93,6 +93,7 @@ public:
     // For the next axeTerm, see session.h
     bool unsaved() const { return m_unsaved; }
     qint64 savedAgo() const { return m_savedAt.isValid() ? m_savedAt.elapsed() : INT_MAX; }
+    qint64 quietFor() const { return m_printedAt.isValid() ? m_printedAt.elapsed() : INT_MAX; }
     void setSaved() { m_unsaved = false; m_savedAt.start(); }
     void touchSaved() { m_unsaved = true; }
     QByteArray contents(bool *alternate) const;
@@ -374,7 +375,7 @@ private:
     QByteArray m_later;              // typed once the shell is ready
     bool m_leaving = false, m_unsaved = false;
     struct { bool direct = false; QString title; QVariantList reports; } m_before; // of a program that is taken over
-    QElapsedTimer m_savedAt;
+    QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;
     bool m_exited = false, m_waitKey = false, m_commandRunning = false;

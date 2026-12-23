@@ -284,6 +284,7 @@ void TerminalView::readPty()
 void TerminalView::feed(const char *data, size_t len)
 {
     m_unsaved = true;
+    m_printedAt.start();
     if (auto *s = Session::instance()) s->stir();
     static const QByteArray intro = "\x1b]1337;", control = "\x1bP1000p";
     if (m_gate) { // tmux speaks, not a program
