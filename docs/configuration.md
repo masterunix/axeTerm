@@ -150,7 +150,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `visual-bell` | `true` | |
 | `option-as-alt` | `true` | macOS |
 
-## Triggers, rules, snippets, profiles
+## Triggers, rules, snippets, commands
 
 Each can be repeated.
 
@@ -165,8 +165,44 @@ snippet = Last commits=git log --oneline -20\r
 profile = Server=ssh me@server
 ```
 
-A rule holds while the pane's `folder:`, `process:` or `title:` fits, and sets `tab-color`, `tint`, `badge` or `title`.
-Snippets are typed and profiles open in a new tab; both are in the command palette.
+A rule holds while the pane's `folder:`, `process:`, `title:` or `host:` fits, and sets `tab-color`, `tint`, `badge`, `title` or
+`profile`. Snippets are typed, and a `profile =` line opens a new tab with that command; both are in the command palette.
+
+## Profiles
+
+A profile is a set of settings on top of the main ones: another look, font, shell or folder for some of your work. Make one in Settings,
+where the menu at the top also chooses which profile you are changing. Each is a file in `~/.config/axeterm/profiles`, written like the
+main one, and holds only what differs:
+
+```
+# ~/.config/axeterm/profiles/work.conf
+look = midnight
+working-directory = ~/Work
+```
+
+"New tab with a profile…" in the command palette opens one, `profile:work` and `set_profile:work` do it from a shortcut, and
+`default-profile = work` uses it for every new tab. With a rule it follows what you do: `rule = host:prod* profile=careful`.
+
+## Servers
+
+With shell integration on, `ssh` from an axeTerm shell works as always and brings along what axeTerm needs: prompts, folders, command
+times and agents on the server show up as if they were here. Nothing stays installed there.
+
+- New tabs and splits open on the same server. "New tab on this computer" gives you a local one.
+- Drop files on the pane to upload them into its folder. axeTerm asks first.
+- When the connection breaks, Enter connects again.
+- "Log in to a server…" lists the names from your ssh configuration.
+
+| Option | Default | |
+|---|---|---|
+| `ssh-integration` | `true` | Off: `ssh` is left alone |
+| `ssh-splits` | `true` | New tabs and splits open on the same server |
+
+### tmux
+
+"Open tmux with its windows as tabs" attaches to the session `main`, or starts it. Its windows are tabs and its panes are panes, so
+scrolling, selecting and shortcuts work as usual, and what you open or close happens in tmux too. `tmux -CC` does the same from any
+shell, also on a server. "Detach from tmux" leaves everything running.
 
 ## AI
 
@@ -223,6 +259,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `split_left`, `split_up`, `duplicate_tab`, `close_other_tabs`, `close_tabs_after`, `pick_tab_color`, `tab_color:#rrggbb`, `set_tab_title:name`,
 `search_selection`, `paste_escaped`, `copy_title`, `copy_path`, `open_folder`, `save_output`, `toggle_logging`, `alert_when_done`,
 `toggle_read_only`, `toggle_mouse_reporting`, `toggle_status_bar`, `toggle_tab_bar`, `toggle_decoration`, `toggle_opacity`,
+`profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
@@ -232,4 +269,7 @@ use the mouse, Ctrl+wheel zooms.
 ## From scripts
 
 `axeterm --action new_tab` runs any action in the axeTerm that is already open. `axeterm --toggle` shows or hides it, or starts it:
-bind that to a key in your desktop for a drop-down terminal. `axeterm -e htop` runs a program.
+bind that to a key in your desktop for a drop-down terminal. `axeterm -e htop` runs a program; add `--hold` to keep the window when it
+has ended, or `--title` to name it.
+
+To open axeTerm wherever your Linux desktop wants a terminal, put `axeterm.desktop` first in `~/.config/xdg-terminals.list`.

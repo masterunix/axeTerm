@@ -26,10 +26,14 @@ reopening it brings back the same running shell.
 **A shell that explains itself.** See when each command ran, how long it took and whether it failed. Jump between prompts, copy the
 output of the last command, click into the command line to move the cursor.
 
+**At home on your servers.** Log in with ssh and prompts, folders and agents over there show up as they do here. New splits open on the
+same server, dropped files are uploaded, and a lost connection is one key away. Tmux sessions open as ordinary tabs and panes.
+[More](docs/configuration.md#servers)
+
 **Made to be extended.** Write plugins in any language, control panes from scripts, or connect AI apps through the built-in MCP server.
 [More](docs/plugins.md)
 
-There is also a command palette, keyboard selection, triggers, inline images, ligatures, session restore, and a settings panel with a
+There are also profiles, a command palette, keyboard selection, triggers, inline images, ligatures, session restore, and a settings panel with a
 search field. All settings live in one text file and apply as you save it.
 
 ## Install
@@ -60,7 +64,7 @@ Every option and shortcut is in [docs/configuration.md](docs/configuration.md).
 
 ## Not supported yet
 
-Windows, Sixel images, and tmux control mode.
+Windows and Sixel images.
 
 ## License
 
