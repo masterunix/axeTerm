@@ -110,7 +110,7 @@ public:
     // Untinted: signs that have to differ, also on a screen of one color.
     Q_INVOKABLE QColor signal(int index) const { return m_theme.palette[size_t(qBound(0, index, 255))]; }
     // Changes one line of the file and leaves every other line alone.
-    Q_INVOKABLE void set(const QString &key, const QVariant &value);
+    Q_INVOKABLE bool set(const QString &key, const QVariant &value); // false if there is no such option
     Q_INVOKABLE void applyLook(const QString &name);
     Q_INVOKABLE void nextLook();
     Q_INVOKABLE QVariantList looks() const;

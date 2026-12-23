@@ -1859,6 +1859,18 @@ for line in sys.stdin:
         QTRY_VERIFY(term()->screenText().contains("a | 3 ++-"));
         type("q");
         QTRY_COMPARE(tabs(), 2);
+        // One that was unpacked from an archive could bring this along
+        const QString trap = m_dir.filePath("trap");
+        const QString prog = script("trapped", "#!/bin/sh\ntouch " + trap.toUtf8() + "\ncat 2>/dev/null\n");
+        for (const char *k : {"diff.external", "core.pager", "pager.diff", "core.fsmonitor", "diff.x.textconv", "diff.x.command"}) QCOMPARE(git({"config", k, prog}), 0);
+        put(".gitattributes", "a diff=x\n");
+        act("show_changes:" + repo);
+        QTRY_VERIFY(term()->screenText().contains("a | 3 ++-"));
+        QVERIFY(!QFile::exists(trap));
+        for (const char *k : {"diff.external", "core.pager", "pager.diff", "core.fsmonitor", "diff.x.textconv", "diff.x.command"}) git({"config", "--unset", k});
+        QFile::remove(repo + "/.gitattributes");
+        type("q");
+        QTRY_COMPARE(tabs(), 2);
         set("status-bar", true);
         set("status-bar-items", "git changes cpu network clock:HH_mm nothing-else");
         QTRY_VERIFY(js("status.changed.files").toInt() == 2);
@@ -2366,6 +2378,19 @@ for line in sys.stdin:
         QTRY_COMPARE(js("buried.length").toInt(), 0);
         QCOMPARE(tabs(), 1);
         js("overview.hide()");
+    }
+    void mistypedActions()
+    {
+        for (const char *a : {"goto_tab:x", "goto_tab:0", "goto_pane:x", "set:nothing", "set:fnt-size=3", "set:=", "set_font_size:x", "scroll_lines:x", "resize_split:x,y"}) act(a);
+        m_cfg->flush();
+        QFile f(m_cfg->path());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray all = f.readAll();
+        QVERIFY(!all.contains("fnt-size") && !all.contains("nothin"));
+        QCOMPARE(tabs(), 1);
+        act("set:font-size=13");
+        QCOMPARE(term()->fontSize(), 13.0);
+        m_cfg->unset("font-size");
     }
     void askedAndGone()
     {

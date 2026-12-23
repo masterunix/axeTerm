@@ -510,7 +510,7 @@ Window {
         else go()
     }
     function selectTab(i) {
-        if (i < 0 || i >= tabs.count) return
+        if (!(i >= 0 && i < tabs.count)) return // or no number at all
         search.hide()
         if (page && tabs.get(i).page !== page) for (const o of [replay, palette, reader]) if (o.open) o.hide()
         if (page && tabs.get(i).page !== page) before = page
@@ -675,7 +675,8 @@ Window {
         case "show_changes": { // until q
             const dir = arg || (t.sshHost ? "" : t.currentDirectory())
             if (!App.gitBranch(dir)) { toast.show("There is no git repository here"); break }
-            newTab(dir, "env LESS=R git -c core.fsmonitor=false diff --stat --patch HEAD")
+            // What a repository brings along may not start programs. How it is shown is up to you, not to it.
+            newTab(dir, "sh -c \"GIT_PAGER=$(git config --global core.pager || echo less) LESS=R exec git -c core.fsmonitor=false diff --no-ext-diff --no-textconv --stat --patch HEAD\"")
             page.customTitle = "changes"
             break
         }
@@ -868,7 +869,7 @@ Window {
         case "pick_text_color": pickLookColor("Text color", "text"); break
         case "pick_screen_color": pickLookColor("Screen color", "screen"); break
         case "look": Config.applyLook(arg); break
-        case "set": Config.set(arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)); break
+        case "set": { const cut = arg.indexOf("="); if (cut < 1 || !Config.set(arg.slice(0, cut), arg.slice(cut + 1))) toast.show("Not an option: " + arg); break }
         case "text": t.sendEscaped(arg); break
         case "screenshot": App.screenshot(win, arg); break
         default: toast.show("Unknown action: " + name)

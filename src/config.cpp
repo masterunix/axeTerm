@@ -1139,13 +1139,14 @@ void Config::load()
     emit changed();
 }
 
-void Config::set(const QString &key, const QVariant &wanted)
+bool Config::set(const QString &key, const QVariant &wanted)
 {
     if (kThemeKeys.contains(key)) {
         if (key == "palette") setPalette(wanted.toString().section('=', 0, 0).trimmed().toInt(), parseColor(wanted.toString().section('=', 1).trimmed()));
         else setThemeColor(key, wanted.typeId() == QMetaType::QColor ? wanted.value<QColor>() : parseColor(wanted.toString()));
-        return;
+        return true;
     }
+    if (!m_values.contains(key)) return false;
     // Actions arrive as text; give the value the type its option has.
     QVariant value = wanted;
     for (const Def &d : defs())
@@ -1162,6 +1163,7 @@ void Config::set(const QString &key, const QVariant &wanted)
     buildColors();
     emit changed();
     m_flushTimer.start();
+    return true;
 }
 
 // Never write over what we could not read.
