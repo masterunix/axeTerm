@@ -58,7 +58,7 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
 
     QCommandLineParser cli;
-    cli.setApplicationDescription("A terminal with Ghostty's core and a CRT's soul.");
+    cli.setApplicationDescription("A fast, modern terminal with the glow of a CRT.");
     cli.addHelpOption();
     cli.addVersionOption();
     const QCommandLineOption dir({"d", "working-directory"}, "Start in <dir>.", "dir");

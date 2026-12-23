@@ -6,8 +6,7 @@ Mistakes are reported in the window and at the top of the settings panel, where 
 
 ## Looks and effects
 
-The built-in looks are cool-retro-term's profiles, value for value and measured against it, without the curvature and the
-bezel. All scales are the same as in cool-retro-term, so its numbers can be copied.
+A look is a set of colors and effects. Start from a built-in one and change anything you like.
 
 | Option | |
 |---|---|
@@ -20,9 +19,9 @@ bezel. All scales are the same as in cool-retro-term, so its numbers can be copi
 | `persistence` | Afterglow |
 | `glow-line` `glow-line-speed` `glow-line-size` | The band of light moving down: strength, speed (1 is normal) and height |
 | `scanlines` `scanline-size` | Strength, and thickness in pixels |
-| `scanlines-over-text` | `false` keeps letters solid with the lines behind them; `true` cuts through them, as cool-retro-term does |
+| `scanlines-over-text` | `false` keeps letters solid with the lines behind them; `true` cuts through them |
 | `scanline-style` | `lines` `pixels` `subpixels`, when they go over the text |
-| `soft-text` | Draw text at 100 % and enlarge it with the display scale, which is where cool-retro-term's softness comes from. Shows on scaled displays; for others there is `text-blur` |
+| `soft-text` | Draw text at 100 % and enlarge it with the display scale, for softer letters. Shows on scaled displays; for others there is `text-blur` |
 | `text-blur` | More softness on any display, 0 to 2 pixels |
 | `noise` `flicker` `jitter` `horizontal-sync` `rgb-shift` `vignette` | 0 to 1 |
 | `theme` | `auto` uses the look's colors. Or a bundled, Ghostty or iTerm2 theme, or a path. `light:one,dark:other` follows the desktop |
@@ -56,7 +55,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 
 | Option | Default | |
 |---|---|---|
-| `font-family` | `JetBrainsMono Nerd Font Mono` | All of cool-retro-term's fonts are bundled, pixel fonts included |
+| `font-family` | `JetBrainsMono Nerd Font Mono` | Many are bundled, pixel fonts included |
 | `font-size` | `12` (macOS `14`) | |
 | `line-height` | `1.1` | |
 | `letter-spacing` | `0` | Pixels |
@@ -64,7 +63,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `font-width` | `1` | Stretch |
 | `font-pixels` | `0` | For pixel fonts: their real height (Terminess 12, VGA 8x16 16...), enlarged to `font-size` |
 | `ligatures` | `true` | |
-| `bold-is-bright` | by look | Bold text takes the bright version of its color, as in cool-retro-term |
+| `bold-is-bright` | by look | Bold text takes the bright version of its color |
 | `font-family-bold` `font-family-italic` `font-family-bold-italic` | | Other families for these; empty uses `font-family` |
 | `font-feature` | | OpenType features: `ss01, cv02=3, -calt` |
 | `font-style` `font-variation` | | A style by name (`Medium`), or axes of a variable font (`wght=450`) |

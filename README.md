@@ -6,9 +6,8 @@
 
 <p align="center"><img src="docs/screenshot.png" alt="axeTerm with an AI agent at work in one tab and another waiting for an answer" width="900"></p>
 
-axeTerm pairs [Ghostty](https://ghostty.org)'s terminal core with the phosphor looks of
-[cool-retro-term](https://github.com/Swordfish90/cool-retro-term). You can have the glow, the scanlines and the afterglow, or turn all of it
-off. Either way you get tabs, splits, search and shell integration that work from the first start.
+axeTerm is a terminal for people who live in one. It keeps track of what runs in every tab, gives you tabs, splits, search and shell
+integration that work from the first start, and draws it all with a phosphor glow that you can tune to your taste or switch off.
 
 ## Highlights
 
@@ -19,7 +18,7 @@ agent is working, waiting for you, or done. One shortcut takes you to the one th
 program you already have, and a suggestion only runs if you run it.
 
 **Looks you can make your own.** Eleven built-in looks from amber to e-ink, every effect adjustable, and every color exactly the one you
-pick. Ghostty themes, iTerm2 color schemes and Shadertoy shaders work too.
+pick. Bring your own themes and shaders, and save the result as a look to share.
 
 **Tabs and splits that stay out of the way.** Put tabs on any edge. Vertical ones fold into a slim rail. Close a tab by mistake, and
 reopening it brings back the same running shell.
@@ -40,7 +39,7 @@ Qt 5 Compat, and [Zig 0.17](https://ziglang.org/download/).
 
 ```sh
 git clone https://github.com/masterunix/axeTerm.git && cd axeTerm
-scripts/build-core.sh     # Ghostty's core. Only needed once, takes a few minutes
+scripts/build-core.sh     # the terminal core. Only needed once, takes a few minutes
 scripts/update-app.sh     # builds, tests and installs axeTerm for your user
 ```
 
@@ -63,9 +62,13 @@ Every option and shortcut is in [docs/configuration.md](docs/configuration.md).
 
 Windows, Sixel images, and tmux control mode.
 
-## Credits and license
+## License
 
-axeTerm is free software under the GPL, version 3 or later. It began as a fork of cool-retro-term by Filippo Scognamiglio (GPL-3.0), whose
-original sources are still in `app/`. The terminal core, libghostty-vt, and the shell integration come from Ghostty by Mitchell
-Hashimoto and contributors (MIT; the zsh script is GPL-3.0, from Kitty). The bundled fonts have their own licenses. Many ideas came from
-[iTerm2](https://iterm2.com); none of its code is used.
+axeTerm is free software under the GPL, version 3 or later. The bundled fonts have their own licenses.
+
+## Inspirations and thanks
+
+axeTerm began as a fork of [cool-retro-term](https://github.com/Swordfish90/cool-retro-term) by Filippo Scognamiglio (GPL-3.0), whose
+original sources are still in `app/`. The terminal core, libghostty-vt, and the shell integration come from
+[Ghostty](https://github.com/ghostty-org/ghostty) by Mitchell Hashimoto and contributors (MIT; the zsh script is GPL-3.0, from Kitty).
+[iTerm2](https://iterm2.com) inspired many of the conveniences.
