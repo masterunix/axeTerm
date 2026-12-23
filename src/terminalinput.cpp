@@ -231,12 +231,17 @@ void TerminalView::inputMethodEvent(QInputMethodEvent *e)
 {
     m_preedit = e->preeditString();
     emit preeditChanged();
+    e->accept();
     if (!e->commitString().isEmpty()) {
+        // The same rules as for keys
+        if (m_waitKey) { emit finished(0); return; }
+        if (m_copyMode) return;
+        if (!std::exchange(m_suggestion, {}).isEmpty()) emit suggestionChanged(); // it went on from something else
+        if (m_hasSelection && !m_readOnly && config()->value("selection-clear-on-typing").toBool()) setSelection(nullptr);
         const QByteArray b = e->commitString().toUtf8();
         scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
         if (writeUser(b)) emit typed(b);
     }
-    e->accept();
 }
 
 QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery q) const

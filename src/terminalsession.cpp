@@ -698,7 +698,7 @@ void TerminalView::writePty(const QByteArray &b)
 
 bool TerminalView::writeUser(const QByteArray &b)
 {
-    if (m_readOnly) { emit inputBlocked(); return false; }
+    if (m_readOnly || m_gate) { emit inputBlocked(); return false; } // tmux would take it for a command
     if (!m_line.isEmpty()) { m_answered = true; m_asking.stop(); } // by hand
     writePty(b);
     if (m_idle.isActive()) m_idle.start();

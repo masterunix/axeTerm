@@ -518,6 +518,10 @@ for line in sys.stdin:
         QTRY_COMPARE(js("gates[0].session").toString(), QString("other one"));
         js("gates[0].go('work', '')");
         QTRY_COMPARE(js("gates[0].session").toString(), QString("work"));
+        // Nothing but us talks to tmux, or it would be a command
+        act("goto_tab:2");
+        QVERIFY(!term()->sendBytes("kill-server\n"));
+        act("goto_tab:3");
         // What the program in a pane switched on before we came
         const QString modes = script("modes", "#!/bin/sh\nprintf '\\033[?2004h\\033[?1002h\\033[?1006h\\033[?1h\\033[2;6rREADY\\r\\n'\nexec sleep 60\n");
         tmux({"new-session", "-d", "-s", "modes", modes});

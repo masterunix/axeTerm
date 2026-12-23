@@ -567,6 +567,27 @@ private slots:
         m_cfg->unset("grapheme-width-method");
         QCOMPARE(column(woman), QString("column 3"));
     }
+    void inputMethodsFollowTheRules()
+    {
+        auto *t = record("");
+        auto commit = [&](const char *s) { QInputMethodEvent e; e.setCommitString(QString::fromUtf8(s)); QCoreApplication::sendEvent(t, &e); };
+        t->printForTest("some words");
+        t->selectAll();
+        commit("\xe6\x96\xb0");
+        QTRY_COMPARE(keys(), QByteArray("\xe6\x96\xb0"));
+        QVERIFY(!t->hasSelection()); // as when typing
+        t->setProperty("copyMode", true);
+        QVERIFY(t->property("copyMode").toBool());
+        commit("no");
+        t->setProperty("copyMode", false);
+        t->setProperty("readOnly", true);
+        t->selectAll();
+        commit("no");
+        QVERIFY(t->hasSelection());
+        t->setProperty("readOnly", false);
+        commit("y");
+        QTRY_COMPARE(keys(), QByteArray("\xe6\x96\xb0y"));
+    }
     void programsLearnThatWeListen()
     {
         file("ask.sh", "stty raw -echo; printf '\\033]7501;?\\007'; head -c 12 | od -An -c | tr -d ' \\n'; sleep 60");
