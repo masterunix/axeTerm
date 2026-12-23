@@ -13,6 +13,8 @@
 #include <QQmlEngine>
 #include <QQmlExpression>
 #include <QQuickStyle>
+#include <QQuickTextDocument>
+#include <QTextDocument>
 #include <QSGRendererInterface>
 #include <QScreen>
 #include <QSignalSpy>
@@ -1832,6 +1834,82 @@ for line in sys.stdin:
         QCOMPARE(term()->fold("all"), 0); // not in a full-screen program
         print("\x1b[?1049l");
         QVERIFY(term()->screenText().contains("typed"));
+    }
+    void asksBeforeWhatCannotBeUndone()
+    {
+        QFile f(m_cfg->path());
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        const QByteArray before = f.readAll();
+        f.write("ask-before = rm -\\w*r\\w*f\nask-before = (\n");
+        f.close();
+        m_cfg->reload();
+        QCOMPARE(m_cfg->errors().size(), 1); // that is no pattern
+        m_cfg->unset("nothing");
+        QSignalSpy sent(term(), &TerminalView::typed);
+        auto prompt = [&](const QByteArray &c) { print("\x1b]133;A\x07$ \x1b]133;B\x07" + c); };
+        prompt("ls");
+        key(Qt::Key_Return);
+        QCOMPARE(sent.size(), 1);
+        print("\r\n");
+        prompt("sudo rm -rf /srv");
+        key(Qt::Key_Return);
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(js("dialog.open").toBool(), true);
+        QCOMPARE(js("dialog.body").toString(), QString("sudo rm -rf /srv"));
+        key(Qt::Key_Return); // the second of two quick ones
+        QCOMPARE(js("dialog.open").toBool(), true);
+        key(Qt::Key_Escape);
+        QCOMPARE(js("dialog.open").toBool(), false);
+        key(Qt::Key_Return);
+        QSignalSpy wrote(term(), &TerminalView::contextMenuRequested);
+        key(Qt::Key_Y);
+        QCOMPARE(js("dialog.open").toBool(), false);
+        QVERIFY(term()->hasActiveFocus());
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(before);
+        f.close();
+        m_cfg->reload();
+    }
+    void readingTables()
+    {
+        print("name,size\r\n\"a, b\",3\r\nc|d,4\r\n");
+        term()->selectAll();
+        act("read");
+        QCOMPARE(js("reader.open").toBool(), true);
+        QCOMPARE(js("reader.table(term.selectedText()).length").toInt(), 3);
+        QCOMPARE(js("reader.table(term.selectedText())[1][0]").toString(), QString("a, b"));
+        key(Qt::Key_Escape);
+        QVERIFY(term()->hasActiveFocus());
+        js("reader.show('# Title\\n\\n![x](http://127.0.0.1:9/x.png) <img src=http://127.0.0.1:9/y.png> **bold**')");
+        auto *words = m_win->findChild<QObject *>("words")->property("textDocument").value<QQuickTextDocument *>();
+        QVERIFY(words);
+        const QString html = words->textDocument()->toHtml();
+        QVERIFY2(html.contains("bold") && html.contains("Title") && !html.contains("<img"), qPrintable(html)); // nothing in it may fetch anything
+        js("reader.hide()");
+
+        const QByteArray path = qgetenv("PATH");
+        script("bin3/lp", "#!/bin/sh\ncp \"$3\" " + m_dir.filePath("paper.pdf").toUtf8() + "\n");
+        qputenv("PATH", m_dir.path().toUtf8() + "/bin3:" + path);
+        print("\x1b[31mred\x1b[0m\r\n");
+        act("print:color");
+        QTRY_VERIFY(QFileInfo(m_dir.filePath("paper.pdf")).size() > 500);
+        qputenv("PATH", path);
+    }
+    void onlyOneAltKey()
+    {
+        QSignalSpy sent(term(), &TerminalView::typed);
+        auto press = [&](int code) {
+            QKeyEvent down(QEvent::KeyPress, Qt::Key_Alt, Qt::NoModifier, quint32(code), 0, 0), a(QEvent::KeyPress, Qt::Key_A, Qt::AltModifier, 38, 0, 0, "a"), up(QEvent::KeyRelease, Qt::Key_Alt, Qt::AltModifier, quint32(code), 0, 0);
+            for (QKeyEvent *e : {&down, &a, &up}) QCoreApplication::sendEvent(m_win, e);
+            return sent.isEmpty() ? QByteArray() : sent.takeLast()[0].toByteArray();
+        };
+#ifndef Q_OS_MACOS
+        QCOMPARE(press(108), QByteArray("\x1b" "a"));
+        set("alt-side", "left");
+        QCOMPARE(press(108), QByteArray("a"));
+        QCOMPARE(press(64), QByteArray("\x1b" "a"));
+        m_cfg->unset("alt-side");
+#endif
     }
     void tabsAreDraggedOut()
     {

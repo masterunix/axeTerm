@@ -1,6 +1,7 @@
 // axeTerm - tmux's control mode: its windows are our tabs, its panes our panes. GPL-3.0-or-later.
 #include "tmux.h"
 #include "terminalview.h"
+#include <QRegularExpression>
 
 Tmux::Tmux(TerminalView *gateway) : QObject(gateway), m_gateway(gateway)
 {
@@ -201,6 +202,15 @@ void Tmux::resize(int columns, int rows)
 }
 
 void Tmux::rename(const QString &window, const QString &name) { send("rename-window -t " + window.toUtf8() + ' ' + quoted(name), {}); }
+
+void Tmux::askStatus()
+{
+    send("display-message -p '#{T:status-left} #{T:status-right}'", [this](const QList<QByteArray> &lines, bool ok) {
+        static const QRegularExpression style("#\\[[^\\]]*\\]");
+        const QString now = ok && !lines.isEmpty() ? QString::fromUtf8(lines.join(' ')).remove(style).simplified() : QString();
+        if (now != m_status) { m_status = now; emit statusChanged(); }
+    });
+}
 
 // Everything the server has, other sessions included
 void Tmux::listAll()

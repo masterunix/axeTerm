@@ -26,7 +26,7 @@ endif()
 # Everything but main(), shared by the application and its tests.
 qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
-    src/app.cpp src/app.h src/config.cpp src/config.h src/glyphs.cpp src/glyphs.h
+    src/app.cpp src/app.h src/config.cpp src/config.h src/fonts.cpp src/fonts.h src/glyphs.cpp src/glyphs.h
     src/extras.cpp src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
     src/tmux.cpp src/tmux.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)

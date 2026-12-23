@@ -1,5 +1,6 @@
 // axeTerm - font shaping and the glyph atlas. GPL-3.0-or-later.
 #include "glyphs.h"
+#include "fonts.h"
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGlyphRun>
@@ -22,6 +23,7 @@ std::shared_ptr<GlyphCache> GlyphCache::get(const Key &key)
 GlyphCache::GlyphCache(const Key &key) : m_key(key)
 {
     const bool pixel = key.pixels > 0;
+    for (const QString &f : {key.family, key.bold, key.italic, key.boldItalic}) Fonts::need(f);
     for (int s = 0; s < 4; ++s) {
         QFont f;
         const QString own = s == (Bold | Italic) ? key.boldItalic : s == Bold ? key.bold : s == Italic ? key.italic : QString();
@@ -40,7 +42,13 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
             f.setFeature("calt", 0);
             f.setFeature("clig", 0);
         }
-        if (s == 0 && !key.styleName.isEmpty()) f.setStyleName(key.styleName);
+        if (const QString name = s ? key.styles[s - 1] : key.styleName; !name.isEmpty()) {
+            if (name == "none") {
+                f.setBold(false);
+                f.setItalic(false);
+                if (!key.styleName.isEmpty()) f.setStyleName(key.styleName);
+            } else f.setStyleName(name);
+        }
         for (const QString &v : key.variation.split(',', Qt::SkipEmptyParts)) { // "wght=450"
             bool ok = false;
             const auto axis = QFont::Tag::fromString(v.section('=', 0, 0).trimmed());
@@ -61,7 +69,7 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
         bool a = false, b = false;
         const uint from = span.section('-', 0, 0).toUInt(&a, 16), to = span.section('-', -1).toUInt(&b, 16);
         const QString family = part.section('=', 1).trimmed();
-        if (a && b && from <= to && !family.isEmpty()) m_ranges.append({from, to, family});
+        if (a && b && from <= to && !family.isEmpty()) { Fonts::need(family); m_ranges.append({from, to, family}); }
     }
     const QRawFont raw = QRawFont::fromFont(m_fonts[0]);
     m_primary = raw.familyName();

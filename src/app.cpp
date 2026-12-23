@@ -3,6 +3,7 @@
 #include "api.h"
 #include "app.h"
 #include "config.h"
+#include "fonts.h"
 #include "platform.h"
 #include "session.h"
 #include "terminalview.h"
@@ -67,7 +68,7 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     connect(Api::instance(), &Api::performIn, this, [this](QObject *pane, const QString &what) {
         if (auto *w = front(); w && !pane) emit action(w, what); // the windows see to the others themselves
     });
-    for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
+    Fonts::fallback();
 
     qApp->installEventFilter(this);
     serve(&m_server);

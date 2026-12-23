@@ -30,6 +30,7 @@ Item {
         case "git": return branch ? "\ue0a0 " + branch + (changed.ahead ? " ↑" + changed.ahead : "") + (changed.behind ? " ↓" + changed.behind : "") : ""
         case "changes": return !changed.files ? "" : "±" + changed.files + (changed.added ? " +" + changed.added : "") + (changed.removed ? " −" + changed.removed : "")
         case "tmux": return bar.pane && bar.pane.tmux ? "tmux " + bar.pane.tmux.session : ""
+        case "tmux-status": return bar.pane && bar.pane.tmux ? bar.pane.tmux.status : ""
         case "cpu": return system.cpu === undefined ? "" : "cpu " + Math.round(system.cpu) + "%"
         case "network": return system.received === undefined ? "" : "↓ " + rate(system.received) + " ↑ " + rate(system.sent)
         case "process": return term ? term.process : ""
@@ -52,6 +53,7 @@ Item {
         if (!items) return // still being made
         time = Qt.formatTime(new Date(), items.some(i => /^clock:.*s/.test(i)) ? "HH:mm:ss" : "HH:mm")
         system = App.system()
+        if (bar.pane && bar.pane.tmux && items.includes("tmux-status")) bar.pane.tmux.askStatus()
         branch = term && !term.sshHost && items.includes("git") ? App.gitBranch(term.cwd) : ""
         changed = branch || (term && items.includes("changes")) ? !term.sshHost ? App.changes(term.cwd) : {} : {}
     }

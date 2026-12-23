@@ -1,5 +1,6 @@
 // axeTerm - configuration file, themes and key bindings. GPL-3.0-or-later.
 #include "config.h"
+#include "fonts.h"
 #include <QCoreApplication>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -92,6 +93,9 @@ const QList<Def> &defs()
         {"text-blink", true},
         {"smart-cursor-color", false},
         {"font-style", QString()},        // Medium, Light...
+        {"font-style-bold", QString()},   // and for these; "none" draws them like the rest
+        {"font-style-italic", QString()},
+        {"font-style-bold-italic", QString()},
         {"font-variation", QString()},    // wght=450
         {"strikethrough-offset", 0.0},
         {"split-preserve-zoom", false},
@@ -211,6 +215,8 @@ const QList<Def> &defs()
         {"ignore-notifications", QString()}, // a pattern: those of programs that match it are not shown
         {"bell-sound", QString()},        // system, or a sound file
         {"bell-attention", true},
+        {"done-sound", QString()},       // for "alert when this command ends": system, or a file
+        {"failed-sound", QString()},
         {"bell-ignore", QString()},      // programs whose bell is not heard
         {"paste-protection", true},
         {"clipboard-write", true},
@@ -221,6 +227,7 @@ const QList<Def> &defs()
         {"log-name", QStringLiteral("axeterm-{date}-{time}-{id}")},
         {"tmux-clipboard", true},         // what is copied in an attached tmux is copied here
         {"option-as-alt", true},
+        {"alt-side", QStringLiteral("both")}, // which one programs hear; the other writes what the layout says
         {"confirm-close", true},
         {"restore-session", true},
         {"restore-lines", 10000},         // of each pane; 0: only windows, tabs and splits
@@ -271,7 +278,7 @@ const QHash<QString, QStringList> &choices()
         {"cursor-style", {"block", "bar", "underline"}}, {"scanline-style", {"lines", "pixels", "subpixels"}},
         {"window-state", {"normal", "maximized", "fullscreen"}}, {"resize-overlay", {"always", "after-first", "never"}},
         {"resize-overlay-position", {"center", "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"}}, {"window-padding-color", {"extend", "background"}},
-        {"scrollbar", {"auto", "always", "never"}}, {"open-links-in", {"browser", "pane"}}, {"double-click", {"word", "smart"}}, {"log-format", {"raw", "plain", "asciinema"}}, {"after-exit", {"close", "keep", "restart"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
+        {"scrollbar", {"auto", "always", "never"}}, {"open-links-in", {"browser", "pane"}}, {"double-click", {"word", "smart"}}, {"log-format", {"raw", "plain", "asciinema"}}, {"after-exit", {"close", "keep", "restart"}}, {"alt-side", {"both", "left", "right"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
         {"right-click", {"menu", "paste", "copy", "copy-or-paste", "ignore"}},
         {"middle-click", {"selection", "clipboard", "ignore"}}};
     return c;
@@ -1006,7 +1013,7 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
             if (known && t.pattern.isValid() && !t.pattern.pattern().isEmpty()) m_triggers.append(t);
             else m_errors << in + tr("line %1: a trigger is an action like \"notify\", \"highlight:#color\" or \"run:command\", then a pattern").arg(n);
         }
-        else if (key == "smart-select") {
+        else if (key == "smart-select" || key == "ask-before") {
             if (QRegularExpression(val).isValid() && !val.isEmpty()) m_lists[key] << val;
             else m_errors << in + tr("line %1: not a regular expression").arg(n);
         }
@@ -1108,6 +1115,7 @@ void Config::load()
     m_values.insert(user);
     buildColors();
 
+    for (const char *k : {"font-family", "font-family-bold", "font-family-italic", "font-family-bold-italic"}) Fonts::need(value(k).toString()); // before anybody asks for it
     for (auto it = m_values.cbegin(); it != m_values.cend(); ++it) {
         const QString k = camel(it.key());
         if (m_opts->value(k) != it.value()) m_opts->insert(k, it.value());
@@ -1133,6 +1141,7 @@ void Config::set(const QString &key, const QVariant &wanted)
     // Show it right away; the file follows once the slider rests.
     m_values.insert(key, value);
     m_user.insert(key, value);
+    if (key.startsWith("font-family")) Fonts::need(value.toString());
     m_opts->insert(camel(key), value);
     buildColors();
     emit changed();
@@ -1584,6 +1593,7 @@ QVariantList Config::entries(const QString &key) const
 
 QStringList Config::monospaceFonts() const
 {
+    Fonts::all();
     QStringList l;
     for (const QString &f : QFontDatabase::families())
         if (!QFontDatabase::isPrivateFamily(f) && QFontDatabase::isFixedPitch(f)) l << f;

@@ -13,6 +13,7 @@ class TerminalView;
 class Tmux : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString session READ session NOTIFY sessionChanged)
+    Q_PROPERTY(QString status MEMBER m_status NOTIFY statusChanged) // what its own line would say, after askStatus()
 public:
     explicit Tmux(TerminalView *gateway);
     QString session() const { return m_session; }
@@ -26,6 +27,7 @@ public:
     Q_INVOKABLE void run(const QString &command) { send(command.toUtf8(), {}); }
     Q_INVOKABLE void resize(int columns, int rows);
     Q_INVOKABLE void rename(const QString &window, const QString &name);
+    Q_INVOKABLE void askStatus();
     Q_INVOKABLE void listAll();                  // answers with listed
     Q_INVOKABLE void go(const QString &session, const QString &window);
     Q_INVOKABLE void newSession(const QString &name);
@@ -37,6 +39,7 @@ public:
 
 signals:
     void sessionChanged();
+    void statusChanged();
     void copied(const QString &text);
     void windowAdded(const QString &window, const QString &name, const QVariantMap &layout, bool active);
     void windowChanged(const QString &window, const QVariantMap &layout);
@@ -61,7 +64,7 @@ private:
     QList<QByteArray> m_block;
     QByteArray m_blockId;
     bool m_inBlock = false, m_ours = false, m_started = false, m_ended = false;
-    QString m_session, m_reason;
+    QString m_session, m_reason, m_status;
     QSize m_size;
     struct Pane { QPointer<TerminalView> view; bool filled = false; };
     QHash<QString, Pane> m_panes;

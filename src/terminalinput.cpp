@@ -122,6 +122,15 @@ static GhosttyKey toKey(const QKeyEvent *e, char32_t base)
     }
 }
 
+static bool isRightAlt(const QKeyEvent *e)
+{
+#ifdef Q_OS_MACOS
+    return e->nativeVirtualKey() == 0x3D;
+#else
+    return e->nativeScanCode() == 108 || e->key() == Qt::Key_AltGr; // the same on X11 and Wayland
+#endif
+}
+
 void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
 {
     e->accept();
@@ -145,6 +154,8 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
 
     const char32_t base = baseChar(e);
     GhosttyMods mods = toMods(e->modifiers());
+    if (e->key() == Qt::Key_Alt || e->key() == Qt::Key_AltGr) m_rightAlt = action != GHOSTTY_KEY_ACTION_RELEASE && isRightAlt(e);
+    if (const QString side = config()->value("alt-side").toString(); side != "both" && (mods & GHOSTTY_MODS_ALT) && m_rightAlt != (side == "right")) mods &= GhosttyMods(~GHOSTTY_MODS_ALT);
     QString text = e->text();
     const bool alt = mods & GHOSTTY_MODS_ALT;
     const bool control = !text.isEmpty() && (text.at(0) < QChar(0x20) || text.at(0) == QChar(0x7f));
@@ -198,6 +209,12 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
         m_blink.start();
         m_lastInput.start();
         if (cfg->value("mouse-hide-while-typing").toBool()) setCursor(Qt::BlankCursor); // back as soon as the mouse moves
+    }
+    if (action == GHOSTTY_KEY_ACTION_PRESS && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !m_commandRunning) {
+        const QStringList doubtful = config()->list("ask-before");
+        const QString command = doubtful.isEmpty() || !busyProcess().isEmpty() ? QString() : typedCommand();
+        for (const QString &p : doubtful)
+            if (!command.isEmpty() && QRegularExpression(p).match(command).hasMatch()) { emit commandDoubtful(command); return; }
     }
     writePty(out);
     emit typed(out);

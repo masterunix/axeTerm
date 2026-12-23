@@ -10,15 +10,16 @@ Item {
     property string body
     property string verb
     property var then: null
+    property bool careful: false // Enter is what one presses without thinking
     signal done()
     anchors.fill: parent
     visible: open
-    function show(h, b, v, f) { heading = h; body = b; verb = v; then = f; open = true; forceActiveFocus() }
+    function show(h, b, v, f, c) { careful = c === true; heading = h; body = b; verb = v; then = f; open = true; forceActiveFocus() }
     function finish(yes) { open = false; done(); if (yes && then) then(); then = null }
     Keys.onEscapePressed: finish(false)
-    Keys.onReturnPressed: finish(true)
-    Keys.onEnterPressed: finish(true)
-    Keys.onPressed: e => e.accepted = true
+    Keys.onReturnPressed: if (!careful) finish(true)
+    Keys.onEnterPressed: if (!careful) finish(true)
+    Keys.onPressed: e => { e.accepted = true; if (careful && e.key === Qt.Key_Y) finish(true) }
     Rectangle { anchors.fill: parent; color: "#000"; opacity: 0.45 }
     MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} }
     Rectangle {
@@ -36,6 +37,7 @@ Item {
             }
             Row {
                 anchors.right: parent.right; spacing: 8
+                Text { visible: dialog.careful; anchors.verticalCenter: parent.verticalCenter; text: "Y, or a click"; color: dialog.cfg.foreground; opacity: 0.5; font { family: dialog.cfg.opts.fontFamily; pixelSize: 11 } }
                 Repeater {
                     model: ["Cancel", dialog.verb]
                     Rectangle {

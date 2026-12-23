@@ -731,6 +731,7 @@ Rectangle {
                 Toggle { text: "Flash on bell"; key: "visual-bell"; prop: "visualBell" }
                 Toggle { text: "Ask for attention on bell"; key: "bell-attention"; prop: "bellAttention" }
                 Field { text: "Bell sound"; key: "bell-sound"; prop: "bellSound"; hint: "system, or a file" }
+                Field { text: "Sound when a command is done"; key: "done-sound"; prop: "doneSound"; hint: "for those with an alert" }
                 Field { text: "No bell from"; key: "bell-ignore"; prop: "bellIgnore"; hint: "vim less" }
                 Note { text: "You are told when a command this long ends out of sight; 0 is never. Changes to the shell apply to new tabs." }
 

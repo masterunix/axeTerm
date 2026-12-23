@@ -24,6 +24,7 @@ class GlyphCache {
 public:
     struct Key {
         QString family, bold, italic, boldItalic, features, styleName, variation, ranges;
+        QString styles[3]; // of bold, italic, and both
         double pixelSize = 16, lineHeight = 1, letterSpacing = 0;
         bool ligatures = true;
         int pixels = 0;    // pixel fonts: drawn at this height, without smoothing

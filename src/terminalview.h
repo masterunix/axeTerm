@@ -265,6 +265,7 @@ signals:
     void pageWanted(const QString &url);
     void passwordDoubtful(const QString &name);
     void secretWanted();
+    void commandDoubtful(const QString &command); // nothing was sent yet
     void stickyChanged();
     void contextMenuRequested(double x, double y);
     void pasteNeedsConfirmation(const QString &text);
@@ -484,6 +485,7 @@ private:
     } m_look;
     QHash<int, QString> m_rowTimes;
     Qt::MouseButtons m_pressed;
+    bool m_rightAlt = false;         // the one held down
     double m_wheel = 0;
     QString m_link, m_preedit;
     QList<Span> m_linkSpans, m_matchSpans;

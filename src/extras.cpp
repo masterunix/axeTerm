@@ -11,7 +11,10 @@
 #include <QJsonObject>
 #include <QMimeData>
 #include <QProcess>
+#include <QPdfWriter>
 #include <QSaveFile>
+#include <QTemporaryFile>
+#include <QTextDocument>
 #include <QStandardPaths>
 #include <cmath>
 #include <csignal>
@@ -652,6 +655,42 @@ void TerminalView::printPaper(const QString &what)
 {
     const QString text = what == "selection" ? selectedText() : what == "screen" ? visibleRows().join('\n') : screenText();
     if (text.trimmed().isEmpty()) { emit said(tr("Nothing to print")); return; }
+    if (what == "color") {
+        // As HTML, on paper: dark text where it is light on the screen
+        GhosttySelection all{};
+        if (m_hasSelection ? ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &all) != GHOSTTY_SUCCESS : ghostty_terminal_select_all(m_term, &all) != GHOSTTY_SUCCESS) return;
+        QString html = QString::fromUtf8(formatted(GHOSTTY_FORMATTER_FORMAT_HTML, all));
+        static const QRegularExpression ground("background-color:[^;\"]*;?"), ink("(?<![-\\w])color:\\s*(#[0-9a-fA-F]{6}|rgb\\([^)]*\\))");
+        html.remove(ground);
+        QString onPaper;
+        qsizetype at = 0;
+        for (auto it = ink.globalMatch(html); it.hasNext();) {
+            const auto m = it.next();
+            static const QRegularExpression number("\\d+");
+            QColor c(m.captured(1));
+            if (!c.isValid()) { QList<int> v; for (auto n = number.globalMatch(m.captured(1)); n.hasNext();) v << n.next().captured().toInt(); if (v.size() >= 3) c = QColor(qMin(255, v[0]), qMin(255, v[1]), qMin(255, v[2])); }
+            if (c.isValid() && c.lightnessF() > 0.45f) c = QColor::fromHslF(c.hslHueF() < 0 ? 0 : c.hslHueF(), c.hslSaturationF(), c.hslSaturationF() < 0.2f ? 0.f : 0.35f);
+            onPaper += QStringView(html).mid(at, m.capturedStart() - at) % "color:" % c.name();
+            at = m.capturedEnd();
+        }
+        onPaper += QStringView(html).mid(at);
+        auto *file = new QTemporaryFile(QDir::tempPath() + "/axeterm-XXXXXX.pdf", this);
+        if (!file->open()) return;
+        QPdfWriter pdf(file);
+        pdf.setPageMargins(QMarginsF(12, 12, 12, 12), QPageLayout::Millimeter);
+        QTextDocument doc;
+        QFont font(config()->value("font-family").toString());
+        font.setPointSizeF(8);
+        doc.setDefaultFont(font);
+        doc.setHtml("<body style='white-space:pre-wrap'>" + onPaper + "</body>");
+        doc.print(&pdf);
+        file->close();
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [this, p, file](int code) { emit said(code ? tr("Printing failed: %1").arg(QString::fromUtf8(p->readAllStandardError()).simplified().right(160)) : tr("Sent to the printer")); p->deleteLater(); file->deleteLater(); });
+        connect(p, &QProcess::errorOccurred, this, [this, p, file](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { emit said(tr("lp is not installed")); p->deleteLater(); file->deleteLater(); } });
+        p->start("lp", {"-t", "axeTerm", file->fileName()});
+        return;
+    }
     auto *p = new QProcess(this);
     connect(p, &QProcess::finished, this, [this, p](int code) { emit said(code ? tr("Printing failed: %1").arg(QString::fromUtf8(p->readAllStandardError()).simplified().right(160)) : tr("Sent to the printer")); p->deleteLater(); });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { emit said(tr("lp is not installed")); p->deleteLater(); } });

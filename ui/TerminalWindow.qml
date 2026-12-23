@@ -66,7 +66,7 @@ Window {
         ["Copy", "copy"], ["Paste", "paste"], ["Paste selection", "paste_selection"], ["Paste as one quoted word", "paste_escaped"],
         ["Paste slowly", "paste_slowly"], ["Edit, then paste", "paste_edited"], ["Paste as one line", "paste_as:line"], ["Paste with tabs as spaces", "paste_as:spaces"], ["Paste as plain characters", "paste_as:plain"],
         ["Paste as Base64", "paste_as:base64"], ["Paste, decoding Base64", "paste_as:decoded"], ["Paste a file as Base64…", "paste_file"],
-        ["Copy the last command", "copy_last_command"], ["Copy the last command with its output", "copy_last_run"], ["Copy the last command and output as Markdown", "copy_last_run:markdown"], ["Copy the selected commands with their output", "copy_runs"], ["Copy the selected commands as Markdown", "copy_runs:markdown"], ["Show what is changed here (git)", "show_changes"], ["Next note", "next_note"], ["Previous note", "previous_note"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
+        ["Copy the last command", "copy_last_command"], ["Copy the last command with its output", "copy_last_run"], ["Copy the last command and output as Markdown", "copy_last_run:markdown"], ["Copy the selected commands with their output", "copy_runs"], ["Copy the selected commands as Markdown", "copy_runs:markdown"], ["Show what is changed here (git)", "show_changes"], ["Next note", "next_note"], ["Previous note", "previous_note"], ["Read the selection as Markdown or a table", "read"], ["Print in color", "print:color"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
         ["Copy with colors", "copy_as:styled"], ["Copy as HTML", "copy_as:html"], ["Copy with escape codes", "copy_as:codes"], ["Copy as one line", "copy_as:line"],
         ["Type a password…", "password"], ["Save a password…", "save_password"], ["Forget a password…", "forget_password"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Complete a word from the screen", "autocomplete"],
         ["Select with the keyboard", "copy_mode"], ["Write a command in a box", "composer"], ["Select all", "select_all"],
@@ -97,6 +97,7 @@ Window {
     readonly property var agentList: agentListLazy.item || agentListLazy
     readonly property var overview: overviewLazy.item || overviewLazy
     readonly property var settings: settingsLazy.item || settingsLazy
+    readonly property var reader: readerLazy.item || readerLazy
     readonly property var replay: replayLazy.item || replayLazy
     readonly property var colors: colorsLazy.item || colorsLazy
     readonly property var belt: beltSlot.item
@@ -281,6 +282,7 @@ Window {
         pane.unwire = () => { for (const [signal, f] of held) signal.disconnect(f); pane.unwire = null }
         on(t.captured, line => win.caught = [{ text: line, pane: pane }].concat(win.caught).slice(0, 500))
         on(t.secretWanted, () => { if (p === win.page && pane === p.current && !palette.open && App.passwords().length) win.perform("password") })
+        on(t.commandDoubtful, c => dialog.show("Really run this?", c, "Run it", () => t.sendBytes("\r"), true))
         on(t.pageWanted, url => p.openUrl(url))
         on(t.passwordDoubtful, name => ask("Type the password " + name + " here?", "Nothing here seems to ask for one, so it may show on the screen.", "Type it", () => t.typePassword(name, true)))
         on(t.cwdChanged, () => { if (!t.sshHost) App.visited(t.cwd) })
@@ -290,6 +292,7 @@ Window {
             const limit = Config.opts.notifyAfter
             if (pane.alertWhenDone) {
                 pane.alertWhenDone = false
+                App.playBell(code ? Config.opts.failedSound || Config.opts.doneSound : Config.opts.doneSound)
                 App.notify(code ? "Command failed (" + code + ")" : "Command finished", p.title)
                 return
             }
@@ -637,6 +640,7 @@ Window {
             break
         }
         case "copy_last_command": { const c = t.lastRun(false).command; if (c) App.copyText(c); toast.show(c ? "Copied " + c : "No command yet"); break }
+        case "read": { const s = t.selectedText() || t.lastRun().output; if (s) reader.show(s); else toast.show("Select something first"); break }
         case "show_as": { const s = t.pretty(arg); if (s) composer.show(s); else toast.show(t.selectedText() ? "The selection is not that" : "Select something first"); break }
         case "find_cursor": t.scrollToEdge(false); page.current.findCursor(); break
         case "show_selection": if (!t.showSelection()) toast.show("Nothing is selected"); break
@@ -920,6 +924,7 @@ Window {
     Lazy { id: agentListLazy; what: Component { Agents { win: self } } }
     Lazy { id: overviewLazy; what: Component { Overview { win: self } } }
     Lazy { id: settingsLazy; what: Component { SettingsPanel { win: self } } }
+    Lazy { id: readerLazy; what: Component { Reader { win: self } } }
     Lazy { id: replayLazy; what: Component { Replay { win: self } } }
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }

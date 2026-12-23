@@ -325,6 +325,9 @@ void TerminalView::applyConfig()
     k.boldItalic = cfg->value("font-family-bold-italic").toString();
     k.features = cfg->value("font-feature").toString();
     k.styleName = cfg->value("font-style").toString();
+    k.styles[0] = cfg->value("font-style-bold").toString();
+    k.styles[1] = cfg->value("font-style-italic").toString();
+    k.styles[2] = cfg->value("font-style-bold-italic").toString();
     k.ranges = cfg->value("font-codepoint-map").toString();
     k.variation = cfg->value("font-variation").toString();
     k.thicken = cfg->value("font-thicken").toBool();

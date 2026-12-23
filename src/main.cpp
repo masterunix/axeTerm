@@ -2,6 +2,7 @@
 #include "api.h"
 #include "app.h"
 #include "config.h"
+#include "fonts.h"
 #include "session.h"
 #include "terminalview.h"
 #include <QCommandLineParser>
@@ -117,7 +118,7 @@ int main(int argc, char *argv[])
     }
     Config cfg(QFileInfo(path).absoluteFilePath());
     if (cli.isSet(importCrt)) {
-        for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
+        Fonts::all();
         bool ok = false;
         const QString said = cfg.importCrt(&ok);
         fprintf(ok ? stdout : stderr, "%s\n", qPrintable(said));

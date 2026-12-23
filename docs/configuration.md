@@ -67,6 +67,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `font-family-bold` `font-family-italic` `font-family-bold-italic` | | Other families for these; empty uses `font-family` |
 | `font-feature` | | OpenType features: `ss01, cv02=3, -calt` |
 | `font-style` `font-variation` | | A style by name (`Medium`), or axes of a variable font (`wght=450`) |
+| `font-style-bold` `font-style-italic` `font-style-bold-italic` | | The same for these; `none` draws them like the rest |
 | `text-blink` `inherit-font-size` | `true` | Blinking text; new panes keep the size you zoomed to |
 | `strikethrough-offset` | `0` | Pixels |
 | `smart-cursor-color` | `false` | The cursor takes the color of the letter under it |
@@ -90,7 +91,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `tab-title` | `title` | `title` `folder` `process` |
 | `tab-numbers` `tab-activity` | `true` | Numbers; the spinner and the dot for new output |
 | `tab-new-position` `tab-close-focus` | `end` `right` | New tabs at the `end` or after the `current` one; which neighbor follows a closed tab |
-| `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git changes agent process tmux size plugins cpu load memory network battery clock host user`; `clock:ddd_HH:mm:ss` for a format of your own; other words are shown as they are |
+| `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git changes agent process tmux tmux-status size plugins cpu load memory network battery clock host user`; `clock:ddd_HH:mm:ss` for a format of your own; other words are shown as they are |
 | `status-bar-panes` | `false` | One below each pane instead |
 | `badge` `badge-opacity` `badge-size` | | Large faint text in the corner: `{title} {folder} {path} {process} {host} {user} {size}` |
 | `window-title` | the tab's | The same placeholders |
@@ -181,6 +182,9 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `restore-lines` | `10000` | Lines of text each pane gets back; `0` keeps no text on the disk |
 | `visual-bell` | `true` | |
 | `option-as-alt` | `true` | macOS |
+| `alt-side` | `both` | `left` or `right`: only that Alt key is sent to programs, the other one writes what the keyboard layout says |
+| `ask-before` | | A pattern, repeatable: a command that matches is only run after you said so again. For example `ask-before = rm -\w*r\w*f` and `ask-before = git push.*(-f\b\|--force)` (needs shell integration) |
+| `done-sound` `failed-sound` | | For "Alert when this command ends": `system` or a sound file |
 
 ## Triggers, rules, snippets, commands
 
@@ -323,10 +327,10 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
 `toggle_hears`, `tab_to_new_window`, `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
-`add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
+`add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all` `color`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
-`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown`; those the selection touches, or all), `show_changes`, `fold` (`fold:selection` `fold:output` `fold:all`), `unfold`, `clear_above`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
+`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown`; those the selection touches, or all), `show_changes`, `read` (Markdown and tables as they are meant to look), `fold` (`fold:selection` `fold:output` `fold:all`), `unfold`, `clear_above`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
 **Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own, Ctrl+click or Shift+click to choose
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that

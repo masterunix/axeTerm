@@ -1,12 +1,16 @@
 // axeTerm - behaviour tests against real child processes. GPL-3.0-or-later.
 #include "ai.h"
 #include "config.h"
+#include "fonts.h"
 #include "platform.h"
 #include "terminalview.h"
 #include <QAccessible>
 #include <QBuffer>
 #include <QClipboard>
+#include <QDirIterator>
+#include <QFontDatabase>
 #include <QGuiApplication>
+#include <QRawFont>
 #include <QJsonDocument>
 #include <QQmlEngine>
 #include <QQuickWindow>
@@ -206,6 +210,16 @@ private slots:
         QCOMPARE(is("message"), QString("needs you to log in"));
         say("state=clear:id=eu");
         QCOMPARE(is("state"), QString("working"));
+    }
+    void everyFontIsKnownByItsName()
+    {
+        int n = 0;
+        for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext(); ++n) {
+            const QString file = it.next(), family = QRawFont(file, 12).familyName();
+            Fonts::need(family);
+            QVERIFY2(QFontDatabase::hasFamily(family), qPrintable(file + " is " + family));
+        }
+        QVERIFY(n > 20);
     }
     void programsLearnThatWeListen()
     {
