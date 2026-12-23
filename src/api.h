@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QSet>
 #include <QVariantList>
+#include <functional>
 
 class TerminalView;
 class QLocalSocket;
@@ -42,6 +43,12 @@ public:
     bool claudeInstalled() const;
     static QString pluginDir();
 
+    // Python scripts in ~/.config/axeterm/scripts, without .py
+    Q_INVOKABLE QStringList scripts() const;
+    Q_INVOKABLE void runScript(const QString &name);
+    void autostart();
+    std::function<QVariantList()> outline;       // windows, tabs and panes
+    std::function<TerminalView *()> inFront;
     Q_INVOKABLE void setPlugin(const QString &name, bool on);
     Q_INVOKABLE void runCommand(const QString &plugin, const QString &id, const QString &pane);
     Q_INVOKABLE void reveal(const QString &pane);
@@ -70,5 +77,8 @@ private:
     QMap<QString, Plugin> m_plugins;
     QVariantList m_commands;
     QMap<QString, QString> m_status;
+    void startScript(const QString &file);
+    QSet<QString> m_cookies;            // handed out, and not used yet
+    QSet<QLocalSocket *> m_trusted;     // scripts we started
     QHash<QLocalSocket *, QSet<QString>> m_listeners; // empty set: everything
 };

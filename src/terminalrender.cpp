@@ -217,7 +217,8 @@ TerminalView::~TerminalView()
 void TerminalView::componentComplete()
 {
     QQuickItem::componentComplete();
-    if (auto *api = Api::instance()) api->adopt(this);
+    if (m_tmuxPane == "replay") panes().remove(m_id); // only shows the past of another one
+    else if (auto *api = Api::instance()) api->adopt(this);
     applyConfig();
     if (m_tmux && !m_tmuxPane.isEmpty()) m_tmux->adopt(m_tmuxPane, this);
 }

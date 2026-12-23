@@ -20,7 +20,12 @@ Item {
     property bool failed: false
     property bool finished: false  // a command ended while nobody looked
     property var dividers: []
+    property var floats: []        // { pane, x, y, w, h } as parts of the page; above the others
+    property bool floatsShown: true
+    function floating(p) { return floats.find(f => f.pane === p) }
+    function anchor() { if (current && floating(current)) current = order(tree)[0] } // where a new split goes
     readonly property string tint: ownTint || (current ? current.term.givenColor : "") || rules.tabColor || ""
+    property string group: ""      // the name of its tab group
     property string ownTint: ""    // the tab's own color, as #rrggbb
     property var last: null        // what it looked like, for "Reopen closed tab"
     readonly property var rules: { // what the configuration says about panes like this one
@@ -38,6 +43,8 @@ Item {
     readonly property bool inView: visible && Window.active
     onInViewChanged: look()
     function look() { if (!inView) return; finished = false; if (current) current.term.agentSeen() }
+    readonly property int title_: 22 // of a floating pane
+    property int moved: 0
     property int revision: 0
     Connections { target: Config; function onChanged() { ++page.revision } }
     readonly property string title: {
@@ -70,6 +77,7 @@ Item {
     }
     // A web page beside the current pane
     function openUrl(url) {
+        anchor()
         zoomed = null
         const p = webPane(url)
         if (!tree) tree = { pane: p }
@@ -123,6 +131,7 @@ Item {
     }
     function split(across, dir, before) {
         if (!current) return
+        anchor()
         if (tmux) { tmux.run("split-window " + (across ? "-h" : "-v") + (before ? " -b" : "") + " -c '#{pane_current_path}' -t " + current.tmuxPane); return }
         const keep = zoomed !== null && Config.opts.splitPreserveZoom
         zoomed = null
@@ -140,6 +149,15 @@ Item {
     }
     function closePane(pane) {
         if (tmux && pane.tmuxPane) { tmux.run("kill-pane -t " + pane.tmuxPane); return } // tmux tells us when it is gone
+        if (floating(pane)) {
+            floats = floats.filter(f => f.pane !== pane)
+            panes = panes.filter(p => p !== pane)
+            if (current === pane) current = order(tree)[0]
+            pane.destroy()
+            relayout()
+            if (visible) focusPane(current)
+            return
+        }
         const hit = find(tree, pane, null)
         if (!hit) return
         if (zoomed) zoomed = null
@@ -160,8 +178,17 @@ Item {
     }
     // Takes a pane out without ending it.
     function release(pane) {
+        if (floating(pane)) {
+            floats = floats.filter(f => f.pane !== pane)
+            panes = panes.filter(p => p !== pane)
+            pane.z = 0
+            if (current === pane) current = order(tree)[0]
+            relayout()
+            return true
+        }
         const hit = find(tree, pane, null)
         if (!hit || tmux) return false
+        if (!hit.parent && floats.length) return false // the others need something to float over
         zoomed = null
         panes = panes.filter(p => p !== pane)
         if (!hit.parent) { tree = null; current = null; return true }
@@ -190,8 +217,38 @@ Item {
         relayout()
         if (visible) focusPane(pane)
     }
+    // Lifts the current pane above the others, or puts it back among them.
+    function toggleFloat() {
+        const p = current
+        if (tmux || !p) return false
+        if (floating(p)) { release(p); adopt(p, true); return true }
+        if (order(tree).length < 2) return false
+        release(p)
+        lift(p)
+        return true
+    }
+    function lift(p, at) {
+        const n = floats.length * 0.04
+        p.z = 6
+        if (!panes.includes(p)) panes = panes.concat([p])
+        floats = floats.concat([Object.assign({ pane: p, x: 0.2 + n, y: 0.15 + n, w: 0.6, h: 0.6 }, at || {})])
+        floatsShown = true
+        relayout()
+        if (visible) focusPane(p)
+    }
+    function newFloat() {
+        if (tmux || !current) return
+        lift(makePane(Config.opts.splitInheritDirectory ? current.term.currentDirectory() : "", "", current.term.profile))
+    }
+    function showFloats(on) {
+        floatsShown = on
+        relayout()
+        if (!on && floating(current)) focusPane(order(tree)[0])
+        else if (on && floats.length) focusPane(floats[floats.length - 1].pane)
+    }
     function swap(dx, dy) {
         const from = current
+        if (floating(from)) return
         focusTowards(dx, dy)
         const to = current
         if (from === to || tmux) return
@@ -209,7 +266,7 @@ Item {
     }
     function order(node) { return !node ? [] : node.pane ? [node.pane] : order(node.a).concat(order(node.b)) }
     function cycle(step) {
-        const l = order(tree)
+        const l = order(tree).concat(floatsShown ? floats.map(f => f.pane) : [])
         focusPane(l[(l.indexOf(current) + step + l.length) % l.length])
     }
     function focusTowards(dx, dy) {
@@ -275,13 +332,21 @@ Item {
         if (zoomed) { zoomed.x = 0; zoomed.y = 0; zoomed.width = width; zoomed.height = height }
         else place(tree, 0, 0, width, height)
         for (const p of panes) p.visible = !zoomed || p === zoomed
+        for (const f of floats) {
+            f.pane.visible = f.pane === zoomed || (floatsShown && !zoomed)
+            if (f.pane === zoomed) continue
+            f.pane.width = px(Math.max(120, width * f.w)); f.pane.height = px(Math.max(60, height * f.h))
+            f.pane.x = px(Math.max(0, Math.min(width - f.pane.width, width * f.x)))
+            f.pane.y = px(Math.max(title_, Math.min(height - f.pane.height, height * f.y)))
+        }
+        ++moved
         dividers = zoomed ? [] : lines
     }
     function save() {
         const walk = n => n.pane && n.pane.url ? { url: n.pane.url } : n.pane ? { cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
                                  : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
         if (tmux) return null // tmux keeps those
-        return tree ? { title: customTitle, tint: ownTint, tree: walk(tree) } : null
+        return tree ? { title: customTitle, tint: ownTint, group: group, tree: walk(tree), floats: floats.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, pane: walk({ pane: f.pane }) })) } : null
     }
     function webPane(url) { const p = App.createPane(page, { url: url, tmuxPane: "web" }); panes = panes.concat([p]); paneCreated(p); return p }
     function restore(s) {
@@ -290,6 +355,9 @@ Item {
         ownTint = s.tint || ""
         tree = walk(s.tree)
         current = order(tree)[0]
+        group = s.group || ""
+        for (const f of s.floats || []) lift(walk(f.pane).pane, { x: f.x, y: f.y, w: f.w, h: f.h })
+        if (current && floating(current)) current = order(tree)[0]
         relayout()
     }
 
@@ -299,6 +367,64 @@ Item {
     onRatioChanged: relayout()
     onVisibleChanged: if (visible) { attention = false; relayout(); if (current) current.forceActiveFocus() }
 
+    Repeater { // the frames of floating panes: drag the title, or the corner
+        model: page.floats.length
+        Item {
+            id: frame
+            required property int index
+            readonly property var f: { page.moved; return page.floats[index] }
+            readonly property var p: f ? f.pane : null
+            readonly property bool own: page.current === p
+            readonly property var cfg: p ? p.cfg : Config
+            visible: p !== null && p.visible && page.zoomed === null
+            z: 7
+            x: { page.moved; return p ? p.x : 0 }
+            y: { page.moved; return p ? p.y - page.title_ : 0 }
+            width: { page.moved; return p ? p.width : 0 }
+            height: { page.moved; return p ? p.height + page.title_ : 0 }
+            Rectangle { anchors.fill: parent; anchors.margins: -1; color: "transparent"; border { width: 1; color: frame.own ? frame.cfg.accent : Qt.tint(frame.cfg.background, Qt.alpha(frame.cfg.foreground, 0.5)) } }
+            Rectangle {
+                width: parent.width; height: page.title_
+                color: frame.own ? frame.cfg.foreground : frame.cfg.background
+                Text {
+                    x: 8; width: parent.width - 32; anchors.verticalCenter: parent.verticalCenter
+                    text: frame.p ? frame.p.term.title : ""
+                    textFormat: Text.PlainText; elide: Text.ElideMiddle
+                    color: frame.own ? frame.cfg.background : frame.cfg.foreground
+                    font { family: frame.cfg.opts.fontFamily; pixelSize: 12 }
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    property point grab
+                    onPressed: m => { grab = Qt.point(m.x, m.y); page.focusPane(frame.p) }
+                    onDoubleClicked: page.toggleFloat()
+                    onPositionChanged: m => {
+                        if (!pressed) return
+                        const at = mapToItem(page, m.x, m.y)
+                        frame.f.x = Math.max(0, at.x - grab.x) / page.width; frame.f.y = Math.max(0, at.y - grab.y + page.title_) / page.height
+                        page.relayout()
+                    }
+                }
+                Text {
+                    anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                    text: "×"; color: frame.own ? frame.cfg.background : frame.cfg.foreground
+                    font { family: frame.cfg.opts.fontFamily; pixelSize: 14 }
+                    MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: page.closePane(frame.p) }
+                }
+            }
+            MouseArea {
+                anchors { right: parent.right; bottom: parent.bottom }
+                width: 14; height: 14
+                cursorShape: Qt.SizeFDiagCursor
+                onPositionChanged: m => {
+                    if (!pressed) return
+                    const at = mapToItem(page, m.x, m.y)
+                    frame.f.w = Math.max(120, at.x - frame.p.x) / page.width; frame.f.h = Math.max(60, at.y - frame.p.y) / page.height
+                    page.relayout()
+                }
+            }
+        }
+    }
     Repeater {
         model: page.dividers.length // a count, so that delegates survive a drag
         Item {

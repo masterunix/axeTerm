@@ -33,7 +33,7 @@ panes between tabs and windows without stopping what runs in them.
 same server, dropped files are uploaded, and a lost connection is one key away. Tmux sessions open as ordinary tabs and panes.
 [More](docs/configuration.md#servers)
 
-**Made to be extended.** Write plugins in any language, control panes from scripts, or connect AI apps through the built-in MCP server.
+**Made to be extended.** Write plugins in any language, automate it with a few lines of Python, control panes from scripts, or connect AI apps through the built-in MCP server.
 [More](docs/plugins.md)
 
 There are also profiles, a command palette, keyboard selection, triggers, inline images, ligatures, session restore, and a settings panel with a

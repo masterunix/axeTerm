@@ -1062,8 +1062,7 @@ for line in sys.stdin:
         TerminalView *other = qobject_cast<TerminalView *>(js("tabModel.get(1).page.current.term").value<QObject *>());
         auto stripe = [&](int i) -> QQuickItem * {
             QQuickItem *row = js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>();
-            for (QQuickItem *c : row ? row->childItems() : QList<QQuickItem *>()) if (c->objectName() == "status") return c;
-            return nullptr;
+            return row ? row->findChild<QQuickItem *>("status") : nullptr;
         };
         QTRY_VERIFY(stripe(1) && !stripe(1)->isVisible());
         const QList<QPair<QString, int>> all = {{"working", 4}, {"waiting", 3}, {"failed", 1}, {"done", 2}};
@@ -1089,6 +1088,134 @@ for line in sys.stdin:
         QTest::qWait(30);
         QVERIFY(!stripe(1)->isVisible());
         m_cfg->unset("tab-status-colors");
+    }
+    void tabsInGroups()
+    {
+        for (int i = 0; i < 4; ++i) act("new_tab");
+        auto order = [&] { QStringList l; for (const QVariant &v : js("outline().tabs.map(t => t.group || '-')").toList()) l << v.toString(); return l.join(' '); };
+        act("goto_tab:1");
+        act("group_tab:web");
+        act("goto_tab:4");
+        const QString id = term()->paneId();
+        act("group_tab:web"); // comes to the other one
+        QCOMPARE(order(), QString("web web - - -"));
+        QCOMPARE(term()->paneId(), id);
+        QCOMPARE(current(), 1);
+        for (const char *edge : {"top", "left"}) {
+            set("tab-position", edge);
+            auto size = [&](int i) { auto *t = js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>(); return edge == QString("top") ? t->width() : t->height(); };
+            const double plain = size(3), first = size(0);
+            QVERIFY(first > plain);
+            act("fold_group");
+            QCOMPARE(order(), QString("web web - - -"));
+            QCOMPARE(current(), 2); // out of what is hidden now
+            QCOMPARE(size(1), 0.0);
+            QVERIFY(size(0) > 0 && size(0) < first);
+            act("goto_tab:2"); // going there opens it
+            QCOMPARE(size(1), plain);
+            QCOMPARE(js("folded.length").toInt(), 0);
+        }
+        js("moveTab(4, 1)"); // between the two
+        QCOMPARE(order(), QString("web web web - -"));
+        js("moveTab(1, 4)");
+        QCOMPARE(order(), QString("web web - - -"));
+        act("goto_tab:1");
+        act("ungroup_tab");
+        QCOMPARE(order(), QString("web - - - -"));
+        QCOMPARE(js("page.save().group").toString(), QString(""));
+    }
+    void panesFloat()
+    {
+        act("float_pane"); // nothing to float over
+        QCOMPARE(js("page.floats.length").toInt(), 0);
+        act("split_right");
+        type("up-here");
+        QTRY_VERIFY(term()->screenText().contains("up-here"));
+        const QString id = term()->paneId();
+        const double wide = js("page.width").toDouble();
+        act("float_pane");
+        QCOMPARE(js("page.floats.length").toInt(), 1);
+        QCOMPARE(term()->paneId(), id);
+        QVERIFY(term()->screenText().contains("up-here"));
+        QTRY_COMPARE(js("page.order(page.tree)[0].width").toDouble(), wide); // the other one has all the room
+        QVERIFY(js("page.current.width").toDouble() < wide * 0.7);
+        const double x = js("page.current.x").toDouble(), y = js("page.current.y").toDouble();
+        const QPointF bar = js("page").value<QQuickItem *>()->mapToScene({x + 60, y - 10});
+        drag(bar.toPoint(), bar.toPoint() + QPoint(-90, 30));
+        QVERIFY(std::abs(js("page.current.x").toDouble() - (x - 90)) < 3 && std::abs(js("page.current.y").toDouble() - (y + 30)) < 3);
+        act("toggle_floats");
+        QVERIFY(term()->paneId() != id);
+        act("toggle_floats");
+        QCOMPARE(term()->paneId(), id);
+        act("split_down"); // splits what is below
+        QCOMPARE(panes(), 3);
+        QCOMPARE(js("page.order(page.tree).length").toInt(), 2);
+        const QVariant saved = js("JSON.stringify(page.save())");
+        js("addPage().restore(JSON.parse('" + saved.toString() + "'))");
+        QCOMPARE(js("tabModel.get(1).page.floats.length").toInt(), 1);
+        QCOMPARE(js("tabModel.get(1).page.panes.length").toInt(), 3);
+        js("page.focusPane(page.floats[0].pane)");
+        act("float_pane"); // back among the others
+        QCOMPARE(js("page.floats.length").toInt(), 0);
+        QCOMPARE(js("page.order(page.tree).length").toInt(), 3);
+        act("new_float");
+        QCOMPARE(js("page.floats.length").toInt(), 1);
+        act("close_pane");
+        QCOMPARE(js("page.floats.length").toInt(), 0);
+        QCOMPARE(panes(), 3);
+    }
+    void pythonScripts()
+    {
+        if (QStandardPaths::findExecutable("python3").isEmpty()) QSKIP("no python3");
+        qputenv("XDG_RUNTIME_DIR", m_dir.path().toUtf8());
+        m_app->listen();
+        QVERIFY(!m_cfg->value("api").toBool()); // scripts of our own do not need it
+        const QString out = m_dir.filePath("said");
+        QDir().mkpath(m_dir.filePath("scripts"));
+        script("scripts/try.py", "import axeterm, asyncio\nasync def main(app):\n"
+            "    log = []\n"
+            "    first = await app.pane()\n"
+            "    second = await first.split()\n"
+            "    log.append(second.id != first.id and len(await app.panes()) == 2)\n"
+            "    await second.send('from python')\n"
+            "    for _ in range(50):\n"
+            "        if 'from python' in await second.text('screen'): break\n"
+            "        await asyncio.sleep(.05)\n"
+            "    else: log.append('no text')\n"
+            "    w = await app.windows()\n"
+            "    log.append([len(t.panes) for t in w[0].tabs])\n"
+            "    await app.set('font-size', 17); log.append(await app.get('font-size'))\n"
+            "    waiting = asyncio.ensure_future(second.wait_for('title'))\n"
+            "    await asyncio.sleep(.2)\n"
+            "    await first.set_badge('seen')\n"
+            "    waiting.cancel()\n"
+            "    try: await app.call('nonsense', pane=first.id)\n"
+            "    except axeterm.Error as e: log.append(str(e))\n"
+            "    await second.close()\n"
+            "    open('" + out.toUtf8() + "', 'w').write(repr(log))\n"
+            "axeterm.run(main)\n");
+        auto *api = Api::instance();
+        QCOMPARE(api->scripts(), QStringList{"try"});
+        QSignalSpy said(api, &Api::said);
+        act("script:try");
+        QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo(out).size() > 0, said.isEmpty() ? "nothing" : qPrintable(said.last()[0].toString()), 15000);
+        QFile f(out);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(f.readAll()), QString("[True, [2], 17, 'unknown method nonsense']"));
+        QCOMPARE(js("page.panes[0].term.givenBadge").toString(), QString("seen"));
+        QTRY_COMPARE(panes(), 1);
+        m_cfg->unset("font-size");
+        // Without a cookie the door stays shut.
+        QProcess p;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("PYTHONPATH", QFINDTESTDATA("../resources/python"));
+        env.insert("AXETERM_SOCKET", App::ownSocket());
+        env.insert("AXETERM_COOKIE", "made-up");
+        env.insert("PYTHONDONTWRITEBYTECODE", "1");
+        p.setProcessEnvironment(env);
+        p.start("python3", {"-c", "import axeterm\nasync def main(app): await app.panes()\naxeterm.run(main)"});
+        QTRY_VERIFY_WITH_TIMEOUT(p.state() == QProcess::NotRunning, 8000);
+        QVERIFY(p.exitCode() != 0 && p.readAllStandardError().contains("not a cookie of mine"));
     }
     void toolbeltHelps()
     {

@@ -1,6 +1,7 @@
 // axeTerm - what scripts and plugins can ask for, and what they are told. GPL-3.0-or-later.
 #include "ai.h"
 #include "api.h"
+#include "app.h"
 #include "config.h"
 #include "platform.h"
 #include "terminalview.h"
@@ -12,6 +13,7 @@
 #include <QLocalSocket>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QUuid>
 
 static Api *g_api = nullptr;
 Api *Api::instance() { return g_api; }
@@ -78,6 +80,14 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
         for (auto *v : TerminalView::panes()) l << describe(v);
         return {{"panes", l}};
     }
+    if (method == "windows") return {{"windows", outline ? QJsonArray::fromVariantList(outline()) : QJsonArray()}};
+    if (method == "option") {
+        const QString name = p.value("name").toString();
+        auto *cfg = Config::instance();
+        if (!cfg->value(name).isValid()) return fail("no such option");
+        if (p.contains("value")) cfg->set(name, p.value("value").toVariant());
+        return {{"value", QJsonValue::fromVariant(cfg->value(name))}};
+    }
     if (method == "log") { qInfo("%s: %s", qPrintable(plugin), qPrintable(text)); return ok; }
     if (method == "say") { emit said(text.left(300)); return ok; }
     if (method == "command") { // an entry in the command palette
@@ -100,7 +110,8 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
         if (what.isEmpty()) return fail("needs action");
         if (!id.isEmpty() && !t) return fail("no such pane");
         emit performIn(t, what);
-        return ok;
+        auto *now = inFront ? inFront() : nullptr;
+        return {{"ok", true}, {"pane", now ? now->paneId() : QString()}};
     }
     auto hide = [&](const QString &s) { return p.value("redact").toBool() && Config::instance()->value("ai-redact").toBool() ? Ai::redact(s) : s; };
     if (!t) return fail(QStringList{"text", "send", "focus", "last_run"}.contains(method) ? "no such pane" : "unknown method " + method);
@@ -131,8 +142,15 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
     QJsonObject out;
     if (in.contains("id")) out["id"] = in["id"];
     QString error;
-    const Trust trust = Config::instance()->value("api").toBool() ? Full : Pane;
+    const Trust trust = m_trusted.contains(s) || Config::instance()->value("api").toBool() ? Full : Pane;
     if (bad.error != QJsonParseError::NoError) error = bad.errorString();
+    else if (in.value("method").toString() == "hello") { // a script of ours: its cookie is good for one connection
+        if (m_cookies.remove(in.value("params").toObject().value("cookie").toString())) {
+            m_trusted << s;
+            connect(s, &QObject::destroyed, this, [this, s] { m_trusted.remove(s); });
+            out["result"] = QJsonObject{{"ok", true}};
+        } else error = "not a cookie of mine";
+    }
     else if (in.value("method").toString() == "subscribe") {
         if (trust != Full) error = "not allowed: set \"api = true\" in the configuration to let scripts do this";
         else {
@@ -148,6 +166,51 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
     if (!error.isEmpty()) { out.remove("result"); out["error"] = error; }
     s->write(line(out));
     s->flush();
+}
+
+// ---- scripts ---------------------------------------------------------------------
+
+static QString scriptDir() { return QFileInfo(Config::instance()->path()).absolutePath() + "/scripts"; }
+
+QStringList Api::scripts() const
+{
+    QStringList l;
+    for (const QFileInfo &i : QDir(scriptDir()).entryInfoList({"*.py"}, QDir::Files, QDir::Name)) l << i.completeBaseName();
+    return l;
+}
+
+void Api::runScript(const QString &name)
+{
+    if (scripts().contains(name)) startScript(scriptDir() + '/' + name + ".py");
+    else emit said(tr("There is no script %1 in %2").arg(name, scriptDir()));
+}
+
+void Api::autostart()
+{
+    for (const QFileInfo &i : QDir(scriptDir() + "/autostart").entryInfoList({"*.py"}, QDir::Files, QDir::Name)) startScript(i.absoluteFilePath());
+}
+
+void Api::startScript(const QString &file)
+{
+    auto *p = new QProcess(this);
+    auto env = QProcessEnvironment::systemEnvironment();
+    const QString cookie = QUuid::createUuid().toString(QUuid::Id128) + QUuid::createUuid().toString(QUuid::Id128);
+    m_cookies << cookie;
+    env.insert("AXETERM_COOKIE", cookie);
+    env.insert("AXETERM_SOCKET", App::ownSocket());
+    env.insert("PYTHONPATH", Platform::python() + (env.contains("PYTHONPATH") ? ':' + env.value("PYTHONPATH") : QString()));
+    p->setProcessEnvironment(env);
+    p->setWorkingDirectory(QFileInfo(file).absolutePath());
+    p->setStandardInputFile(QProcess::nullDevice());
+    const QString name = QFileInfo(file).completeBaseName();
+    connect(p, &QProcess::finished, this, [this, p, name, cookie](int code) {
+        m_cookies.remove(cookie);
+        const QString why = QString::fromUtf8(p->readAllStandardError()).trimmed().section('\n', -1);
+        if (code) emit said(tr("The script %1 failed: %2").arg(name, why.right(200)));
+        p->deleteLater();
+    });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { emit said(tr("Python 3 is not installed")); p->deleteLater(); } });
+    p->start("python3", {file});
 }
 
 // ---- events ---------------------------------------------------------------------

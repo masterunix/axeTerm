@@ -89,7 +89,7 @@ endforeach()
 qt_add_resources(axetermcore fonts PREFIX "/axeterm/fonts" FILES ${fonts})
 
 file(GLOB themes RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/themes/*)
-file(GLOB_RECURSE shell RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/shell-integration/* resources/claude/*)
+file(GLOB_RECURSE shell RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/shell-integration/* resources/claude/* resources/python/*.py)
 qt_add_resources(axetermcore data PREFIX "/axeterm" BASE resources FILES resources/config.default resources/icon.png ${themes} ${shell})
 
 qt_add_executable(axeterm src/main.cpp)
@@ -153,7 +153,7 @@ if(AXETERM_TESTS)
         add_library(guard SHARED tests/guard.c)
         target_link_libraries(guard PRIVATE ${CMAKE_DL_LIBS})
         target_compile_options(guard PRIVATE -O1 -fno-builtin) # or the compiler sees through it
-        add_test(NAME memory COMMAND ${draw} afterglowSurvivesResizing panesMoveWithTheirProgram replayShowsThePast tabsHide)
+        add_test(NAME memory COMMAND ${draw} afterglowSurvivesResizing panesMoveWithTheirProgram replayShowsThePast tabsHide panesFloat)
         add_test(NAME memory-selftest COMMAND ${draw} afterglowSurvivesResizing)
         set_tests_properties(drawing memory memory-selftest PROPERTIES SKIP_RETURN_CODE 77)
         set_tests_properties(memory PROPERTIES ENVIRONMENT "GUARD=$<TARGET_FILE:guard>")

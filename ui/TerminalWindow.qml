@@ -42,7 +42,8 @@ Window {
         ["Split right", "split_right"], ["Split down", "split_down"], ["Split left", "split_left"], ["Split up", "split_up"], ["Close pane", "close_pane"],
         ["Zoom pane", "toggle_zoom"], ["Equalize panes", "equalize_panes"],
         ["Move divider left", "resize_split:left"], ["Move divider right", "resize_split:right"],
-        ["Move divider up", "resize_split:up"], ["Move divider down", "resize_split:down"], ["Type in all panes at once", "toggle_broadcast"], ["Type in all tabs at once", "toggle_broadcast_all"],
+        ["Move divider up", "resize_split:up"], ["Move divider down", "resize_split:down"], ["Float pane, or put it back", "float_pane"], ["New floating pane", "new_float"], ["Show or hide floating panes", "toggle_floats"],
+        ["Put tab into a group…", "group_tab"], ["Take tab out of its group", "ungroup_tab"], ["Fold or unfold group", "fold_group"], ["Type in all panes at once", "toggle_broadcast"], ["Type in all tabs at once", "toggle_broadcast_all"],
         ["Move pane to a new tab", "pane_to_new_tab"], ["Move pane to a new window", "pane_to_new_window"], ["Move pane to another tab…", "pane_to_tab"],
         ["Swap pane with the one to the left", "swap_pane:left"], ["Swap pane with the one to the right", "swap_pane:right"], ["Swap pane with the one above", "swap_pane:up"], ["Swap pane with the one below", "swap_pane:down"],
         ["Next pane", "next_pane"], ["Previous pane", "previous_pane"], ["Pane to the left", "focus_left"],
@@ -73,6 +74,33 @@ Window {
 
     ListModel { id: tabs; dynamicRoles: true }
 
+    property var folded: []        // names of groups that show only their first tab's label
+    property int groupStamp: 0
+    function outline() {
+        const l = []
+        for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; l.push({ title: p.title, current: i === current, group: p.group, panes: p.panes.map(q => q.term.paneId) }) }
+        return { active: active, tabs: l }
+    }
+    function groups() { const l = []; for (let i = 0; i < tabs.count; ++i) { const g = tabs.get(i).page.group; if (g && !l.includes(g)) l.push(g) } return l }
+    // Tabs of a group stay together.
+    function setGroup(i, name) {
+        const p = tabs.get(i).page
+        p.group = name
+        let last = -1
+        for (let k = 0; k < tabs.count; ++k) if (k !== i && tabs.get(k).page.group === name) last = k
+        if (name && last >= 0) moveTab(i, i < last ? last : last + 1)
+        ++groupStamp
+    }
+    function fold(name, on) {
+        if (!on) { folded = folded.filter(g => g !== name); return }
+        if (page.group === name) { // go somewhere that stays in sight
+            let to = -1
+            for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.group !== name && (to < 0 || Math.abs(i - current) < Math.abs(to - current))) to = i
+            if (to < 0) { say("There is no tab outside this group"); return }
+            selectTab(to)
+        }
+        folded = folded.concat([name])
+    }
     property bool broadcastAll: false
     property var buried: []        // hidden, and running
     property var caught: []        // what "capture" triggers found: { text, pane }
@@ -355,6 +383,8 @@ Window {
         if (i < 0 || i >= tabs.count) return
         search.hide()
         current = i
+        const g = tabs.get(i).page.group
+        if (g && folded.includes(g)) fold(g, false)
         if (tabs.get(i).page.tmux) tabs.get(i).page.tmux.run("select-window -t " + tabs.get(i).page.tmuxWindow)
         for (let k = 0; k < tabs.count; ++k) tabs.get(k).page.visible = k === i
         refocus()
@@ -364,6 +394,11 @@ Window {
         if (current === from) current = to
         else if (from < current && to >= current) --current
         else if (from > current && to <= current) ++current
+        // Between two of a group it joins them; away from its own it leaves.
+        const p = tabs.get(to).page, near = i => i >= 0 && i < tabs.count ? tabs.get(i).page.group : ""
+        if (near(to - 1) && near(to - 1) === near(to + 1)) p.group = near(to - 1)
+        else if (p.group && near(to - 1) !== p.group && near(to + 1) !== p.group && groups().length && allPages().filter(q => q.group === p.group).length > 1) p.group = ""
+        ++groupStamp
     }
     function refocus() { if (page && page.current) page.current.forceActiveFocus() }
     function pickColor(title, color, then, back) { colors.show(title, color, then, back) }
@@ -417,6 +452,21 @@ Window {
         }
         case "split_right": page.split(true); break
         case "split_down": page.split(false); break
+        case "script": Api.runScript(arg); break
+        case "float_pane": if (!page.toggleFloat()) toast.show("It needs another pane to float over"); break
+        case "new_float": page.newFloat(); break
+        case "toggle_floats": if (page.floats.length) page.showFloats(!page.floatsShown); else page.newFloat(); break
+        case "group_tab": if (arg) setGroup(current, arg); else palette.choose("Name of the group", [], q => (q.trim() && !groups().includes(q.trim()) ? [q.trim()] : []).concat(groups().filter(g => g.toLowerCase().includes(q.trim().toLowerCase()))).map(g => ({ title: g, hint: groups().includes(g) ? "" : "new", run: () => setGroup(current, g) }))); break
+        case "ungroup_tab": {
+            const g = page.group
+            page.group = ""
+            let last = -1
+            for (let k = 0; k < tabs.count; ++k) if (g && tabs.get(k).page.group === g) last = k
+            if (last > current) moveTab(current, last)
+            ++groupStamp
+            break
+        }
+        case "fold_group": { const g = arg || page.group; if (g) fold(g, !folded.includes(g)); else toast.show("This tab is in no group"); break }
         case "toggle_broadcast_all": broadcastAll = !broadcastAll; toast.show(broadcastAll ? "Typing goes to every pane of every tab" : "Typing goes to one pane"); break
         case "pane_to_new_tab": movePane(null); break
         case "pane_to_new_window": {

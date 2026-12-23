@@ -1,0 +1,227 @@
+"""Control axeTerm from Python. Needs nothing but the standard library.
+
+    import axeterm
+
+    async def main(app):
+        pane = await app.new_tab()
+        await pane.send_line("make test")
+        done = await pane.wait_for("command_finished")
+        await app.say("Tests passed" if done["exit_code"] == 0 else "Tests failed")
+
+    axeterm.run(main)
+
+Put such a file in ~/.config/axeterm/scripts and it is in the command palette; in
+scripts/autostart it starts with axeTerm. Anything else needs "api = true".
+"""
+import asyncio
+import json
+import os
+
+__all__ = ["run", "connect", "App", "Window", "Tab", "Pane", "Error"]
+
+
+class Error(Exception):
+    """What axeTerm answered when it would not do something."""
+
+
+def _socket_path():
+    path = os.environ.get("AXETERM_SOCKET")
+    if path:
+        return path
+    base = os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("TMPDIR") or "/tmp"
+    return os.path.join(base, "axeterm.sock")
+
+
+class Pane:
+    """One terminal. Its fields are as of the last time it was listed; see update()."""
+
+    def __init__(self, app, info):
+        self.app, self.info, self.id = app, info, info["pane"]
+
+    title = property(lambda self: self.info.get("title", ""))
+    folder = property(lambda self: self.info.get("folder", ""))
+    process = property(lambda self: self.info.get("process", ""))
+    running = property(lambda self: self.info.get("running", False))
+    agent = property(lambda self: self.info.get("agent") or None)
+
+    def __repr__(self):
+        return f"<Pane {self.id} {self.title!r}>"
+
+    def __eq__(self, other):
+        return isinstance(other, Pane) and other.id == self.id
+
+    def __hash__(self):
+        return hash(self.id)
+
+    async def update(self):
+        for pane in await self.app.panes():
+            if pane.id == self.id:
+                self.info = pane.info
+                return self
+        raise Error("the pane is gone")
+
+    async def send(self, text):
+        """Type text, exactly as it is."""
+        await self.app.call("send", pane=self.id, text=text)
+
+    async def send_line(self, text):
+        await self.send(text + "\r")
+
+    async def paste(self, text):
+        await self.app.call("send", pane=self.id, text=text, paste=True)
+
+    async def text(self, what="all"):
+        """What it shows: "all" with the scrollback, "screen", or "selection"."""
+        return (await self.app.call("text", pane=self.id, what=what))["text"]
+
+    async def last_run(self):
+        """The last command: command, output, exit_code, running."""
+        return await self.app.call("last_run", pane=self.id)
+
+    async def focus(self):
+        await self.app.call("focus", pane=self.id)
+
+    async def perform(self, action):
+        """Any action from the configuration guide. Returns the pane in front afterwards."""
+        return await self.app.perform(action, self)
+
+    async def split(self, down=False, before=False):
+        """A new pane beside this one."""
+        return await self.perform(("split_up" if before else "split_down") if down else "split_left" if before else "split_right")
+
+    async def close(self):
+        await self.app.call("action", pane=self.id, action="close_pane")
+
+    async def set_title(self, text):
+        await self.app.call("title", pane=self.id, text=text)
+
+    async def set_badge(self, text):
+        await self.app.call("badge", pane=self.id, text=text)
+
+    async def set_color(self, color):
+        await self.app.call("tab_color", pane=self.id, text=color)
+
+    async def notify(self, body, title="axeTerm"):
+        await self.app.call("notify", pane=self.id, title=title, body=body)
+
+    async def wait_for(self, *events):
+        """The next such event about this pane."""
+        async for event in self.app.events(*events):
+            if event.get("pane") == self.id:
+                return event
+
+
+class Tab:
+    def __init__(self, title, current, panes):
+        self.title, self.current, self.panes = title, current, panes
+
+
+class Window:
+    def __init__(self, active, tabs):
+        self.active, self.tabs = active, tabs
+
+
+class App:
+    def __init__(self, reader, writer):
+        self._reader, self._writer = reader, writer
+        self._next, self._answers, self._listeners, self._events = 0, {}, [], None
+        self._task = asyncio.ensure_future(self._read())
+
+    async def _read(self):
+        try:
+            while line := await self._reader.readline():
+                message = json.loads(line)
+                if "event" in message:
+                    for queue, wanted in self._listeners:
+                        if not wanted or message["event"] in wanted:
+                            queue.put_nowait(message)
+                elif (waiting := self._answers.pop(message.get("id"), None)) and not waiting.done():
+                    if "error" in message:
+                        waiting.set_exception(Error(message["error"]))
+                    else:
+                        waiting.set_result(message.get("result", {}))
+        finally:
+            for waiting in self._answers.values():
+                if not waiting.done():
+                    waiting.set_exception(Error("axeTerm has ended"))
+            for queue, _ in self._listeners:
+                queue.put_nowait(None)
+
+    async def call(self, method, **params):
+        """Any method from docs/plugins.md."""
+        self._next += 1
+        waiting = self._answers[self._next] = asyncio.get_running_loop().create_future()
+        self._writer.write(json.dumps({"id": self._next, "method": method, "params": params}).encode() + b"\n")
+        await self._writer.drain()
+        return await waiting
+
+    async def events(self, *names):
+        """Events as they happen: async for event in app.events("bell", "agent")"""
+        queue = asyncio.Queue()
+        entry = (queue, set(names))
+        self._listeners.append(entry)
+        try:
+            if self._events is None:
+                self._events = True
+                await self.call("subscribe", events=[])
+            while (event := await queue.get()) is not None:
+                yield event
+        finally:
+            self._listeners.remove(entry)
+
+    async def panes(self):
+        return [Pane(self, p) for p in (await self.call("list"))["panes"]]
+
+    async def pane(self, pane_id=None):
+        """The one with this id, or the one you used last."""
+        panes = await self.panes()
+        if pane_id:
+            return next((p for p in panes if p.id == pane_id), None)
+        return max(panes, key=lambda p: (p.info.get("focused", False), p.info.get("last_focus", 0)), default=None)
+
+    async def windows(self):
+        known = {p.id: p for p in await self.panes()}
+        return [Window(w["active"], [Tab(t["title"], t["current"], [known[i] for i in t["panes"] if i in known]) for t in w["tabs"]])
+                for w in (await self.call("windows"))["windows"]]
+
+    async def perform(self, action, pane=None):
+        answer = await self.call("action", action=action, **({"pane": pane.id} if pane else {}))
+        return await self.pane(answer["pane"]) if answer.get("pane") else None
+
+    async def new_tab(self, command=None):
+        return await self.perform("run:" + command if command else "new_local_tab")
+
+    async def new_window(self):
+        return await self.perform("new_window")
+
+    async def get(self, option):
+        """The value of an option in the configuration."""
+        return (await self.call("option", name=option))["value"]
+
+    async def set(self, option, value):
+        await self.call("option", name=option, value=value)
+
+    async def say(self, text):
+        """A short message at the bottom of the window."""
+        await self.call("say", text=text)
+
+
+async def connect():
+    try:
+        reader, writer = await asyncio.open_unix_connection(_socket_path(), limit=64 << 20)
+    except OSError as why:
+        raise Error("axeTerm is not running") from why
+    app = App(reader, writer)
+    if cookie := os.environ.pop("AXETERM_COOKIE", None):
+        await app.call("hello", cookie=cookie)
+    return app
+
+
+def run(main):
+    """Connects, runs main(app), and ends with it."""
+    async def go():
+        return await main(await connect())
+    try:
+        return asyncio.run(go())
+    except KeyboardInterrupt:
+        return None

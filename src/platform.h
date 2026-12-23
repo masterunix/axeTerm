@@ -10,5 +10,6 @@ QString loginShell();
 // Adds what a shell needs to report prompts, exit codes and directories.
 void injectShellIntegration(const QString &shell, QStringList &args, QHash<QString, QString> &env);
 QString claudePlugin(); // the folder with the plugin for Claude Code
+QString python(); // the folder of our module
 void notify(const QString &title, const QString &body);
 }

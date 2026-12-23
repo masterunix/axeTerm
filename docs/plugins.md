@@ -71,3 +71,28 @@ axectl notify "Release" "Uploaded"
 ```
 
 With `api = true`, `axectl list`, `text`, `send`, `action`, `events` and `call` reach every pane. The socket is only open to your own user.
+
+## Python scripts
+
+Files in `~/.config/axeterm/scripts` are in the command palette, those in `scripts/autostart` start with axeTerm. They use the module
+`axeterm`, which comes along and needs nothing but Python 3. No setting is needed: axeTerm trusts the scripts it starts itself.
+
+```python
+import axeterm
+
+async def main(app):
+    pane = await app.new_tab()
+    await pane.send_line("make test")
+    done = await pane.wait_for("command_finished")
+    await app.say("Tests passed" if done["exit_code"] == 0 else "Tests failed")
+
+axeterm.run(main)
+```
+
+- `app`: `panes()`, `pane()` (the one in use), `windows()`, `new_tab()`, `new_window()`, `perform(action)`, `get(option)`, `set(option, value)`,
+  `say(text)`, `events(...)`, and `call(method, ...)` for everything above.
+- A pane: `title`, `folder`, `process`, `running`, `agent`, `send(text)`, `send_line(text)`, `paste(text)`, `text("all" | "screen" | "selection")`,
+  `last_run()`, `split()`, `focus()`, `close()`, `perform(action)`, `set_title()`, `set_badge()`, `set_color()`, `notify()`, `wait_for(event)`.
+
+Two more methods: `windows` lists windows with their tabs and panes, `option` reads an option (`name`) or sets it (`value`). `action` answers
+with the pane in front afterwards.

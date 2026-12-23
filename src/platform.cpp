@@ -22,7 +22,7 @@ static QString resourcesDir()
 {
     static const QString dir = [] {
         const QString out = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/axeterm";
-        for (const char *part : {":/axeterm/shell-integration", ":/axeterm/claude"})
+        for (const char *part : {":/axeterm/shell-integration", ":/axeterm/claude", ":/axeterm/python"})
         for (QDirIterator it(part, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); it.hasNext();) {
             const QString src = it.next(), dst = out + src.mid(int(qstrlen(":/axeterm")));
             QFile in(src), have(dst);
@@ -38,6 +38,7 @@ static QString resourcesDir()
     return dir;
 }
 
+QString Platform::python() { return resourcesDir() + "/python"; }
 QString Platform::claudePlugin() { return resourcesDir() + "/claude"; }
 
 void Platform::injectShellIntegration(const QString &shell, QStringList &args, QHash<QString, QString> &env)

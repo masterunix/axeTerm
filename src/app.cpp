@@ -50,6 +50,15 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     qmlRegisterSingletonInstance("AxeTerm", 1, 0, "Config", config);
     qmlRegisterSingletonInstance("AxeTerm", 1, 0, "App", this);
     qmlRegisterSingletonInstance("AxeTerm", 1, 0, "Api", new Api(this));
+    Api::instance()->inFront = [this]() -> TerminalView * { auto *w = front(); return w ? qobject_cast<TerminalView *>(w->property("term").value<QObject *>()) : nullptr; };
+    Api::instance()->outline = [this] {
+        QVariantList l;
+        for (const auto &w : std::as_const(m_windows)) {
+            QVariant v;
+            if (w && QMetaObject::invokeMethod(w, "outline", Q_RETURN_ARG(QVariant, v))) l << (v.canConvert<QJSValue>() ? v.value<QJSValue>().toVariant() : v);
+        }
+        return l;
+    };
     TerminalView::installAccess();
     qmlRegisterType<Ai>("AxeTerm", 1, 0, "Ai");
     connect(Api::instance(), &Api::performIn, this, [this](QObject *pane, const QString &what) {

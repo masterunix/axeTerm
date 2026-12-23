@@ -194,6 +194,9 @@ A rule holds while the pane's `folder:`, `process:`, `title:` or `host:` fits, a
 - **Hidden tabs** keep running out of sight: "Hide tab, keep it running" and "Hidden tabs…".
 - **Web pages** open beside the terminal with "Open a web page beside this…". Logins stay, and pages get no permissions such as camera or
   location. This needs Qt WebEngine to be installed; without it the page opens in your browser.
+- **Floating panes** lie above the others: "Float pane, or put it back" lifts one, its title drags it, the corner resizes it, and
+  "Show or hide floating panes" clears the view.
+- **Tab groups**: "Put tab into a group…" keeps tabs together under a name. A click on the name folds them away.
 - **Coprocess**: a command that reads what the pane prints, and whose output is typed into it.
 
 ## Profiles
@@ -291,7 +294,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
 `pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
-`toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
+`float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 

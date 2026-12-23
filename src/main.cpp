@@ -1,4 +1,5 @@
 // axeTerm. GPL-3.0-or-later.
+#include "api.h"
 #include "app.h"
 #include "config.h"
 #include "terminalview.h"
@@ -13,6 +14,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include <QTimer>
 #include <cstdio>
 #include <unistd.h>
 
@@ -122,6 +124,7 @@ int main(int argc, char *argv[])
     App axeterm(&engine, &cfg);
     axeterm.listen();
 
+    QTimer::singleShot(500, &axeterm, [] { Api::instance()->autostart(); });
     if (cli.isSet(drop)) { axeterm.toggleDropDown(); return QGuiApplication::exec(); }
 
     QStringList quoted; // back to one string that QProcess::splitCommand undoes

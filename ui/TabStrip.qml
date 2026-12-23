@@ -60,8 +60,8 @@ Item {
             required property int index
             readonly property Item tab: list.currentItem
             readonly property real end: strip.vertical ? strip.height : strip.width
-            readonly property real from: tab ? strip.vertical ? list.y + tab.y - list.contentY : list.x + tab.x - list.contentX : end
-            readonly property real to: tab ? from + (strip.vertical ? tab.height : tab.width) : end
+            readonly property real from: tab ? strip.vertical ? list.y + tab.y + tab.body.y - list.contentY : list.x + tab.x + tab.body.x - list.contentX : end
+            readonly property real to: tab ? from + (strip.vertical ? tab.body.height : tab.body.width) : end
             readonly property real start: index ? Math.min(end, to - 1) : 0
             readonly property real stop: index ? end : Math.max(0, from + 1)
             color: strip.line
@@ -104,8 +104,19 @@ Item {
             readonly property bool hot: over.hovered // of the whole tab, or the close button would hide itself
             HoverHandler { id: over }
             readonly property bool roomy: !strip.vertical || strip.width > strip.rail + 2
-            width: strip.vertical ? list.width : list.tabWidth
-            height: strip.vertical ? (told && strip.expand !== "never" ? 50 : 34) : list.height
+            // The first of a group carries its name; a folded group is only that.
+            readonly property string group: page.group
+            readonly property bool first: { strip.win.groupStamp; strip.tabs.count; return group !== "" && (index === 0 || strip.tabs.get(index - 1).page.group !== group) }
+            readonly property bool away: group !== "" && strip.win.folded.includes(group)
+            readonly property int head: !first ? 0 : strip.vertical ? 22 : Math.min(120, groupWidth.width + 18)
+            readonly property int bodyWidth: strip.vertical ? list.width : away ? 0 : list.tabWidth
+            readonly property int bodyHeight: !strip.vertical ? list.height : away ? 0 : told && strip.expand !== "never" ? 50 : 34
+            readonly property alias body: body
+            // Not the colors that say how things are going.
+            readonly property color groupColor: { strip.win.groupStamp; strip.cfg.opts; return strip.cfg.signal([6, 5, 14, 13][Math.max(0, strip.win.groups().indexOf(group)) % 4]) }
+            TextMetrics { id: groupWidth; text: "- " + tab.group; font: groupName.font }
+            width: strip.vertical ? bodyWidth : bodyWidth + head
+            height: strip.vertical ? bodyHeight + head : bodyHeight
             // What an AI agent in here is up to takes the place of the number.
             readonly property var agent: strip.cfg.opts.aiStatus ? page.agent : ({})
             readonly property bool told: agent.state !== undefined
@@ -124,6 +135,35 @@ Item {
             readonly property bool numbered: strip.cfg.opts.tabNumbers || !roomy
             readonly property bool busy: told ? agent.state === "working" : strip.cfg.opts.tabActivity && page.running
 
+            Rectangle { // name of the group
+                visible: tab.first
+                width: strip.vertical ? tab.width : tab.head; height: strip.vertical ? tab.head : tab.height
+                color: "transparent"
+                readonly property color own: tab.groupColor
+                Rectangle { x: strip.vertical ? 6 : 4; y: strip.vertical ? parent.height - 2 : parent.height - 6; width: parent.width - 2 * x; height: 1; color: parent.own }
+                Letters {
+                    id: groupName
+                    anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 9; right: parent.right; rightMargin: 6 }
+                    text: (tab.away ? "+" : "-") + (tab.roomy ? " " + tab.group : tab.group.slice(0, 2))
+                    elide: Text.ElideRight
+                    font.pixelSize: 11
+                    color: parent.own
+                }
+                MouseArea { anchors.fill: parent; onClicked: strip.win.fold(tab.group, !tab.away) }
+            }
+            Rectangle { // who belongs to it
+                visible: tab.group !== "" && !tab.away
+                color: tab.groupColor
+                opacity: 0.7
+                x: strip.edge === "right" ? parent.width - 9 : strip.vertical ? 8 : 0
+                y: strip.vertical ? tab.head : parent.height - 6
+                width: strip.vertical ? 1 : parent.width; height: strip.vertical ? tab.bodyHeight : 1
+            }
+            Item {
+                id: body
+                visible: !tab.away
+                x: strip.vertical ? 0 : tab.head; y: strip.vertical ? tab.head : 0
+                width: tab.bodyWidth; height: tab.bodyHeight
             Item { // the box around the active tab, open towards the terminal
                 visible: tab.active
                 anchors {
@@ -175,9 +215,9 @@ Item {
                 onDoubleClicked: strip.renaming = tab.index
             }
             Item { // An opening bar uncovers this. Nothing in it moves or gets shortened anew on the way.
-                width: strip.vertical ? strip.full : tab.width
-                height: tab.height
-                x: strip.edge === "right" ? tab.width - width : 0
+                width: strip.vertical ? strip.full : body.width
+                height: body.height
+                x: strip.edge === "right" ? body.width - width : 0
                 Item {
                     id: badge
                     visible: tab.numbered || tab.busy || tab.sign !== ""
@@ -224,7 +264,7 @@ Item {
                 }
                 Letters { // there is room for more in an open rail
                     id: second
-                    visible: strip.vertical && label.visible && tab.height > 40
+                    visible: strip.vertical && label.visible && body.height > 40
                     anchors { left: label.left; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 12; top: label.bottom; topMargin: 1 }
                     text: tab.tip
                     elide: Text.ElideRight
@@ -263,6 +303,7 @@ Item {
                         onActiveFocusChanged: if (!activeFocus) done(true)
                     }
                 }
+            }
             }
         }
     }

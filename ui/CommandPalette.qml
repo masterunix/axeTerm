@@ -35,6 +35,7 @@ Item {
         for (const p of Config.entries("snippet")) l.push({ title: "Snippet: " + p.name, action: "text:" + p.value, hint: "" })
         for (const p of Config.profiles()) l.push({ title: "Profile: " + p, action: "profile:" + p, hint: "new tab" }, { title: "Use profile here: " + p, action: "set_profile:" + p, hint: "" })
         for (const h of App.sshHosts()) l.push({ title: "SSH: " + h, action: "ssh:" + h, hint: "" })
+        for (const s of Api.scripts()) l.push({ title: "Script: " + s, action: "script:" + s, hint: "" })
         for (const c of Api.commands) l.push({ title: c.title, action: "plugin:" + c.plugin + ":" + c.id, hint: c.plugin })
         return l
     }
