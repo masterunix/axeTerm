@@ -1773,6 +1773,66 @@ for line in sys.stdin:
         term()->toggleLog();
         for (const char *k : {"split-navigation-wraps", "cursor-trail", "wheel-up-text", "scroll-multiplier", "log-directory", "log-name"}) m_cfg->unset(k);
     }
+    void foldingAndUnfolding()
+    {
+        auto run = [&](const QByteArray &command, const QByteArray &out) { print("\x1b]133;A\x07$ \x1b]133;B\x07" + command + "\r\n\x1b]133;C\x07" + out + "\x1b]133;D;0\x07"); };
+        QByteArray many;
+        for (int i = 1; i <= 60; ++i) many += "\x1b[3" + QByteArray::number(i % 8) + "mrow " + QByteArray::number(i) + " \xe6\xbc\xa2\r\n"; // the color stays on over the end of the line
+        run("first", many + "\x1b[0m");
+        run("second", "\x1b[1mbold\r\nstill bold\x1b[0m\r\nlast\r\n");
+        run("third", "short\r\n");
+        print("\x1b[?2004h\x1b]133;A\x07$ \x1b]133;B\x07typed");
+        const QString before = term()->screenText();
+        const QByteArray html = [&] { term()->selectAll(); term()->copyAs("html"); term()->clearSelection(); return QGuiApplication::clipboard()->text().toUtf8(); }();
+        auto cursor = [&] { return term()->inspect()["cursor"].toString(); };
+        const QString at = cursor();
+        const auto runs = term()->runs(false);
+
+        term()->scrollTo(1);
+        QCOMPARE(term()->screenText(), before);
+        QCOMPARE(term()->fold("all"), 63);
+        QVERIFY2(!term()->screenText().contains("row 7"), qPrintable(term()->screenText()));
+        QVERIFY(term()->screenText().contains("60 lines") && term()->screenText().contains("3 lines") && term()->screenText().contains("short"));
+        QCOMPARE(term()->runs(false).size(), 3);
+        QVERIFY(term()->screenText().trimmed().endsWith("$ typed"));
+        type("!"); // the cursor is where it was, and the program does not know a thing
+        QTRY_VERIFY(term()->screenText().trimmed().endsWith("$ typed!"));
+        print("\b \b");
+
+        // A click opens one of them
+        const QStringList rows = term()->visibleRows();
+        int row = 0;
+        while (row < rows.size() && !rows[row].contains(" 3 lines")) ++row;
+        QVERIFY(row < rows.size());
+        const QPointF on = term()->mapToScene({40, 14 + (row + 0.5) * term()->cellSize().height()});
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, on.toPoint());
+        QVERIFY(term()->screenText().contains("still bold") && !term()->screenText().contains("row 7"));
+        act("unfold");
+        QCOMPARE(term()->screenText(), before);
+        for (int i = 0; i < runs.size(); ++i) QCOMPARE(term()->runs(false).value(i).toMap()["output"].toString(), runs[i].toMap()["output"].toString());
+        QCOMPARE(term()->runs(false), runs);
+        term()->selectAll();
+        term()->copyAs("html");
+        QCOMPARE(QGuiApplication::clipboard()->text().toUtf8(), html); // every color is back
+        term()->clearSelection();
+        QVERIFY(term()->inspect()["modes"].toString().contains("bracketed"));
+        QCOMPARE(cursor(), at);
+
+        // Folded into something folded
+        act("select_all");
+        QVERIFY(term()->fold("all") > 0);
+        act("select_all");
+        QVERIFY(term()->fold("selection") > 2);
+        act("unfold");
+        QCOMPARE(term()->screenText(), before);
+
+        QVERIFY(term()->clearAbove("prompt") > 60);
+        QCOMPARE(term()->screenText().trimmed(), QString("$ typed"));
+        print("\x1b[?1049h");
+        QCOMPARE(term()->fold("all"), 0); // not in a full-screen program
+        print("\x1b[?1049l");
+        QVERIFY(term()->screenText().contains("typed"));
+    }
     void tabsAreDraggedOut()
     {
         act("new_tab");

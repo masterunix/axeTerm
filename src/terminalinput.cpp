@@ -364,6 +364,7 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
         sendMouse(GHOSTTY_MOUSE_ACTION_PRESS, toButton(e->button()), e->position(), e->modifiers(), true);
         return;
     }
+    if (e->button() == Qt::LeftButton && !e->modifiers() && unfold(cellAt(e->position()).y())) return;
     if (e->button() == Qt::LeftButton) {
         m_selecting = true;
         m_pressCell = e->modifiers() || e->type() == QEvent::MouseButtonDblClick || m_hasSelection ? QPoint(-1, -1) : cellAt(e->position());
@@ -712,7 +713,7 @@ bool TerminalView::jumpMark(int step, bool notes)
     qint64 best = -1;
     for (const Mark &m : m_marks) {
         GhosttyPointCoordinate at{};
-        if (!m.manual || (notes && m.note.isEmpty()) || ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
+        if (!m.manual || !m.fold.isEmpty() || (notes && m.note.isEmpty()) || ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
         const qint64 y = at.y;
         if (step < 0 ? y < qint64(bar.offset) && y > best : y > qint64(bar.offset) && (best < 0 || y < best)) best = y;
     }
@@ -827,7 +828,7 @@ bool TerminalView::lastOutput(GhosttySelection &out) const
     // The newest mark is the prompt we are sitting at, so look one further back.
     int skip = m_commandRunning ? 0 : 1;
     for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it)
-        if (skip-- <= 0) return outputOf(*it, out);
+        if (!it->manual && skip-- <= 0) return outputOf(*it, out);
     return false;
 }
 

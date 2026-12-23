@@ -96,6 +96,7 @@ void TerminalView::installCallbacks()
         if (held) self(u)->m_holdTimer.start();
     });
     set(GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, +[](GhosttyTerminal, void *u, const GhosttyTerminalSemanticPrompt *p) {
+        if (self(u)->m_replaying) return;
         GhosttyTerminalSemanticPrompt copy = *p;
         self(u)->m_promptCommands.append(bytes(p->command));
         copy.command = copy.error = {}; // borrowed memory

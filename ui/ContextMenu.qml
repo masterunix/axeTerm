@@ -11,7 +11,7 @@ Item {
     visible: open
     function popup(x, y) {
         const has = win.term && win.term.hasSelection
-        show(x, y, [["Copy", "copy", has], ["Paste", "paste", true], ["Copy last output", "copy_last_output", true], ["Explain with AI", "ai_explain", true], null,
+        show(x, y, [["Copy", "copy", has], ["Paste", "paste", true], ["Copy last output", "copy_last_output", true], [has ? "Fold selection" : "Fold output", "fold", true], ["Explain with AI", "ai_explain", true], null,
                  ["Split right", "split_right", true], ["Split down", "split_down", true], ["New tab", "new_tab", true], null,
                  ["Find", "search", true], ["Clear", "clear", true], ["Settings", "settings", true], null, ["Close pane", "close_pane", true]])
     }

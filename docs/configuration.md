@@ -326,7 +326,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
-`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown`; those the selection touches, or all), `show_changes`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
+`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown`; those the selection touches, or all), `show_changes`, `fold` (`fold:selection` `fold:output` `fold:all`), `unfold`, `clear_above`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
 **Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own, Ctrl+click or Shift+click to choose
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
@@ -349,6 +349,12 @@ sizes, the text in every pane and the marks beside the prompts. On Hyprland, sev
 
 What is needed for this is in `~/.local/state/axeterm/sessions`, in files only you can read. That includes the text on your screen. Set
 `restore-lines = 0` to keep the text out of it, or `restore-session = false` to remember nothing.
+
+## Folding
+
+`fold` hides the output of the command in view, or the selected lines, behind one line that says how many there are. A click on it brings them
+back, and so does `unfold` for all of them. `fold:all` does it to every finished command. `clear_above` removes what is above the selection, or
+above the last prompt. Folds survive a restart. Pictures in the text are lost when it is folded, and in tmux panes it does not work.
 
 ## Switching tabs in the order you used them
 

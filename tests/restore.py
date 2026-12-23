@@ -332,6 +332,31 @@ def leaving(w):
     assert any(os.path.realpath(p["folder"]) == os.path.realpath(w.work) for p in c.panes()), c.panes()
 
 
+def folded(w):
+    """What is folded stays so, after a goodbye and after a crash, and opens again."""
+    a = w.start()
+    one = a.first()
+    a.send("seq 501 560\r", one)
+    a.shows("\n560", one)
+    a.w.wait(lambda: a.text(one).rstrip().endswith("box$"), "the prompt")
+    a.act("fold", one)
+    a.shows("60 lines", one)
+    assert "\n530" not in a.text(one)
+    a.act("quit")
+    a.ends()
+    b = w.start()
+    b.shows("60 lines", one)
+    b.saved()
+    b.ends(signal.SIGKILL)
+    c = w.start()
+    c.shows("60 lines", one)
+    c.act("unfold", one)
+    c.shows("\n530\n", one)
+    assert "60 lines" not in c.text(one)
+    c.send("echo on-$((6*7))\r", one)
+    c.shows("on-42", one)
+
+
 def arranged(w):
     """Windows from a saved arrangement are remembered like all others. Typing it brings is typed once."""
     with open(w.dir + "/a.json", "w") as f:
@@ -398,7 +423,7 @@ def programs(w):
     e.shows(f"claude runs with: --permission-mode auto --resume {chat}", one)
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, several, leaving, arranged, switchedOff, programs)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, several, leaving, folded, arranged, switchedOff, programs)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

@@ -80,7 +80,7 @@ Window {
         ["Scroll page up", "scroll_page_up"], ["Scroll page down", "scroll_page_down"],
         ["Scroll to top", "scroll_top"], ["Scroll to bottom", "scroll_bottom"],
         ["Scroll line up", "scroll_lines:-1"], ["Scroll line down", "scroll_lines:1"],
-        ["Clear scrollback", "clear"], ["Reset terminal", "reset"],
+        ["Clear scrollback", "clear"], ["Clear everything above the selection or the prompt", "clear_above"], ["Fold the output or the selection", "fold"], ["Fold all output", "fold:all"], ["Open everything that is folded", "unfold"], ["Reset terminal", "reset"],
         ["Larger text", "increase_font"], ["Smaller text", "decrease_font"], ["Default text size", "reset_font"],
         ["Next look", "next_look"], ["Text color…", "pick_text_color"], ["Screen color…", "pick_screen_color"],
         ["Toggle effects", "toggle_effects"], ["Toggle status bar", "toggle_status_bar"], ["Toggle tab bar", "toggle_tab_bar"], ["Toolbelt: notes, folders, jobs", "toggle_toolbelt"], ["Open a web page beside this…", "browser"], ["Time of every line", "toggle_line_times"],
@@ -690,6 +690,9 @@ Window {
         }
         case "annotate": if (arg) t.addMark(arg); else palette.type("A note for this line", q => t.addMark(q)); break
         case "marks": { const l = t.marks(); if (l.length) palette.choose("Go to a mark", l.map(m => ({ title: m.note ? m.note + (m.text ? "  |  " + m.text : "") : m.text || "(empty line)", hint: "", run: () => t.scrollToRow(m.row) }))); else toast.show("No marks yet"); break }
+        case "fold": { const n = t.fold(arg || (t.hasSelection ? "selection" : "output")); toast.show(n ? "Folded " + n + " lines. A click on what is left opens them" : "Nothing to fold here"); break }
+        case "unfold": if (!t.unfold()) toast.show("Nothing is folded"); break
+        case "clear_above": { const n = t.clearAbove(arg || (t.hasSelection ? "selection" : "prompt")); toast.show(n ? "Removed " + n + " lines" : "Nothing above"); break }
         case "clear_marks": t.forgetMarks(); toast.show("Removed all marks"); break
         case "links": { const l = t.links(); if (l.length) palette.choose("Open a link", l.map(u => ({ title: u, hint: "", run: () => t.follow(u) }))); else toast.show("No links here"); break }
         case "filter": palette.choose("Show only lines with", [], q => q.length < 2 ? [] : t.find(q, 300).map(s => ({ title: s, hint: "", run: () => { search.show(t); search.look(q) } }))); break

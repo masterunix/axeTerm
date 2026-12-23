@@ -11,7 +11,9 @@
 #include <QQuickItem>
 #include <QSocketNotifier>
 #include <QTimer>
+#include <QJsonObject>
 #include <deque>
+#include <functional>
 #include <ghostty/vt.h>
 
 struct Vertex { float x, y, u, v; uchar r, g, b, a; };
@@ -96,7 +98,12 @@ public:
     qint64 quietFor() const { return m_printedAt.isValid() ? m_printedAt.elapsed() : INT_MAX; }
     void setSaved() { m_unsaved = false; m_savedAt.start(); }
     void touchSaved() { m_unsaved = true; }
-    QByteArray contents(bool *alternate) const;
+    // most: how many lines, by the configuration if 0. lineOf: which line of the text each row on the screen is in
+    QByteArray contents(bool *alternate, int most = 0, QList<int> *lineOf = nullptr) const;
+    // Lines hidden behind one that stands for them. How many went
+    Q_INVOKABLE int fold(const QString &what); // selection, output (of the command in view, or the last one), all
+    Q_INVOKABLE bool unfold(int row = -1);     // the one there in view, or all
+    Q_INVOKABLE int clearAbove(const QString &what); // selection, prompt
     Q_INVOKABLE QVariantMap keepsake() const;
     Q_INVOKABLE void setBefore(const QVariantMap &pane); // as keepsake() described it
     Q_INVOKABLE void typeWhenReady(const QString &text);
@@ -290,7 +297,7 @@ private:
     struct Row { QList<Vertex> back, front; bool blinks = false; };
     struct Placement { quint32 image; int layer, z; QRectF target, source; };
     struct Image { quint64 generation = 0; QImage pixels; };
-    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; };
+    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; QByteArray fold; }; // fold: the lines this one stands for
     struct Frame { qint64 at; QSize grid; QByteArray packed; };
     struct Span { int row, x0, x1; bool current; };
 
@@ -299,6 +306,14 @@ private:
     void listenToPty();
     void showPast(const QByteArray &text, const QByteArray &alternate, bool lives);
     void takeUp(int fd, pid_t pid);
+    int lastRowWithText() const; // of the screen, not the scrollback
+    GhosttyTrackedGridRef m_watched = nullptr;
+    struct Text { QJsonObject head; QList<QByteArray> lines; QList<QJsonObject> marks; int watch = -1; }; // watch: the line to have in view
+    static Text parse(const QByteArray &contents);
+    static QList<QByteArray> styles(const QList<QByteArray> &lines, qsizetype count);
+    static int hide(Text &t, const QList<std::pair<int, int>> &ranges);
+    void replay(const Text &t);
+    bool rework(const std::function<int(Text &, const QList<int> &)> &edit, int *result = nullptr);
     void typeLater();
     bool readPty();
     void feed(const char *data, size_t len);
@@ -378,6 +393,7 @@ private:
     std::unique_ptr<Pty> m_pty;
     QSocketNotifier *m_readable = nullptr, *m_writable = nullptr;
     QByteArray m_later;              // typed once the shell is ready
+    bool m_replaying = false;        // what is written now is old: prompts in it are no news
     bool m_leaving = false, m_unsaved = false;
     struct { bool direct = false; QString title; QVariantList reports; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
