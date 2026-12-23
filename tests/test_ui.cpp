@@ -462,6 +462,16 @@ for line in sys.stdin:
         act("close_tab");
         QTRY_COMPARE(tabs(), 3);
 
+        tmux({"new-session", "-d", "-s", "other one", "sleep 60"});
+        act("tmux_sessions");
+        QTRY_VERIFY(offered().join('|').contains("other one  0  "));
+        QVERIFY(offered().contains("End session work"));
+        key(Qt::Key_Escape);
+        js("page.tmux.go('other one', '')");
+        QTRY_COMPARE(js("gates[0].session").toString(), QString("other one"));
+        js("gates[0].go('work', '')");
+        QTRY_COMPARE(js("gates[0].session").toString(), QString("work"));
+        act("goto_tab:3");
         act("tmux_detach"); // it goes on without us
         QTRY_COMPARE(js("gates.length").toInt(), 0);
         QTRY_VERIFY(js("tabModel.count").toInt() <= 2);
@@ -1581,6 +1591,71 @@ for line in sys.stdin:
         act("close_tab");
         QTRY_VERIFY_WITH_TIMEOUT(gone.isNull(), 3000);
         set("undo-timeout", 5);
+    }
+    void tabsInTheOrderOfUse()
+    {
+        act("new_tab"); QTest::qWait(3);
+        act("new_tab"); QTest::qWait(3);
+        act("goto_tab:1"); QTest::qWait(3); // used: 1, 3, 2
+        QFile f(m_cfg->path());
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        const QByteArray before = f.readAll();
+        f.write("keybind = ctrl+tab=switch_tab\n");
+        f.close();
+        m_cfg->reload();
+        QTest::keyPress(m_win, Qt::Key_Tab, kCtrl); // a click would let go of Ctrl as well
+        QCOMPARE(js("overview.open").toBool(), true);
+        QCOMPARE(js("overview.at").toInt(), 2);
+        QCOMPARE(js("overview.opacity").toDouble(), 0.0);
+        QCOMPARE(current(), 0);
+        QTest::keyRelease(m_win, Qt::Key_Control);
+        QCOMPARE(current(), 2);
+        QCOMPARE(js("overview.open").toBool(), false);
+        QTRY_VERIFY(term()->hasActiveFocus());
+        QTest::qWait(3);
+        act("switch_tab"); act("switch_tab"); // 3, 1, 2
+        QCOMPARE(js("overview.at").toInt(), 1);
+        QTRY_COMPARE(js("overview.opacity").toDouble(), 1.0);
+        act("switch_tab:back");
+        QCOMPARE(js("overview.at").toInt(), 0);
+        key(Qt::Key_Escape);
+        QCOMPARE(current(), 2);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(before);
+        f.close();
+        m_cfg->reload();
+    }
+    void runsAndNotes()
+    {
+        print("\x1b]133;A\x07$ \x1b]133;B\x07" "echo hi\r\n\x1b]133;C\x07hi ```\r\nthere\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        act("copy_last_run");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("$ echo hi\nhi ```\nthere"));
+        act("copy_last_run:markdown");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("````console\n$ echo hi\nhi ```\nthere\n````\n"));
+        act("annotate:look here");
+        for (int i = 0; i < 60; ++i) print("line\r\n");
+        act("set_mark");
+        for (int i = 0; i < 60; ++i) print("line\r\n");
+        QTest::qWait(50);
+        act("previous_note"); // past the mark without words
+        QTRY_VERIFY(term()->noteAt(0) == "look here" || term()->noteAt(1) == "look here");
+        act("lock_size");
+        QCOMPARE(m_win->minimumWidth(), m_win->width());
+        QCOMPARE(m_win->maximumHeight(), m_win->height());
+        act("lock_size");
+        QCOMPARE(m_win->minimumWidth(), 200);
+        QSignalSpy told(term(), &TerminalView::notification);
+        set("ignore-notifications", "^build");
+        print("\x1b]777;notify;Build done;ok\x07\x1b]777;notify;Other;ok\x07");
+        QTRY_COMPARE(told.size(), 1);
+        QCOMPARE(told[0][0].toString(), QString("Other"));
+        m_cfg->unset("ignore-notifications");
+        set("resize-overlay-position", "bottom-right");
+        set("window-padding-color", "background");
+        set("background-opacity-cells", true);
+        print("\x1b[44mcolored\x1b[0m\r\n");
+        QTest::qWait(30);
+        for (const char *k : {"resize-overlay-position", "window-padding-color", "background-opacity-cells"}) m_cfg->unset(k);
     }
     void arrangements()
     {

@@ -82,6 +82,8 @@ const QList<Def> &defs()
         {"window-padding-x", -1.0},       // -1: window-padding
         {"window-padding-y", -1.0},
         {"window-padding-balance", false},
+        {"window-padding-color", QStringLiteral("extend")}, // extend: that of the cells beside it | background
+        {"background-opacity-cells", false},                // cells with a color of their own are see-through, too
         {"custom-shader", QString()},     // Shadertoy-style files, separated by commas
         {"custom-shader-animation", true},
         {"undo-timeout", 5},              // seconds a closed tab lives on
@@ -118,6 +120,8 @@ const QList<Def> &defs()
         {"window-title", QString()},                    // {title} {folder} {process} {host} {user}
         {"window-state", QStringLiteral("normal")},     // normal | maximized | fullscreen
         {"resize-overlay", QStringLiteral("after-first")},
+        {"resize-overlay-position", QStringLiteral("center")},
+        {"resize-overlay-duration", 750},               // milliseconds
         {"focus-follows-mouse", false},
         {"split-divider-color", QString()},
         {"split-divider-width", 1},
@@ -202,6 +206,7 @@ const QList<Def> &defs()
         {"link-previews", true},
         {"clipboard-read", false},
         {"desktop-notifications", true},
+        {"ignore-notifications", QString()}, // a pattern: those of programs that match it are not shown
         {"bell-sound", QString()},        // system, or a sound file
         {"bell-attention", true},
         {"paste-protection", true},
@@ -256,6 +261,7 @@ const QHash<QString, QStringList> &choices()
         {"tab-new-position", {"end", "current"}}, {"tab-close-focus", {"right", "left"}},
         {"cursor-style", {"block", "bar", "underline"}}, {"scanline-style", {"lines", "pixels", "subpixels"}},
         {"window-state", {"normal", "maximized", "fullscreen"}}, {"resize-overlay", {"always", "after-first", "never"}},
+        {"resize-overlay-position", {"center", "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"}}, {"window-padding-color", {"extend", "background"}},
         {"scrollbar", {"auto", "always", "never"}}, {"open-links-in", {"browser", "pane"}}, {"double-click", {"word", "smart"}}, {"log-format", {"raw", "plain", "asciinema"}}, {"after-exit", {"close", "keep", "restart"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
         {"right-click", {"menu", "paste", "copy", "copy-or-paste", "ignore"}},
         {"middle-click", {"selection", "clipboard", "ignore"}}};

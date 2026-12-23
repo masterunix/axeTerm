@@ -62,6 +62,7 @@ Item {
     property string tmuxWindow: ""
     property string tmuxName: ""
     property string tmuxChosen: "" // the pane tmux has made the active one, maybe before we know it
+    property double used: 0        // when it was last chosen
     property bool killed: false    // its last program was ended by the system
     onCustomTitleChanged: App.touch()
     onOwnTintChanged: App.touch()

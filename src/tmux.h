@@ -26,6 +26,10 @@ public:
     Q_INVOKABLE void run(const QString &command) { send(command.toUtf8(), {}); }
     Q_INVOKABLE void resize(int columns, int rows);
     Q_INVOKABLE void rename(const QString &window, const QString &name);
+    Q_INVOKABLE void listAll();                  // answers with listed
+    Q_INVOKABLE void go(const QString &session, const QString &window);
+    Q_INVOKABLE void newSession(const QString &name);
+    Q_INVOKABLE void endSession(const QString &name);
     Q_INVOKABLE void detach() { run("detach-client"); }
     // { pane, columns, rows } or { across, ratio, a, b }
     static QVariantMap parseLayout(const QByteArray &layout);
@@ -39,6 +43,7 @@ signals:
     void windowRenamed(const QString &window, const QString &name);
     void paneChosen(const QString &window, const QString &pane);
     void windowChosen(const QString &window);
+    void listed(const QVariantList &windows);    // of all sessions: session, id, index, name, panes, here, active
     void finished(const QString &reason);
 
 private:

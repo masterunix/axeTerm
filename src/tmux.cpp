@@ -191,6 +191,34 @@ void Tmux::resize(int columns, int rows)
 static QByteArray quoted(const QString &s) { return "'" + s.toUtf8().replace("'", "'\\''") + "'"; }
 void Tmux::rename(const QString &window, const QString &name) { send("rename-window -t " + window.toUtf8() + ' ' + quoted(name), {}); }
 
+// Everything the server has, other sessions included
+void Tmux::listAll()
+{
+    // Names of sessions have no colon in them; those of windows may, and come last.
+    send("list-windows -a -F '#{window_id}:#{window_index}:#{window_panes}:#{window_active}:#{session_name}:#{window_name}'", [this](const QList<QByteArray> &lines, bool ok) {
+        QVariantList l;
+        for (const QByteArray &line : lines) {
+            const QStringList w = QString::fromUtf8(line).split(':');
+            if (!ok || w.size() < 6) continue;
+            l << QVariantMap{{"id", w[0]}, {"index", w[1].toInt()}, {"panes", w[2].toInt()}, {"active", w[3] == "1"}, {"session", w[4]}, {"name", w.mid(5).join(':')}, {"here", w[4] == m_session}};
+        }
+        emit listed(l);
+    });
+}
+
+void Tmux::go(const QString &session, const QString &window)
+{
+    if (session != m_session) send("switch-client -t " + quoted('=' + session), {});
+    if (!window.isEmpty()) send("select-window -t " + window.toUtf8(), {});
+}
+
+void Tmux::newSession(const QString &name)
+{
+    send("new-session -d -s " + quoted(name), [this, name](const QList<QByteArray> &, bool ok) { if (ok) go(name, {}); });
+}
+
+void Tmux::endSession(const QString &name) { send("kill-session -t " + quoted('=' + name), {}); }
+
 // ---- panes ---------------------------------------------------------------------------
 
 void Tmux::adopt(const QString &pane, TerminalView *view)

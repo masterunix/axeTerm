@@ -354,6 +354,8 @@ void TerminalView::applyConfig()
     m_look.textBlink = cfg->value("text-blink").toBool();
     m_look.smartCursor = cfg->value("smart-cursor-color").toBool();
     m_look.lineTimes = cfg->value("line-times").toBool();
+    m_look.reach = cfg->value("window-padding-color").toString() != "background";
+    m_look.cellOpacity = cfg->value("background-opacity-cells").toBool() ? qBound(0.0, cfg->value("background-opacity").toDouble(), 1.0) : 1;
     m_look.strike = cfg->value("strikethrough-offset").toDouble() * m_dpr;
     const bool report = cfg->value("title-report").toBool();
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_TITLE_REPORT, &report);
@@ -552,9 +554,10 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     auto flushBg = [&](int to) {
         if (bgRun.isValid() && to > bgFrom) {
             // Reach into the padding at the edges, as full-screen apps expect.
-            const bool reach = !bgIsCursor;
+            const bool reach = !bgIsCursor && m_look.reach;
             const int x0 = bgFrom == 0 && reach ? 0 : m_padX + bgFrom * cw, x1 = to == m_cols && reach ? int(width() * m_dpr) : m_padX + to * cw;
             const int y0 = y == 0 && reach ? 0 : top, y1 = y == m_rows - 1 && reach ? int(height() * m_dpr) : top + ch;
+            if (!bgIsCursor && m_look.cellOpacity < 1 && !m_opaque) bgRun.setAlphaF(float(m_look.cellOpacity));
             rect(row.back, x0, y0, x1 - x0, y1 - y0, bgRun);
         }
         bgFrom = to;

@@ -165,7 +165,7 @@ public:
     Q_INVOKABLE void adjustSelection(const QString &how);
     Q_INVOKABLE void startCopyMode();
     Q_INVOKABLE void setMark();
-    Q_INVOKABLE bool jumpMark(int step);
+    Q_INVOKABLE bool jumpMark(int step, bool notes = false);
     Q_INVOKABLE void pasteSlowly();
     Q_INVOKABLE QStringList completions() const; // how the word before the cursor went on elsewhere
     Q_INVOKABLE QString wordAtCursor() const;
@@ -454,7 +454,8 @@ private:
         double contrast = 1, faint = 0.5, cursorOpacity = 1;
         int cursorThickness = 0;
         bool textBlink = true, smartCursor = false;
-        double strike = 0;
+        double strike = 0, cellOpacity = 1;
+        bool reach = true;
         bool boldBright = false, guide = false, hideUnfocused = false, times = false, lineTimes = false;
         QColor bold, search, searchSelected, searchText, searchSelectedText, link, underline, guideColor;
         QList<Trigger> highlights;

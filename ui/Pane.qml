@@ -263,13 +263,15 @@ FocusScope {
         id: sizeNote
         property size seen: Qt.size(0, 0)
         property bool settled: false // the first size is not news
-        anchors.centerIn: parent
+        readonly property var place: pane.cfg.opts.resizeOverlayPosition.split("-")
+        x: place.includes("left") ? 16 : place.includes("right") ? parent.width - width - 16 : (parent.width - width) / 2
+        y: place[0] === "top" ? pane.head + 16 : place[0] === "bottom" ? parent.height - height - 16 : (parent.height - height) / 2
         visible: false
         width: sizeText.implicitWidth + 24; height: sizeText.implicitHeight + 12
         color: pane.cfg.background
         border { width: 1; color: pane.cfg.foreground }
         Text { id: sizeText; anchors.centerIn: parent; text: term.gridSize.width + " × " + term.gridSize.height; color: pane.cfg.foreground; font { family: pane.cfg.opts.fontFamily; pixelSize: 14 } }
-        Timer { id: sizeTimer; interval: 750; onTriggered: sizeNote.visible = false }
+        Timer { id: sizeTimer; interval: Math.max(50, pane.cfg.opts.resizeOverlayDuration); onTriggered: sizeNote.visible = false }
         Timer { interval: 800; running: true; onTriggered: sizeNote.settled = true }
         Connections {
             target: term

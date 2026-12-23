@@ -672,6 +672,8 @@ Rectangle {
                 Field { text: "Title"; key: "window-title"; prop: "windowTitle"; hint: "the tab's title" }
                 Choice { text: "Opens"; key: "window-state"; prop: "windowState"; values: ["normal", "maximized", "fullscreen"] }
                 Choice { text: "Show size while resizing"; key: "resize-overlay"; prop: "resizeOverlay"; values: ["always", "after-first", "never"] }
+                Choice { text: "Where it shows"; key: "resize-overlay-position"; prop: "resizeOverlayPosition"; values: ["center", "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"] }
+                Choice { text: "Edges take the color of"; key: "window-padding-color"; prop: "windowPaddingColor"; values: ["extend", "background"] }
                 Choice { text: "Scrollbar"; key: "scrollbar"; prop: "scrollbar"; values: ["auto", "always", "never"] }
                 Toggle { text: "Keep running without a window"; key: "keep-running"; prop: "keepRunning" }
                 Toggle { text: "Bring windows back at start"; key: "restore-session"; prop: "restoreSession" }
@@ -723,6 +725,7 @@ Rectangle {
                 Field { text: "Command took (s)"; key: "notify-after"; prop: "notifyAfter"; number: true }
                 Toggle { text: "Also tell me about the tab in view"; key: "notify-focused"; prop: "notifyFocused" }
                 Toggle { text: "Programs may notify"; key: "desktop-notifications"; prop: "desktopNotifications" }
+                Field { text: "Except those with"; key: "ignore-notifications"; prop: "ignoreNotifications"; hint: "a pattern, such as ^Build" }
                 Toggle { text: "Flash on bell"; key: "visual-bell"; prop: "visualBell" }
                 Toggle { text: "Ask for attention on bell"; key: "bell-attention"; prop: "bellAttention" }
                 Field { text: "Bell sound"; key: "bell-sound"; prop: "bellSound"; hint: "system, or a file" }

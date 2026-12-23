@@ -105,6 +105,10 @@ void TerminalView::installCallbacks()
         if (!self(u)->config()->value("desktop-notifications").toBool()) return;
         if ((self(u)->m_agent.hooked || self(u)->m_agent.reported) && self(u)->config()->value("ai-notify").toBool()) return; // we tell that ourselves
         const QString title = QString::fromUtf8(bytes(n->title)), body = QString::fromUtf8(bytes(n->body));
+        if (const QString no = self(u)->config()->value("ignore-notifications").toString(); !no.isEmpty()) {
+            const QRegularExpression re(no, QRegularExpression::CaseInsensitiveOption);
+            if (re.isValid() && (re.match(title).hasMatch() || re.match(body).hasMatch())) return;
+        }
         QMetaObject::invokeMethod(self(u), [t = self(u), title, body] { emit t->notification(title, body); }, Qt::QueuedConnection);
     });
     set(GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, +[](GhosttyTerminal, void *u, const GhosttyTerminalProgressReport *r) {

@@ -24,8 +24,11 @@ Window {
 
     width: Config.opts.windowWidth
     height: Config.opts.windowHeight
-    minimumWidth: 200
-    minimumHeight: 120
+    property size locked: Qt.size(0, 0) // the size it keeps
+    minimumWidth: locked.width || 200
+    minimumHeight: locked.height || 120
+    maximumWidth: locked.width || 16777215
+    maximumHeight: locked.height || 16777215
     property bool dropDown: false  // comes out of an edge of the screen
     visible: !dropDown
     onWidthChanged: App.touch()
@@ -41,7 +44,7 @@ Window {
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
-        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Tab used before this", "last_used_tab"], ["Keep the computer awake", "stay_awake"], ["Select what belongs together at the pointer", "smart_select"], ["Last tab", "last_tab"],
+        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Sessions and windows of tmux…", "tmux_sessions"], ["Switch between tabs as last used", "switch_tab"], ["Lock the size of the window", "lock_size"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Tab used before this", "last_used_tab"], ["Keep the computer awake", "stay_awake"], ["Select what belongs together at the pointer", "smart_select"], ["Last tab", "last_tab"],
         ["Rename tab", "rename_tab"], ["Color of tab…", "pick_tab_color"], ["Remove color of tab", "tab_color:"],
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
@@ -63,7 +66,7 @@ Window {
         ["Copy", "copy"], ["Paste", "paste"], ["Paste selection", "paste_selection"], ["Paste as one quoted word", "paste_escaped"],
         ["Paste slowly", "paste_slowly"], ["Edit, then paste", "paste_edited"], ["Paste as one line", "paste_as:line"], ["Paste with tabs as spaces", "paste_as:spaces"], ["Paste as plain characters", "paste_as:plain"],
         ["Paste as Base64", "paste_as:base64"], ["Paste, decoding Base64", "paste_as:decoded"], ["Paste a file as Base64…", "paste_file"],
-        ["Copy the last command", "copy_last_command"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
+        ["Copy the last command", "copy_last_command"], ["Copy the last command with its output", "copy_last_run"], ["Copy the last command and output as Markdown", "copy_last_run:markdown"], ["Next note", "next_note"], ["Previous note", "previous_note"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
         ["Copy with colors", "copy_as:styled"], ["Copy as HTML", "copy_as:html"], ["Copy with escape codes", "copy_as:codes"], ["Copy as one line", "copy_as:line"],
         ["Type a password…", "password"], ["Save a password…", "save_password"], ["Forget a password…", "forget_password"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Complete a word from the screen", "autocomplete"],
         ["Select with the keyboard", "copy_mode"], ["Write a command in a box", "composer"], ["Select all", "select_all"],
@@ -422,6 +425,7 @@ Window {
         search.hide()
         if (page && tabs.get(i).page !== page) before = page
         current = i
+        tabs.get(i).page.used = Date.now()
         const g = tabs.get(i).page.group
         if (g && folded.includes(g)) fold(g, false)
         if (tabs.get(i).page.tmux) tabs.get(i).page.tmux.run("select-window -t " + tabs.get(i).page.tmuxWindow)
@@ -456,6 +460,20 @@ Window {
         const name = cut < 0 ? spec : spec.slice(0, cut), arg = cut < 0 ? "" : spec.slice(cut + 1)
         const t = term
         switch (name) {
+        case "tmux_sessions": {
+            const tm = page.tmux || gates[0]
+            if (!tm) { toast.show("tmux is not attached. \"Open tmux with its windows as tabs\" does that"); break }
+            const show = l => {
+                tm.listed.disconnect(show)
+                const names = [...new Set(l.map(w => w.session))]
+                palette.choose("Sessions and windows of tmux", l.map(w => ({ title: w.session + "  " + w.index + "  " + w.name, hint: (w.panes > 1 ? w.panes + " panes" : "") + (w.here && w.active ? " here" : ""), run: () => tm.go(w.session, w.id) }))
+                    .concat([{ title: "New session…", hint: "", run: () => Qt.callLater(() => palette.type("Name of the new session", n => tm.newSession(n))) }])
+                    .concat(names.map(n => ({ title: "End session " + n, hint: l.filter(w => w.session === n).length + " windows", run: () => ask("End the session " + n + "?", "Everything that runs in it ends.", "End", () => tm.endSession(n)) }))))
+            }
+            tm.listed.connect(show)
+            tm.listAll()
+            break
+        }
         case "tmux_detach": { const tm = page.tmux || gates[0]; if (tm) tm.detach(); else toast.show("tmux is not attached"); break }
         case "tmux": newTab("", arg ? "tmux -CC new-session -A -s \"" + arg.replace(/["\\]/g, "") + "\"" : "tmux -CC new-session -A -s main"); break
         case "new_tab": if (page && page.tmux && !arg) page.tmux.run("new-window -c '#{pane_current_path}'"); else newTab(arg, !arg && t && Config.opts.sshSplits ? t.sshCommand() : ""); break
@@ -533,6 +551,16 @@ Window {
         case "new_script": palette.type("Name of the script", q => { const f = App.newScript(q); if (f) App.openFile(f) }); break
         case "scripts_folder": App.newScript("example"); App.openFolder(Config.path.replace(/[^/]*$/, "scripts")); break
         case "print": t.printPaper(arg || "screen"); break
+        case "copy_last_run": { // the command with what it printed
+            const r = t.lastRun()
+            if (!r.command) { toast.show("No command yet"); break }
+            const text = "$ " + r.command + "\n" + (r.output || "").replace(/\s+$/, "")
+            let fence = "```"
+            while (text.includes(fence)) fence += "`"
+            App.copyText(arg === "markdown" ? fence + "console\n" + text.replace(/\n$/, "") + "\n" + fence + "\n" : text)
+            toast.show("Copied " + r.command + " with its output")
+            break
+        }
         case "copy_last_command": { const c = t.lastRun(false).command; if (c) App.copyText(c); toast.show(c ? "Copied " + c : "No command yet"); break }
         case "show_as": { const s = t.pretty(arg); if (s) composer.show(s); else toast.show(t.selectedText() ? "The selection is not that" : "Select something first"); break }
         case "find_cursor": t.scrollToEdge(false); page.current.findCursor(); break
@@ -622,6 +650,8 @@ Window {
         case "copy_mode": t.startCopyMode(); break
         case "adjust_selection": t.adjustSelection(arg); break
         case "set_mark": t.setMark(); toast.show("Marked this line"); break
+        case "previous_note": if (!t.jumpMark(-1, true)) toast.show("No note above"); break
+        case "next_note": if (!t.jumpMark(1, true)) toast.show("No note below"); break
         case "previous_mark": if (!t.jumpMark(-1)) toast.show("No mark above"); break
         case "next_mark": if (!t.jumpMark(1)) toast.show("No mark below"); break
         case "paste_slowly": t.pasteSlowly(); break
@@ -635,6 +665,8 @@ Window {
         }
         case "search_all": searchAll(); break
         case "composer": composer.open ? composer.hide() : composer.show(); break
+        case "switch_tab": overview.step(arg === "back" ? -1 : 1); break
+        case "lock_size": locked = locked.width ? Qt.size(0, 0) : Qt.size(width, height); toast.show(locked.width ? "The window keeps its size" : "The window can change its size again"); break
         case "tab_overview": overview.open ? overview.hide() : overview.show(); break
         case "inspector": { const i = inspectorLazy.load(); i.visible = !i.visible; break }
         case "save_arrangement": if (arg) { App.saveArrangement(arg); toast.show("Saved the windows as " + arg) } else palette.choose("Name these windows, then press Enter", [], q => q.trim() ? [{ title: "Save as " + q.trim(), hint: "", run: () => perform("save_arrangement:" + q.trim()) }] : []); break

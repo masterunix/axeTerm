@@ -103,6 +103,9 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `keep-running` | `false` | Stay in the background without a window, ready for `--toggle` |
 | `window-padding-x` `window-padding-y` | `-1` | Sides, and top and bottom; -1 goes by `window-padding` |
 | `window-padding-balance` | `false` | Centers the text in what is left over |
+| `window-padding-color` | `extend` | The edge takes the color of the cells beside it; `background` leaves it alone |
+| `background-opacity-cells` | `false` | `background-opacity` also counts for cells that have a color of their own |
+| `resize-overlay-position` `resize-overlay-duration` | `center` `750` | Where the size shows while it changes (`top-left` … `bottom-right`), and for how many milliseconds |
 | `window-width` `window-height` `window-padding` | `1040` `660` `14` | |
 | `window-decoration` | `true` | |
 | `background-opacity` | `1` | |
@@ -164,6 +167,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `title-report` | `false` | Programs may read the title back; not safe with untrusted output |
 | `notify-focused` | `false` | Notify about the tab in view, too |
 | `desktop-notifications` | `true` | Let programs notify you |
+| `ignore-notifications` | | A pattern; what programs say that matches it is not shown |
 | `bell-sound` `bell-attention` | `true` | `system` or a sound file; mark the window as urgent |
 | `confirm-close` | `true` | Ask when something is still running |
 | `restore-session` | `true` | Bring windows back at the next start, see below |
@@ -315,7 +319,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
-`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
+`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
 **Mouse:** right-click a tab for its menu, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
@@ -337,6 +341,15 @@ sizes, the text in every pane and the marks beside the prompts. On Hyprland, sev
 
 What is needed for this is in `~/.local/state/axeterm/sessions`, in files only you can read. That includes the text on your screen. Set
 `restore-lines = 0` to keep the text out of it, or `restore-session = false` to remember nothing.
+
+## Switching tabs in the order you used them
+
+`switch_tab` goes to the tab used last. Hold the modifier to see all tabs live and press again for older ones; letting go chooses. For Ctrl+Tab:
+
+```
+keybind = ctrl+tab=switch_tab
+keybind = ctrl+shift+tab=switch_tab:back
+```
 
 ## A window that drops down
 

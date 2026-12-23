@@ -701,14 +701,14 @@ void TerminalView::setMark()
     damage(true);
 }
 
-bool TerminalView::jumpMark(int step)
+bool TerminalView::jumpMark(int step, bool notes)
 {
     GhosttyTerminalScrollbar bar{};
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
     qint64 best = -1;
     for (const Mark &m : m_marks) {
         GhosttyPointCoordinate at{};
-        if (!m.manual || ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
+        if (!m.manual || (notes && m.note.isEmpty()) || ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
         const qint64 y = at.y;
         if (step < 0 ? y < qint64(bar.offset) && y > best : y > qint64(bar.offset) && (best < 0 || y < best)) best = y;
     }

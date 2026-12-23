@@ -10,6 +10,7 @@ Item {
     function load() { if (!item) item = what.createObject(lazy); return item }
     function hide() {}
     function show(...how) { return load().show(...how) }
+    function step(by) { load().step(by) }
     function play(file) { load().play(file) }
     function ask(...how) { load().ask(...how) }
     function explain() { load().explain() }
