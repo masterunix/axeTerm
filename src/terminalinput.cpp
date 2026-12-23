@@ -368,6 +368,7 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
         m_selecting = true;
         m_pressCell = e->modifiers() || e->type() == QEvent::MouseButtonDblClick || m_hasSelection ? QPoint(-1, -1) : cellAt(e->position());
         gestureEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, e->position(), e->modifiers());
+        if (e->type() == QEvent::MouseButtonDblClick && config()->value("double-click").toString() == "smart") { const QPoint c = cellAt(e->position()); if (smartSelect(c.x(), c.y())) m_selecting = false; }
     } else if (e->button() == Qt::MiddleButton) {
         const QString what = config()->value("middle-click").toString();
         if (what == "selection") pasteSelection();
@@ -596,8 +597,19 @@ void TerminalView::copy()
 
 void TerminalView::put(const QString &text)
 {
-    QGuiApplication::clipboard()->setText(text);
-    emit copied(text);
+    QString t = text;
+    // "U+2500-U+257F=U+002D": characters that others should not get as they are
+    for (const QString &part : config()->value("clipboard-codepoint-map").toString().split(',', Qt::SkipEmptyParts)) {
+        const QString span = part.section('=', 0, 0).trimmed().toUpper().remove("U+"), to = part.section('=', 1).trimmed();
+        bool a = false, b = false, one = false;
+        const uint from = span.section('-', 0, 0).toUInt(&a, 16), last = span.section('-', -1).toUInt(&b, 16), code = to.startsWith("U+", Qt::CaseInsensitive) ? to.mid(2).toUInt(&one, 16) : 0;
+        if (!a || !b) continue;
+        QString out;
+        for (const uint c : t.toUcs4()) { const char32_t u = c, v = code; out += c < from || c > last ? QString::fromUcs4(&u, 1) : one ? QString::fromUcs4(&v, 1) : to; }
+        t = out;
+    }
+    QGuiApplication::clipboard()->setText(t);
+    emit copied(t);
 }
 
 // ---- copy mode: the keyboard moves the end of the selection ---------------------

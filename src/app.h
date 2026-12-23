@@ -83,6 +83,11 @@ public:
     Q_INVOKABLE void visited(const QString &dir);
     Q_INVOKABLE QStringList folders();
     Q_INVOKABLE QString notes() const;
+    Q_INVOKABLE QStringList history(const QString &kind) const;
+    Q_INVOKABLE void saveHistory(const QString &kind, const QStringList &entries);
+    Q_INVOKABLE QStringList pictures(const QString &path) const; // a picture, or those in a folder
+    Q_INVOKABLE void setAwake(bool on); // no sleep while this is on
+    Q_INVOKABLE bool awake() const { return m_awake; }
     Q_INVOKABLE QString newScript(const QString &title); // its file
     Q_INVOKABLE QVariantMap readRecording(const QString &file) const; // grid, events
     Q_INVOKABLE QVariantList windows() const { QVariantList l; for (const auto &w : m_windows) if (w && w != m_dropDown) l << QVariant::fromValue(w.data()); return l; }
@@ -117,6 +122,7 @@ private:
     QQuickWindow *front() const;
     QQmlComponent m_component, m_pane;
     QObject *m_webProfile = nullptr;
+    class QProcess *m_awake = nullptr;
     QStringList m_folders;
     QTimer m_foldersTimer;
     QList<QPointer<QQuickWindow>> m_windows;

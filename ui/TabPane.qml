@@ -10,6 +10,7 @@ Pane {
     current: page ? page.current === p : false
     alone: page ? page.panes.length < 2 || page.zoomed !== null : true
     broadcasting: page ? page.broadcast || hears || (host ? host.broadcastAll : false) : false
+    untitled: page ? page.tmux !== null || page.floats.some(f => f.pane === p) : false
     opaque: page ? page.opaque : false
     soft: page ? page.soft : false
     res: page ? page.res : 1

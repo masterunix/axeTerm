@@ -25,6 +25,9 @@ FocusScope {
     signal activated()
     readonly property var cfg: term.config || Config // that of its profile
     onRulesChanged: term.ruleProfile = rules.profile ?? ""
+    property bool untitled: false  // it has a frame with a title of its own, or tmux counts its lines
+    readonly property int head: cfg.opts.paneTitles && !alone && !untitled ? 20 : 0
+    readonly property real room: Math.max(1, height - head)
     property bool alertWhenDone: false
     property bool hears: false     // typing goes to all that do
     function findCursor() { ring.restart() }
@@ -51,7 +54,15 @@ FocusScope {
             Image {
                 id: picture
                 readonly property string fit: pane.cfg.opts.backgroundImageFit
-                readonly property string path: pane.cfg.opts.backgroundImage
+                readonly property var all: App.pictures(pane.cfg.opts.backgroundImage)
+                property int turn: 0
+                readonly property string path: all.length ? all[turn % all.length] : ""
+                Timer {
+                    readonly property int every: Math.max(5, pane.cfg.opts.backgroundImageInterval) * 1000
+                    interval: every; repeat: true; running: picture.all.length > 1 && pane.visible
+                    triggeredOnStart: true
+                    onTriggered: picture.turn = Math.floor(Date.now() / every) // the same one in every pane
+                }
                 anchors.fill: parent
                 asynchronous: true
                 source: path === "" ? "" : "file://" + (path.startsWith("~/") ? App.homePath() + path.slice(1) : path).split("/").map(encodeURIComponent).join("/")
@@ -85,8 +96,9 @@ FocusScope {
         readonly property bool enlarged: pixel || (pane.soft && pane.res !== 1)
         readonly property real zx: pixelZoom * (pixel ? pane.cfg.opts.fontWidth : 1)
         width: enlarged ? Math.max(1, Math.floor(pane.width / zx)) : pane.width
-        height: enlarged ? Math.max(1, Math.floor(pane.height / pixelZoom)) : pane.height
-        transform: Scale { xScale: term.width > 0 ? pane.width / term.width : 1; yScale: term.height > 0 ? pane.height / term.height : 1 }
+        y: pane.head
+        height: enlarged ? Math.max(1, Math.floor(pane.room / pixelZoom)) : pane.room
+        transform: Scale { xScale: term.width > 0 ? pane.width / term.width : 1; yScale: term.height > 0 ? pane.room / term.height : 1 }
         layer.enabled: enlarged
         layer.smooth: true
         layer.textureSize: Qt.size(term.width * Math.floor(term.pixelZoom), term.height * Math.floor(term.pixelZoom))
@@ -152,6 +164,34 @@ FocusScope {
         }
     }
 
+    Rectangle { // title of a split
+        visible: pane.head > 0
+        width: parent.width; height: pane.head
+        color: pane.current ? Qt.tint(pane.cfg.background, Qt.alpha(pane.cfg.foreground, 0.22)) : pane.cfg.background
+        Text {
+            x: 8; width: parent.width - 16; anchors.verticalCenter: parent.verticalCenter
+            text: term.title; textFormat: Text.PlainText; elide: Text.ElideMiddle
+            color: pane.cfg.foreground; opacity: pane.current ? 1 : 0.6
+            font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
+        }
+        Rectangle { y: parent.height - 1; width: parent.width; height: 1; color: pane.cfg.foreground; opacity: 0.3 }
+        MouseArea { anchors.fill: parent; onClicked: pane.forceActiveFocus() }
+    }
+    Rectangle { // the command whose output this is
+        visible: term.stickyCommand !== "" && term.scrollPosition + term.scrollSize < 0.9999
+        y: pane.head
+        width: parent.width; height: 22
+        color: Qt.tint(pane.cfg.background, Qt.alpha(pane.cfg.foreground, 0.12))
+        Text {
+            x: 10; width: parent.width - 30; anchors.verticalCenter: parent.verticalCenter
+            text: "> " + term.stickyCommand; textFormat: Text.PlainText; elide: Text.ElideRight
+            color: pane.cfg.foreground
+            font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
+        }
+        Rectangle { y: parent.height - 1; width: parent.width; height: 1; color: pane.cfg.foreground; opacity: 0.35 }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: term.showSticky() }
+    }
+
     Item { // scrollbar
         id: bar
         readonly property bool scrolled: term.scrollPosition + term.scrollSize < 0.9999
@@ -189,7 +229,7 @@ FocusScope {
     Rectangle { // where the cursor is
         id: target
         readonly property real cx: (term.cursorRect.x + term.cursorRect.width / 2) * term.zx
-        readonly property real cy: (term.cursorRect.y + term.cursorRect.height / 2) * term.pixelZoom
+        readonly property real cy: term.y + (term.cursorRect.y + term.cursorRect.height / 2) * term.pixelZoom
         property real far: 0
         visible: ring.running
         width: 30 + far * Math.max(pane.width, pane.height); height: width; radius: width / 2
@@ -204,7 +244,7 @@ FocusScope {
     }
     Rectangle { // text being composed by an input method
         visible: term.preedit !== ""
-        x: term.cursorRect.x * term.zx; y: term.cursorRect.y * term.pixelZoom
+        x: term.cursorRect.x * term.zx; y: term.y + term.cursorRect.y * term.pixelZoom
         width: pre.implicitWidth; height: term.cursorRect.height * term.pixelZoom
         color: pane.cfg.background
         Text {

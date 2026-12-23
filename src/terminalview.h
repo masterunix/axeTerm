@@ -42,6 +42,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(bool readOnly MEMBER m_readOnly NOTIFY flagsChanged)
     Q_PROPERTY(bool mouseReporting MEMBER m_mouseReporting NOTIFY flagsChanged)
     Q_PROPERTY(bool copyMode MEMBER m_copyMode NOTIFY flagsChanged)
+    Q_PROPERTY(QString stickyCommand READ stickyCommand NOTIFY stickyChanged) // whose output the top of the view is in
     Q_PROPERTY(bool logging READ logging NOTIFY flagsChanged)
     Q_PROPERTY(bool coprocess READ coprocess NOTIFY flagsChanged)
     Q_PROPERTY(bool bare READ bare WRITE setBare NOTIFY flagsChanged) // leaves its background to what is behind
@@ -176,6 +177,10 @@ public:
     Q_INVOKABLE bool copyAs(const QString &how);     // styled, html, codes, line, base64
     Q_INVOKABLE QString pasteAs(const QString &how, const QString &file = {}); // line, spaces, base64, decoded, plain, file; what went wrong
     Q_INVOKABLE void restart();
+    QString stickyCommand() const { return m_sticky; }
+    Q_INVOKABLE void showSticky() { if (m_stickyRow >= 0) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, m_stickyRow); }
+    Q_INVOKABLE bool smartSelect(int column, int row);
+    Q_INVOKABLE bool smartSelectAtMouse() { if (m_lastMouse.isNull()) return false; const QPoint c = cellAt(m_lastMouse); return smartSelect(c.x(), c.y()); }
     // What programs switch: { name, on }
     Q_INVOKABLE QVariantList modes() const;
     Q_INVOKABLE void setMode(const QString &name, bool on);
@@ -235,6 +240,8 @@ signals:
     void jobsListed(const QVariantList &jobs);
     void pageWanted(const QString &url);
     void passwordDoubtful(const QString &name);
+    void secretWanted();
+    void stickyChanged();
     void contextMenuRequested(double x, double y);
     void pasteNeedsConfirmation(const QString &text);
     void notification(const QString &title, const QString &body);
@@ -266,7 +273,7 @@ private:
     struct Row { QList<Vertex> back, front; bool blinks = false; };
     struct Placement { quint32 image; int layer, z; QRectF target, source; };
     struct Image { quint64 generation = 0; QImage pixels; };
-    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note; };
+    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; };
     struct Frame { qint64 at; QSize grid; QByteArray packed; };
     struct Span { int row, x0, x1; bool current; };
 
@@ -288,6 +295,9 @@ private:
     void tellCoprocess(const char *data, size_t len);
     void remember();
     void stampTime();
+    void lookForSticky();
+    void writeLog(const char *data, size_t len);
+    void archive() const;
     QStringList scpOptions() const;
     void copyFiles(const QStringList &args, const QString &before, const QString &after, const QString &failed);
     void watchOutput(const char *data, size_t len);
@@ -403,6 +413,12 @@ private:
     class QProcess *m_co = nullptr;
     QSet<int> m_jobs;                // as last listed
     bool m_listing = false;
+    QString m_sticky;
+    qint64 m_stickyRow = -1;
+    bool m_secret = false;
+    QByteArray m_logLine;
+    QStringDecoder m_logText{QStringDecoder::Utf8};
+    QElapsedTimer m_logClock;
     int m_run = 0;                   // counts restarts
     std::deque<Frame> m_frames;
     qsizetype m_framesSize = 0;

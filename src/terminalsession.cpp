@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -364,7 +365,7 @@ void TerminalView::inlineImage(const QByteArray &args, const QByteArray &base64)
 void TerminalView::vt(const char *data, size_t len)
 {
     const auto *p = reinterpret_cast<const uint8_t *>(data);
-    if (m_log.isOpen()) { m_log.write(data, qint64(len)); m_log.flush(); } // a log is for when things go wrong
+    if (m_log.isOpen()) writeLog(data, len); // a log is for when things go wrong
     if (!config()->triggers().isEmpty()) watchOutput(data, len);
     // Prompt marks have to be handled with the cursor exactly where the shell
     // put it, so only chunks that contain one are fed step by step.
@@ -416,8 +417,12 @@ QString TerminalView::openLog(const QString &wanted)
     QDir().mkpath(dir);
     static int count = 0; // several panes may start in the same second
     m_log.setFileName(dir + "/axeterm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-")
-                      + QString::number(QCoreApplication::applicationPid()) + '-' + QString::number(++count) + ".log");
+                      + QString::number(QCoreApplication::applicationPid()) + '-' + QString::number(++count) + (config()->value("log-format").toString() == "asciinema" ? ".cast" : ".log"));
     if (!m_log.open(QIODevice::WriteOnly | QIODevice::Append)) return {};
+    m_logLine.clear();
+    m_logText.resetState();
+    m_logClock.start();
+    if (m_log.fileName().endsWith(".cast")) m_log.write(QJsonDocument(QJsonObject{{"version", 2}, {"width", m_cols}, {"height", m_rows}, {"timestamp", QDateTime::currentSecsSinceEpoch()}}).toJson(QJsonDocument::Compact) + '\n');
     m_log.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // it may well contain secrets
     emit flagsChanged();
     return m_log.fileName();
@@ -508,7 +513,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         if (!m_lastCommand.isEmpty())
             QMetaObject::invokeMethod(this, [this, command = m_lastCommand] { emit commandStarted(command); }, Qt::QueuedConnection);
         m_commandTimer.start();
-        if (!m_marks.empty()) m_marks.back().at = QDateTime::currentMSecsSinceEpoch();
+        if (!m_marks.empty()) { m_marks.back().at = QDateTime::currentMSecsSinceEpoch(); m_marks.back().command = m_lastCommand; }
         break;
     case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: {
         if (!was) break; // an empty line at the prompt
@@ -543,13 +548,14 @@ void TerminalView::childExited(int code)
         damage();
         return;
     }
-    if (m_hold || config()->value("wait-after-command").toBool()) {
+    if (m_hold || config()->value("wait-after-command").toBool() || config()->value("after-exit").toString() == "keep") {
         const QByteArray msg = "\r\n\x1b[0;2m[finished with code " + QByteArray::number(code) + " - press any key to close]\x1b[0m";
         vt(msg.constData(), size_t(msg.size()));
         m_waitKey = true;
         damage();
         return;
     }
+    if (config()->value("after-exit").toString() == "restart" && m_age.elapsed() > 1500) { restart(); return; }
     emit finished(code);
 }
 
@@ -588,6 +594,7 @@ bool TerminalView::mode(GhosttyMode m) const
 
 void TerminalView::updateMeta()
 {
+    if (const bool now = config()->value("offer-passwords").toBool() && asksForSecret(); now != m_secret) { m_secret = now; if (now) emit secretWanted(); }
     m_metaDirty = false;
     GhosttyString s{};
     const QString oldTitle = title();

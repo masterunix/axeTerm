@@ -1345,6 +1345,122 @@ for line in sys.stdin:
         QVERIFY(QFileInfo(made).size() > 50);
         QFile::remove(made);
     }
+    void commandStaysInSight()
+    {
+        QVERIFY(term()->stickyCommand().isEmpty());
+        print("\x1b]133;A\x07$ \x1b]133;B\x07seq 200\r\n\x1b]133;C\x07");
+        for (int i = 0; i < 200; ++i) print(QByteArray::number(i) + "\r\n");
+        print("\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        term()->scrollPages(-1);
+        QTRY_COMPARE(term()->stickyCommand(), QString("seq 200"));
+        term()->showSticky();
+        QTRY_VERIFY(term()->visibleRows().value(0).contains("seq 200"));
+        QTRY_VERIFY(term()->stickyCommand().isEmpty()); // it is there itself
+        term()->scrollLines(20);
+        QTRY_COMPARE(term()->stickyCommand(), QString("seq 200"));
+        set("sticky-command", false);
+        term()->scrollLines(3);
+        QTRY_VERIFY(term()->stickyCommand().isEmpty());
+        m_cfg->unset("sticky-command");
+    }
+    void doubleClickKnowsMore()
+    {
+        print("go https://a.example/x?y=1, mail me@some.host or ~/dir/file.txt:12 \"two words\" ID-77/8\r\n");
+        const QString row = term()->visibleRows().value(0);
+        auto at = [&](const char *what) { return term()->smartSelect(int(row.indexOf(what)) + 1, 0) ? term()->selectedText() : QString("nothing"); };
+        QTRY_VERIFY(!term()->visibleRows().value(0).isEmpty());
+        QCOMPARE(at("a.example"), QString("https://a.example/x?y=1"));
+        QCOMPARE(at("some.host"), QString("me@some.host"));
+        QCOMPARE(at("file.txt"), QString("~/dir/file.txt:12"));
+        QCOMPARE(at("words"), QString("two words"));
+        QCOMPARE(at("go "), QString("nothing"));
+        QFile f(m_cfg->path());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray before = f.readAll();
+        f.close();
+        QCOMPARE(m_cfg->addLine("smart-select", "ID-\\d+"), QString());
+        QVERIFY(!m_cfg->addLine("smart-select", "(").isEmpty());
+        QCOMPARE(at("ID-77"), QString("ID-77"));
+        QCOMPARE(m_cfg->addLine("palette-entry", "Say hello=text:hello"), QString());
+        act("command_palette");
+        type("Say hello");
+        QCOMPARE(offered().value(0), QString("Say hello"));
+        js("palette.hide()");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(before);
+        f.close();
+        m_cfg->reload();
+    }
+    void logsInOtherFormats()
+    {
+        const QString dir = m_dir.filePath("logs");
+        auto last = [&] { QFile f(QDir(dir).entryInfoList(QDir::Files, QDir::Time).value(0).filePath()); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        set("log-directory", dir);
+        set("log-format", "plain");
+        act("new_tab");
+        print("\x1b[31mred\x1b[0m\r\nold\rnew\r\n");
+        QCOMPARE(last(), QByteArray("red\nnew\n"));
+        QDir(dir).removeRecursively();
+        set("log-format", "asciinema");
+        act("new_tab");
+        print("caf\xc3");
+        print("\xa9");
+        QVERIFY2(last().contains("\"version\":2") && last().contains("\"caf\"") && last().contains("\"\xc3\xa9\""), last().constData());
+        m_cfg->unset("log-directory");
+        m_cfg->unset("log-format");
+        QDir(dir).removeRecursively();
+        set("archive-directory", dir);
+        print("\r\nkeep me\r\n");
+        js("shut(page)");
+        QTRY_VERIFY(last().contains("keep me"));
+        m_cfg->unset("archive-directory");
+    }
+    void historyAndSmallThings()
+    {
+        set("save-history", true);
+        QGuiApplication::clipboard()->clear();
+        print("take\r\n");
+        set("clipboard-codepoint-map", "U+0061=U+0062, U+006B=[k]");
+        term()->selectAll();
+        term()->copy();
+        QTRY_COMPARE(QGuiApplication::clipboard()->text().trimmed(), QString("tb[k]e"));
+        QVERIFY(m_app->history("clips").value(0).contains("tb[k]e"));
+        QCOMPARE(QFile::permissions(m_dir.filePath("axeterm/clips.json")) & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        m_cfg->unset("clipboard-codepoint-map");
+        m_cfg->unset("save-history");
+        term()->clearSelection();
+
+        set("pane-titles", true);
+        const double alone = term()->height();
+        act("split_right");
+        QTRY_COMPARE(term()->height(), alone - 20);
+        QCOMPARE(term()->y(), 20.0);
+        const QString second = term()->paneId();
+        act("goto_pane:1");
+        QVERIFY(term()->paneId() != second);
+        act("goto_pane:2");
+        QCOMPARE(term()->paneId(), second);
+        m_cfg->unset("pane-titles");
+
+        act("new_tab");
+        act("new_tab");
+        act("goto_tab:1");
+        act("last_used_tab");
+        QCOMPARE(current(), 2);
+        act("last_used_tab");
+        QCOMPARE(current(), 0);
+
+        QDir().mkpath(m_dir.filePath("pics"));
+        for (const char *n : {"b.png", "a.jpg", "no.txt"}) script(QString("pics/") + n, "x");
+        QCOMPARE(m_app->pictures(m_dir.filePath("pics")).size(), 2);
+        QCOMPARE(m_app->pictures("/one.png"), QStringList{"/one.png"});
+        set("after-exit", "restart");
+        js("newTab('', 'sh -c \"echo round; sleep 1.7\"')");
+        const int n = tabs();
+        QTRY_VERIFY_WITH_TIMEOUT(term()->screenText().count("round") >= 2, 6000);
+        QCOMPARE(tabs(), n);
+        m_cfg->unset("after-exit");
+    }
     void toolbeltHelps()
     {
         ghosttyFolder("/usr/lib");

@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QMimeData>
 #include <QProcess>
 #include <QSaveFile>
@@ -276,6 +277,53 @@ QString App::newScript(const QString &title)
     return f.fileName();
 }
 
+// "commands" or "clips": the latest first, texts of several lines included.
+QStringList App::history(const QString &kind) const
+{
+    QFile f(QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json");
+    QStringList l;
+    if (f.open(QIODevice::ReadOnly)) for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).array()) l << v.toString();
+    return l;
+}
+
+void App::saveHistory(const QString &kind, const QStringList &l)
+{
+    const QString file = QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json";
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    QSaveFile f(file);
+    if (!f.open(QIODevice::WriteOnly)) return;
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    f.write(QJsonDocument(QJsonArray::fromStringList(l)).toJson(QJsonDocument::Compact));
+    f.commit();
+}
+
+QStringList App::pictures(const QString &path) const
+{
+    QString p = path;
+    if (p.startsWith("~/")) p.replace(0, 1, QDir::homePath());
+    if (!QFileInfo(p).isDir()) return {p};
+    QStringList l;
+    for (const QFileInfo &i : QDir(p).entryInfoList({"*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.bmp"}, QDir::Files, QDir::Name)) l << i.absoluteFilePath();
+    return l;
+}
+
+void App::setAwake(bool on)
+{
+    if (on == awake()) return;
+    if (!on) { m_awake->disconnect(this); m_awake->kill(); m_awake->deleteLater(); m_awake = nullptr; return; }
+    // Ends with us, however we end.
+    const QStringList wait{"/bin/sh", "-c", QString("while kill -0 %1 2>/dev/null; do sleep 5; done").arg(QCoreApplication::applicationPid())};
+    m_awake = new QProcess(this);
+    auto gone = [this, p = m_awake] { p->deleteLater(); if (m_awake == p) m_awake = nullptr; };
+    connect(m_awake, &QProcess::finished, this, gone);
+#ifdef Q_OS_MACOS
+    m_awake->start("caffeinate", QStringList{"-di"} + wait);
+#else
+    m_awake->start("systemd-inhibit", QStringList{"--what=idle:sleep", "--who=axeTerm", "--why=You asked for it"} + wait);
+#endif
+    if (!m_awake->waitForStarted(1000)) gone();
+}
+
 QString App::notes() const
 {
     QFile f(QFileInfo(sessionFile()).absolutePath() + "/notes.txt");
@@ -409,6 +457,105 @@ void TerminalView::showFrame(const QByteArray &data)
     vt("\x1b[H", 3);
     vt(data.constData(), size_t(data.size()));
     damage(true);
+}
+
+// ---- whose output is this -----------------------------------------------------------
+
+void TerminalView::lookForSticky()
+{
+    QString command;
+    qint64 row = -1;
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    if (screen == GHOSTTY_TERMINAL_SCREEN_PRIMARY && config()->value("sticky-command").toBool()) {
+        GhosttyTerminalScrollbar bar{};
+        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+        for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
+            GhosttyPointCoordinate at{};
+            if (it->manual || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS || qint64(at.y) >= qint64(bar.offset)) continue;
+            // Prompts of several lines begin above the command.
+            if (!it->command.isEmpty() && qint64(bar.offset) - qint64(at.y) > 1) { command = it->command.simplified(); row = at.y; }
+            break;
+        }
+    }
+    m_stickyRow = row;
+    if (command != m_sticky) { m_sticky = command; QMetaObject::invokeMethod(this, &TerminalView::stickyChanged, Qt::QueuedConnection); }
+}
+
+// ---- double-clicking what belongs together --------------------------------------------
+
+bool TerminalView::smartSelect(int column, int row)
+{
+    auto wraps = [&](int y) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+        pt.value.coordinate = {0, uint32_t(y)};
+        GhosttyGridRef r{};
+        GhosttyRow line = 0;
+        bool w = false;
+        return y >= 0 && y < m_rows && ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_row(&r, &line) == GHOSTTY_SUCCESS
+            && ghostty_row_get(line, GHOSTTY_ROW_DATA_WRAP, &w) == GHOSTTY_SUCCESS && w;
+    };
+    int first = row, last = row;
+    while (wraps(first - 1)) --first;
+    while (last < m_rows - 1 && wraps(last)) ++last;
+    QString text;
+    for (int y = first; y <= last; ++y) text += rowText(y);
+    const int at = (row - first) * m_cols + column;
+    static const QStringList known = {
+        R"([a-z][a-z0-9+.-]*://[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}])", R"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)",
+        R"((?:~|\.{1,2})?/?[\w.+@%-]+(?:/[\w.+@%-]+)+/?(?::\d+)*)", R"((?<=")[^"]+(?="))", R"((?<=')[^']+(?='))", R"((?<=`)[^`]+(?=`))"};
+    for (const QString &rule : config()->list("smart-select") + known) {
+        for (auto it = QRegularExpression(rule).globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            const int from = int(m.capturedStart()), to = int(m.capturedEnd()) - 1;
+            if (to < from || at < from || at > to) continue;
+            GhosttySelection s{};
+            GhosttyPoint a{}, b{};
+            a.tag = b.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+            a.value.coordinate = {uint16_t(from % m_cols), uint32_t(first + from / m_cols)};
+            b.value.coordinate = {uint16_t(to % m_cols), uint32_t(first + to / m_cols)};
+            if (ghostty_terminal_grid_ref(m_term, a, &s.start) != GHOSTTY_SUCCESS || ghostty_terminal_grid_ref(m_term, b, &s.end) != GHOSTTY_SUCCESS) return false;
+            setSelection(&s);
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- logs -----------------------------------------------------------------------------
+
+void TerminalView::writeLog(const char *data, size_t len)
+{
+    const QString how = m_log.fileName().endsWith(".cast") ? "asciinema" : config()->value("log-format").toString();
+    if (how == "asciinema") {
+        const QString text = m_logText(QByteArrayView(data, qsizetype(len)));
+        if (!text.isEmpty()) m_log.write(QJsonDocument(QJsonArray{double(m_logClock.elapsed()) / 1000, "o", text}).toJson(QJsonDocument::Compact) + '\n');
+    } else if (how == "plain") {
+        static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]");
+        m_logLine.append(data, qsizetype(len));
+        for (qsizetype nl; (nl = m_logLine.indexOf('\n')) >= 0; m_logLine.remove(0, nl + 1)) {
+            QString line = QString::fromUtf8(m_logLine.first(nl)).remove(codes);
+            while (line.endsWith('\r')) line.chop(1);
+            m_log.write(line.section('\r', -1).toUtf8() + '\n'); // what was painted over is gone
+        }
+        if (m_logLine.size() > (1 << 20)) m_logLine.clear();
+    } else m_log.write(data, qint64(len));
+    m_log.flush(); // a log is for when things go wrong
+}
+
+void TerminalView::archive() const
+{
+    QString dir = Config::instance() ? config()->value("archive-directory").toString() : QString();
+    if (dir.isEmpty() || !m_tmuxPane.isEmpty() || !m_term) return;
+    const QString text = screenText().trimmed();
+    if (text.isEmpty()) return;
+    if (dir.startsWith('~')) dir.replace(0, 1, QDir::homePath());
+    QDir().mkpath(dir);
+    QFile f(dir + "/axeTerm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz") + '-' + m_id.right(4) + ".txt");
+    if (!f.open(QIODevice::WriteOnly)) return;
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    f.write(text.toUtf8() + '\n');
 }
 
 // ---- a time for every line ----------------------------------------------------------

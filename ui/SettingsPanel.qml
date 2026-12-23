@@ -652,6 +652,7 @@ Rectangle {
                 Note { text: "Large, faint text in the corner of every pane. {title} {folder} {path} {process} {host} {user} and {size} are filled in; the same goes for the window title." }
 
                 Heading { text: "Splits" }
+                Toggle { text: "Title on every split"; key: "pane-titles"; prop: "paneTitles" }
                 Toggle { text: "Focus follows the mouse"; key: "focus-follows-mouse"; prop: "focusFollowsMouse" }
                 Toggle { text: "Border around the active pane"; key: "active-pane-border"; prop: "activePaneBorder" }
                 Toggle { text: "Splitting keeps a pane zoomed"; key: "split-preserve-zoom"; prop: "splitPreserveZoom" }
@@ -694,6 +695,9 @@ Rectangle {
                 Toggle { text: "Time and duration of commands"; key: "command-times"; prop: "commandTimes" }
                 Toggle { text: "Colors on tabs: works, waits, done, failed"; key: "tab-status-colors"; prop: "tabStatusColors" }
                 Toggle { text: "Toolbelt at the side"; key: "toolbelt"; prop: "toolbelt" }
+                Toggle { text: "Command stays at the top while you scroll its output"; key: "sticky-command"; prop: "stickyCommand" }
+                Toggle { text: "Remember commands and copied texts"; key: "save-history"; prop: "saveHistory" }
+                Toggle { text: "Offer saved passwords when one is asked for"; key: "offer-passwords"; prop: "offerPasswords" }
                 Toggle { text: "Time of every line"; key: "line-times"; prop: "lineTimes" }
 
                 Heading { text: "Servers" }
@@ -724,6 +728,8 @@ Rectangle {
                 Note { text: "You are told when a command this long ends out of sight; 0 is never. Changes to the shell apply to new tabs." }
 
                 Heading { text: "Logs and more" }
+                Choice { text: "Logs are"; key: "log-format"; prop: "logFormat"; values: ["raw", "plain", "asciinema"] }
+                Field { text: "Keep the text of closed panes in"; key: "archive-directory"; prop: "archiveDirectory"; hint: "off" }
                 Field { text: "Log every pane to"; key: "log-directory"; prop: "logDirectory"; hint: "off" }
                 Field { text: "Type when idle"; key: "idle-text"; prop: "idleText"; hint: "nothing" }
                 Field { text: "Idle after (s)"; key: "idle-after"; prop: "idleAfter"; number: true }
@@ -736,6 +742,7 @@ Rectangle {
                 width: parent.width
                 visible: panel.query !== "" || panel.section === 4
                 Heading { text: "Selecting"; topPadding: 4 }
+                Choice { text: "Double-click takes"; key: "double-click"; prop: "doubleClick"; values: ["word", "smart"] }
                 Toggle { text: "Copy on select"; key: "copy-on-select"; prop: "copyOnSelect" }
                 Toggle { text: "Leave out spaces at line ends"; key: "copy-trim"; prop: "copyTrim" }
                 Toggle { text: "Typing ends the selection"; key: "selection-clear-on-typing"; prop: "selectionClearOnTyping" }

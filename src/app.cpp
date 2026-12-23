@@ -512,20 +512,21 @@ void App::copyText(const QString &text) { QGuiApplication::clipboard()->setText(
 
 void App::playBell(const QString &sound)
 {
-    if (sound.isEmpty() || (m_lastBell.isValid() && m_lastBell.elapsed() < 250)) return;
+    const double loud = qBound(0.0, Config::instance()->value("bell-volume").toDouble(), 1.0);
+    if (loud <= 0 || sound.isEmpty() || (m_lastBell.isValid() && m_lastBell.elapsed() < 250)) return;
     m_lastBell.start();
     QString file = sound;
     if (file.startsWith("~/")) file.replace(0, 1, QDir::homePath());
 #ifdef Q_OS_MACOS
-    QProcess::startDetached("/usr/bin/afplay", {sound == "system" ? QStringLiteral("/System/Library/Sounds/Tink.aiff") : file});
+    QProcess::startDetached("/usr/bin/afplay", {"-v", QString::number(loud), sound == "system" ? QStringLiteral("/System/Library/Sounds/Tink.aiff") : file});
 #else
     if (sound == "system") {
         const QString exe = QStandardPaths::findExecutable("canberra-gtk-play");
-        if (!exe.isEmpty()) { QProcess::startDetached(exe, {"-i", "bell"}); return; }
+        if (!exe.isEmpty() && loud >= 1) { QProcess::startDetached(exe, {"-i", "bell"}); return; }
         file = "/usr/share/sounds/freedesktop/stereo/bell.oga";
     }
     for (const char *player : {"pw-play", "paplay"})
-        if (const QString exe = QStandardPaths::findExecutable(player); !exe.isEmpty()) { QProcess::startDetached(exe, {file}); return; }
+        if (const QString exe = QStandardPaths::findExecutable(player); !exe.isEmpty()) { QProcess::startDetached(exe, {player[1] == 'w' ? "--volume=" + QString::number(loud) : "--volume=" + QString::number(int(loud * 65536)), file}); return; }
 #endif
 }
 

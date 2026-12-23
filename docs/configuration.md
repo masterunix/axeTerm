@@ -125,6 +125,19 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `toolbelt` | `false` | A panel at the side. `toolbelt-items` says what is in it: `notes folders commands jobs caught snippets marks`; `toolbelt-width` how wide |
 | `tab-status-colors` | `true` | A stripe on each tab: blue works, yellow waits for you, green is done, red failed |
 | `triggers` | `true` | `false` turns all of them off |
+| `sticky-command` | `true` | While you scroll through the output of a command, the command stays at the top. A click goes to it |
+| `pane-titles` | `false` | A title on every split |
+| `double-click` | `word` | `smart` takes whole links, paths, mail addresses and quoted text. `smart-select = <regex>` adds your own, repeatable |
+| `log-format` | `raw` | What is logged: `plain` without colors, `asciinema` to play it again |
+| `archive-directory` | | Keeps the text of every pane there when it closes |
+| `after-exit` | `close` | When the shell ends: `keep` the pane, or `restart` |
+| `save-history` | `false` | Remembers commands and copied texts, in files only you can read |
+| `offer-passwords` | `false` | Opens your saved passwords when a program asks for one |
+| `unfocused-window-dim` | `0` | How far windows in the background step back, up to 0.9 |
+| `background-image-interval` | `300` | Seconds for each picture, when `background-image` is a folder |
+| `clipboard-codepoint-map` | | Changes characters when copying: `U+2500-U+257F=U+002D` |
+| `bell-volume` | `1` | |
+| `palette-entry` | | `palette-entry = Deploy=text:make deploy\r`, repeatable: your own lines in the command palette |
 | `line-times` | `false` | When each line was printed, at the right edge |
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
@@ -299,7 +312,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
 `toggle_hears`, `tab_to_new_window`, `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
-`find_cursor`, `show_selection`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
+`find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 

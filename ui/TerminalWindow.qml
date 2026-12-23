@@ -32,7 +32,7 @@ Window {
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
-        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Last tab", "last_tab"],
+        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Tab used before this", "last_used_tab"], ["Keep the computer awake", "stay_awake"], ["Select what belongs together at the pointer", "smart_select"], ["Last tab", "last_tab"],
         ["Rename tab", "rename_tab"], ["Color of tab…", "pick_tab_color"], ["Remove color of tab", "tab_color:"],
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
@@ -105,6 +105,7 @@ Window {
         }
         folded = folded.concat([name])
     }
+    property var before: null      // the tab used last
     property bool broadcastAll: false
     property var buried: []        // hidden, and running
     property var caught: []        // what "capture" triggers found: { text, pane }
@@ -169,6 +170,7 @@ Window {
     property real clearness: 1     // the opacity to return to
 
     Component.onCompleted: {
+        if (Config.opts.saveHistory) { clips = App.history("clips"); commands = App.history("commands") }
         if (Config.opts.windowState === "maximized") showMaximized()
         else if (Config.opts.windowState === "fullscreen") showFullScreen()
         if (restoreState && restoreState.page) { addPage().receive(restoreState.page); selectTab(0) }
@@ -243,6 +245,7 @@ Window {
         if (pane.unwire) pane.unwire()
         pane.unwire = () => { for (const [signal, f] of held) signal.disconnect(f); pane.unwire = null }
         on(t.captured, line => win.caught = [{ text: line, pane: pane }].concat(win.caught).slice(0, 500))
+        on(t.secretWanted, () => { if (p === win.page && pane === p.current && !palette.open && App.passwords().length) win.perform("password") })
         on(t.pageWanted, url => p.openUrl(url))
         on(t.passwordDoubtful, name => ask("Type the password " + name + " here?", "Nothing here seems to ask for one, so it may show on the screen.", "Type it", () => t.typePassword(name, true)))
         on(t.cwdChanged, () => { if (!t.sshHost) App.visited(t.cwd) })
@@ -260,8 +263,8 @@ Window {
         })
         on(t.pasteNeedsConfirmation, text => ask("Paste several lines?", text.length > 400 ? text.slice(0, 400) + "…" : text, "Paste", () => t.pasteText(text, true)))
         on(t.contextMenuRequested, (x, y) => { const at = t.mapToItem(null, x, y); menu.popup(at.x, at.y) })
-        on(t.copied, text => { if (text.trim()) win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30) })
-        on(t.commandStarted, c => win.commands = [c].concat(win.commands.filter(o => o !== c)).slice(0, 500))
+        on(t.copied, text => { if (text.trim()) { win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30); if (Config.opts.saveHistory) App.saveHistory("clips", win.clips) } })
+        on(t.commandStarted, c => { win.commands = [c].concat(win.commands.filter(o => o !== c)).slice(0, 500); if (Config.opts.saveHistory) App.saveHistory("commands", win.commands) })
         on(t.said, text => say(text))
         on(t.uploadAsked, files => ask("Upload to " + t.sshHost + "?", files.map(f => f.split("/").pop()).join("\n") + (t.cwd ? "\n\ninto " + t.cwd : ""), "Upload", () => t.upload(files)))
         on(t.agentTurned, (from, to) => {
@@ -387,6 +390,7 @@ Window {
     function selectTab(i) {
         if (i < 0 || i >= tabs.count) return
         search.hide()
+        if (page && tabs.get(i).page !== page) before = page
         current = i
         const g = tabs.get(i).page.group
         if (g && folded.includes(g)) fold(g, false)
@@ -437,6 +441,10 @@ Window {
         case "next_tab": selectTab((current + 1) % tabs.count); break
         case "previous_tab": selectTab((current + tabs.count - 1) % tabs.count); break
         case "goto_tab": selectTab(Number(arg) - 1); break
+        case "last_used_tab": for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === before) { selectTab(i); break } break
+        case "goto_pane": { const q = page.order(page.tree)[Number(arg) - 1]; if (q) page.focusPane(q); break }
+        case "stay_awake": App.setAwake(!App.awake()); toast.show(App.awake() ? "The computer stays awake as long as this is on" : "The computer may sleep again"); break
+        case "smart_select": { if (!t.smartSelectAtMouse()) toast.show("Point at something first"); break }
         case "last_tab": selectTab(tabs.count - 1); break
         case "rename_tab": if (strip.visible) strip.renaming = current; break
         case "pick_tab_color": { const p = page; { const was = p.ownTint; pickColor("Color of tab", p.tint || cfg.accent, c => p.ownTint = String(c), () => p.ownTint = was) } break }
@@ -748,6 +756,12 @@ Window {
         anchors.fill: parent
         active: cfg.opts.customShader !== ""
         sourceComponent: CustomShaders { picture: win.finished; host: win; pane: win.term; ratio: effects.ratio }
+    }
+    Rectangle { // windows in the background step back
+        anchors.fill: parent
+        visible: opacity > 0
+        color: win.cfg.background
+        opacity: win.active ? 0 : Math.max(0, Math.min(0.9, Config.opts.unfocusedWindowDim))
     }
     Inspector { id: inspector; cfg: win.cfg; visible: false; term: win.term; anchors { left: parent.left; bottom: parent.bottom; margins: 16 } }
 

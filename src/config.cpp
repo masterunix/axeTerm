@@ -131,6 +131,18 @@ const QList<Def> &defs()
         {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
         {"command-times", false},
         {"line-times", false},
+        {"sticky-command", true},          // whose output you scroll through, at the top
+        {"pane-titles", false},
+        {"double-click", QStringLiteral("word")},
+        {"log-format", QStringLiteral("raw")},
+        {"archive-directory", QString()},  // the text of a pane when it closes
+        {"after-exit", QStringLiteral("close")},
+        {"save-history", false},           // commands and copied texts, on disk
+        {"offer-passwords", false},        // when a program asks for one
+        {"unfocused-window-dim", 0.0},
+        {"background-image-interval", 300}, // seconds, when background-image is a folder
+        {"clipboard-codepoint-map", QString()}, // U+2500-U+257F=U+002D
+        {"bell-volume", 1.0},
         {"triggers", true},                // all of them
         {"toolbelt", false},
         {"toolbelt-width", 240},
@@ -243,7 +255,7 @@ const QHash<QString, QStringList> &choices()
         {"tab-new-position", {"end", "current"}}, {"tab-close-focus", {"right", "left"}},
         {"cursor-style", {"block", "bar", "underline"}}, {"scanline-style", {"lines", "pixels", "subpixels"}},
         {"window-state", {"normal", "maximized", "fullscreen"}}, {"resize-overlay", {"always", "after-first", "never"}},
-        {"scrollbar", {"auto", "always", "never"}}, {"open-links-in", {"browser", "pane"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
+        {"scrollbar", {"auto", "always", "never"}}, {"open-links-in", {"browser", "pane"}}, {"double-click", {"word", "smart"}}, {"log-format", {"raw", "plain", "asciinema"}}, {"after-exit", {"close", "keep", "restart"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
         {"right-click", {"menu", "paste", "copy", "copy-or-paste", "ignore"}},
         {"middle-click", {"selection", "clipboard", "ignore"}}};
     return c;
@@ -955,7 +967,7 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
         const qsizetype eq = line.indexOf('=');
         const QString key = line.left(eq < 0 ? line.size() : eq).trimmed();
         const QString val = eq < 0 ? QString() : unquote(line.mid(eq + 1));
-        static const QStringList lists = {"env", "snippet", "profile"};
+        static const QStringList lists = {"env", "snippet", "profile", "palette-entry"};
         if (eq < 0) m_errors << in + tr("line %1: expected \"key = value\"").arg(n);
         else if (key == "keybind") bind(val);
         else if (key == "config-file") {
@@ -977,6 +989,10 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
                 || ((t.kind == "highlight" || t.kind == "highlight-line") && t.color.isValid());
             if (known && t.pattern.isValid() && !t.pattern.pattern().isEmpty()) m_triggers.append(t);
             else m_errors << in + tr("line %1: a trigger is an action like \"notify\", \"highlight:#color\" or \"run:command\", then a pattern").arg(n);
+        }
+        else if (key == "smart-select") {
+            if (QRegularExpression(val).isValid() && !val.isEmpty()) m_lists[key] << val;
+            else m_errors << in + tr("line %1: not a regular expression").arg(n);
         }
         else if (key == "plugin") { if (!m_lists[key].contains(val)) m_lists[key] << val; }
         else if (key == "rule") {

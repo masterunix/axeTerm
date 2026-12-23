@@ -196,6 +196,7 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
 
 TerminalView::~TerminalView()
 {
+    archive();
     stopCoprocess();
     panes().remove(m_id);
     m_pty.reset();
@@ -849,6 +850,7 @@ void TerminalView::updatePolish()
                 }
             }
         }
+        lookForSticky();
         if (m_look.lineTimes) {
             GhosttyTerminalScrollbar bar{};
             ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
