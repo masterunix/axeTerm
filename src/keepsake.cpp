@@ -40,6 +40,12 @@ void TerminalView::setPaneId(const QString &id)
     panes().insert(m_id, this);
 }
 
+// Whatever a program prints can claim to be a command. It may be shown and typed, but not run.
+bool TerminalView::harmless(const QString &command)
+{
+    return std::none_of(command.cbegin(), command.cend(), [](QChar c) { return c.category() == QChar::Other_Control; });
+}
+
 void TerminalView::setBefore(const QVariantMap &pane)
 {
     m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["reports"].toList()};
@@ -244,9 +250,10 @@ QVariantMap TerminalView::keepsake() const
         if (m_command.startsWith("tmux -CC")) { m["command"] = m_command; return m; } // it only attaches again
         QStringList words = QProcess::splitCommand(m_command);
         static const QRegularExpression plain("^[\\w@%+=:,./-]+$");
+        if (!harmless(m_command)) return m;
         for (QString &w : words) if (!plain.match(w).hasMatch()) w = "'" + w.replace('\'', "'\\''") + "'";
         m["type"] = words.join(' '); // running it is up to you
-    } else if (m_commandRunning && !m_lastCommand.contains('\n')) m["type"] = m_lastCommand;
+    } else if (m_commandRunning && harmless(m_lastCommand)) m["type"] = m_lastCommand;
     return m;
 }
 

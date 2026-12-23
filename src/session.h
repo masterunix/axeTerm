@@ -53,7 +53,7 @@ public:
     void saveText(TerminalView *t);
     void flush(bool texts);                 // now
     bool leave();                           // everything is safe for the next one, which may start
-    void arrange(const QList<QQuickWindow *> &windows, const QVariantList &states);
+    void arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly);
 
     // For the panes
     struct Past { QByteArray text, alternate; };

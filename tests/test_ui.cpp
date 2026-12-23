@@ -1,4 +1,5 @@
 // axeTerm - drives the real window with simulated input. GPL-3.0-or-later.
+#include "alone.h"
 #include "api.h"
 #include "app.h"
 #include "config.h"
@@ -1937,6 +1938,10 @@ for line in sys.stdin:
         print("\x1b[2J\x1b[3J\x1b[H\x1b]133;A\x07$ \x1b]133;B\x07" "make\r\n\x1b]133;C\x07one\r\ntwo\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
         QCOMPARE(term()->runAt(0)["output"].toString(), QString("one\ntwo"));
         QVERIFY(term()->runAt(1).isEmpty());
+        // A program may print what looks like a command. It must not run itself.
+        QVERIFY(TerminalView::harmless("git push; é") && !TerminalView::harmless("true\rrm x") && !TerminalView::harmless("a\nb") && !TerminalView::harmless("a\x03"));
+        js("commands = ['git evil\\r', 'git ev\\nil']");
+        QCOMPARE(js("page.current.suggest('git ev')").toString(), QString());
         moveMouse({500, 300});
         QCOMPARE(term()->property("commandUnderMouse").toInt(), -1);
         const QPointF at = term()->mapToScene({200, 14 + 0.5 * term()->cellSize().height()});
@@ -2268,6 +2273,15 @@ for line in sys.stdin:
         act("look:neon-cyan");
     }
 
+    void nothingReachesTheDesktop()
+    {
+        act("scripts_folder");
+        m_app->notify("title", "text");
+        QTRY_VERIFY(Alone::calls().contains("notify-send "));
+        act("paste_file"); // Qt's own dialog, in a window that nobody sees
+        QTest::qWait(300);
+        for (QWindow *w : QGuiApplication::topLevelWindows()) if (w != m_win && w->isVisible()) w->close();
+    }
     void renameTab()
     {
         act("new_tab");

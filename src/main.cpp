@@ -78,9 +78,10 @@ int main(int argc, char *argv[])
     const QCommandLineOption title("title", "Title of the window.", "text");
     const QCommandLineOption hold("hold", "Stay open when the command has ended.");
     const QCommandLineOption drop("drop-down", "Show or hide a window at the edge of the screen; start axeTerm if it is not open.");
+    const QCommandLineOption renew("restart", "Change every open axeTerm over to the version that is installed. What runs in them goes on.");
     QCommandLineOption adopt("adopt", "Take over from an axeTerm that has ended.", "id");
     adopt.setFlags(QCommandLineOption::HiddenFromHelp);
-    cli.addOptions({adopt, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
+    cli.addOptions({renew, adopt, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     // Everything after -e belongs to the command, dashes included.
     QStringList args = app.arguments(), command;
@@ -89,6 +90,22 @@ int main(int argc, char *argv[])
         args = args.mid(0, i);
     }
     cli.process(args);
+
+    if (cli.isSet(renew)) {
+        int n = 0;
+        const QFileInfo main(App::socketName());
+        for (const QString &name : main.dir().entryList({main.fileName() + '*'}, QDir::System | QDir::Files)) {
+            QLocalSocket s;
+            s.connectToServer(main.dir().filePath(name));
+            if (!s.waitForConnected(300)) continue;
+            s.write("action restart_axeterm\n");
+            s.waitForBytesWritten(500);
+            s.disconnectFromServer();
+            ++n;
+        }
+        printf("Asked %d axeTerm%s to restart\n", n, n == 1 ? "" : "s");
+        return 0;
+    }
 
     if (cli.isSet(act) || cli.isSet(toggle) || cli.isSet(drop) || cli.isSet(keep)) {
         QLocalSocket s;

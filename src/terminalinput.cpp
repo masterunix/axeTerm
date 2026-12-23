@@ -155,7 +155,7 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
     if (action != GHOSTTY_KEY_ACTION_RELEASE && !modifier && !m_suggestion.isEmpty()) {
         const QString rest = std::exchange(m_suggestion, {});
         emit suggestionChanged();
-        if ((e->key() == Qt::Key_Right || e->key() == Qt::Key_End) && !(e->modifiers() & ~Qt::KeypadModifier)) { if (writeUser(rest.toUtf8())) emit typed(rest.toUtf8()); return; }
+        if (harmless(rest) && (e->key() == Qt::Key_Right || e->key() == Qt::Key_End) && !(e->modifiers() & ~Qt::KeypadModifier)) { if (writeUser(rest.toUtf8())) emit typed(rest.toUtf8()); return; }
     }
     const char32_t base = baseChar(e);
     GhosttyMods mods = toMods(e->modifiers());
@@ -876,7 +876,7 @@ QString TerminalView::typedNow() const
     return typedCommand(true);
 }
 
-QVariantMap TerminalView::runAt(int row) const
+QVariantMap TerminalView::runAt(int row, bool output) const
 {
     for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
         GhosttyPointCoordinate at{};
@@ -884,11 +884,12 @@ QVariantMap TerminalView::runAt(int row) const
         // Prompts of several lines: the command is somewhere below.
         if (row < int(at.y) || row > int(at.y) + 3) continue;
         if (row != int(at.y) && !rowText(row).contains(it->command.section('\n', 0, 0).left(m_cols / 2))) continue;
+        if (!output) return {{"command", it->command}};
         GhosttySelection s{};
         GhosttyPointCoordinate a{}, b{};
         const bool own = outputOf(*it, s) && ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a) == GHOSTTY_SUCCESS
             && (it == m_marks.rbegin() || std::none_of(m_marks.rbegin(), it, [&](const Mark &m) { return !m.manual && ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &b) == GHOSTTY_SUCCESS && b.y <= a.y; }));
-        return {{"command", it->command}, {"output", own ? selectionText(&s) : QString()}, {"exit_code", it->exit}, {"nth", int(std::distance(it, m_marks.rend()))}};
+        return {{"command", it->command}, {"output", own ? selectionText(&s) : QString()}, {"exit_code", it->exit}};
     }
     return {};
 }
@@ -898,7 +899,7 @@ void TerminalView::lookForCommand(QPointF pos)
     int row = -1;
     if (pos.x() >= 0 && config()->value("command-buttons").toBool() && !m_selecting) {
         const QPoint c = cellAt(pos, false);
-        if (c.y() >= 0 && c.y() < m_rows && !runAt(c.y()).isEmpty()) row = c.y();
+        if (c.y() >= 0 && c.y() < m_rows && !runAt(c.y(), false).isEmpty()) row = c.y();
     }
     if (row != m_commandRow) { m_commandRow = row; emit commandUnderMouseChanged(); }
 }

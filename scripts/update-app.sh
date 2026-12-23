@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build, test, and only if everything passes, install axeTerm for this user.
-# Running windows keep the old version until they are restarted: axeterm --action restart_axeterm
+# Running windows keep the old version until they are restarted: axeterm --restart
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=${AXETERM_BUILD:-$root/../build}
@@ -30,4 +30,4 @@ cp -r "$stage$HOME/.local/share/." "$HOME/.local/share/"
 rm -f "$HOME/.local/bin/itcrt" "$apps/itcrt.desktop" "$HOME/.local/share/icons/hicolor/256x256/apps/itcrt.png"
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps" || true
 echo "Installed $("$HOME/.local/bin/axeterm" --version)"
-echo "Open windows keep the old version. \"Restart axeTerm\" in the command palette changes them over; what runs in them goes on."
+echo "Open windows keep the old version. \"axeterm --restart\" changes them over; what runs in them goes on."

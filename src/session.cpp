@@ -197,6 +197,7 @@ void Session::save()
     m_changed = false;
     m_lastSave.start();
     if (!m_lastPlaces.isValid() || m_lastPlaces.elapsed() > 10'000) { m_places = places(); m_lastPlaces.start(); }
+    m_gone.removeIf([](const QJsonObject &w) { return now() - qint64(w.value("closed").toDouble()) > kForget; });
     m_open.clear();
     for (const QVariant &v : m_app->allWindows())
         if (const QJsonObject o = look(v.value<QQuickWindow *>()); hasPanes(o)) m_open << o;
@@ -495,6 +496,10 @@ void Session::hold(const QString &pane, int fd, pid_t pid)
         int s[2];
         if (!QFileInfo(QFile::decodeName(program)).isExecutable() || socketpair(AF_UNIX, SOCK_STREAM, 0, s) != 0) { m_keepPath.clear(); return; }
         for (const int e : s) fcntl(e, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+        const int quiet = 1; // should the keeper be gone, that is no reason to go as well
+        setsockopt(s[0], SOL_SOCKET, SO_NOSIGPIPE, &quiet, sizeof quiet);
+#endif
         char *const argv[] = {const_cast<char *>("axectl"), const_cast<char *>("keep"), const_cast<char *>(path.constData()), nullptr};
         const pid_t child = fork(); // only plain system calls until exec
         if (child == 0) {
@@ -570,13 +575,14 @@ QHash<QQuickWindow *, QJsonObject> Session::places() const
 }
 
 // One window opens where you are. Several go back to where they were, and you to the one used last.
-void Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &states)
+// exactly: they were never really gone, so they go back and nothing else happens.
+void Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly)
 {
-    if (windows.size() < 2 || hyprland("version").isEmpty()) return;
+    if (windows.isEmpty() || (windows.size() < 2 && !exactly) || hyprland("version").isEmpty()) return;
     auto *t = new QTimer(this);
     auto tries = std::make_shared<int>(0);
     const QList<QPointer<QQuickWindow>> guarded(windows.cbegin(), windows.cend());
-    connect(t, &QTimer::timeout, this, [t, tries, guarded, states] {
+    connect(t, &QTimer::timeout, this, [t, tries, guarded, states, exactly] {
         const QList<QJsonObject> l = clients();
         if (l.size() < guarded.size()) { if (++*tries > 50) t->deleteLater(); return; }
         t->deleteLater();
@@ -588,7 +594,7 @@ void Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
             static const QRegularExpression number("^\\d+$"), odd("[\"\\\\\\n;]");
             if (name.contains(odd)) continue;
             const QString where = number.match(name).hasMatch() || name.startsWith("special") ? name : "name:" + name;
-            const bool last = i == guarded.size() - 1;
+            const bool last = i == guarded.size() - 1 && !exactly;
             auto send = [&](const QString &old, const QString &now) { hyprland("dispatch " + (lua ? now : old).toUtf8()); };
             if (l[i].value("workspace").toObject().value("name").toString() != name)
                 send(QString("movetoworkspacesilent %1,address:%2").arg(where, address),

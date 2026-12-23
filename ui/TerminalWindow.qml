@@ -286,7 +286,8 @@ Window {
         pane.suggest = typed => {
             if (t.sshHost) return ""
             if (!earlier) earlier = App.shellHistory()
-            return commands.find(c => c.length > typed.length && c.startsWith(typed)) || earlier.find(c => c.length > typed.length && c.startsWith(typed)) || ""
+            const fits = c => c.length > typed.length && c.startsWith(typed) && !/[\x00-\x1f\x7f-\x9f]/.test(c)
+            return commands.find(fits) || earlier.find(fits) || ""
         }
         on(pane.commandAction, (what, row) => {
             const r = t.runAt(row)
@@ -294,7 +295,7 @@ Window {
             if (what === "copy") { App.copyText(r.command); say("Copied " + r.command) }
             else if (what === "output") { if (r.output) App.copyText(r.output); say(r.output ? "Copied the output" : "It printed nothing") }
             else if (what === "fold") { const n = t.fold("at:" + row); say(n ? "Folded " + n + " lines. A click on what is left opens them" : "Nothing to fold here") }
-            else if (what === "again") { if (t.busyProcess() || t.running) say("Something is running"); else { t.scrollToEdge(false); t.pasteText(r.command, true) } }
+            else if (what === "again") { if (t.busyProcess() || t.running) say("Something is running"); else { t.scrollToEdge(false); t.pasteText(r.command) } } // pasting asks, should there be more than one line
         })
         on(t.commandDoubtful, c => dialog.show("Really run this?", c, "Run it", () => t.sendBytes("\r"), true))
         on(t.pageWanted, url => p.openUrl(url))

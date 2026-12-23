@@ -131,7 +131,7 @@ signals:
     void captured(QQuickWindow *window, int key, int modifiers);
 
 private:
-    QList<QQuickWindow *> open(const QVariantList &states);
+    QList<QQuickWindow *> open(const QVariantList &states, bool exactly = false);
     QJsonArray windowStates() const;
     static QString stateDir();
     void remote(const QString &line);

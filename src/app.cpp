@@ -494,7 +494,7 @@ void main() {
     return base + ".qsb";
 }
 
-QList<QQuickWindow *> App::open(const QVariantList &states)
+QList<QQuickWindow *> App::open(const QVariantList &states, bool exactly)
 {
     QList<QQuickWindow *> l;
     for (const QVariant &w : states) {
@@ -502,7 +502,7 @@ QList<QQuickWindow *> App::open(const QVariantList &states)
         newWindow({}, {}, w);
         if (m_windows.size() > before) l << m_windows.last();
     }
-    m_session->arrange(l, states);
+    m_session->arrange(l, states, exactly);
     return l;
 }
 
@@ -539,7 +539,7 @@ bool App::takeOver(const QString &id)
     m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
     const QJsonObject start = record.value("start").toObject();
     firstWindow = {{"fixedTitle", start.value("title").toString()}, {"hold", start.value("hold").toBool()}};
-    const bool any = !open(found.windows).isEmpty();
+    const bool any = !open(found.windows, true).isEmpty();
     firstWindow.clear();
     if (!any && !m_dropState.isEmpty()) toggleDropDown();
     m_session->touch();

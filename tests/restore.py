@@ -16,9 +16,10 @@ class World:
             f.write("api = true\nconfirm-close = false\nundo-timeout = 0\n" + config)
         with open(self.home + "/.bashrc", "w") as f:
             f.write("PS1='box$ '\n")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AXETERM", "XDG", "HYPR", "WAYLAND", "TMUX", "CLAUDE", "CODEX", "LD_"))}
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AXETERM", "XDG", "HYPR", "WAYLAND", "TMUX", "CLAUDE", "CODEX", "LD_", "DBUS", "DISPLAY", "SWAY"))}
         self.env.update(HOME=self.home, SHELL="/bin/bash", XDG_RUNTIME_DIR=self.run_, XDG_STATE_HOME=self.dir + "/state", QT_QPA_PLATFORM="offscreen",
-                        QSG_RHI_BACKEND="null", QT_FORCE_STDERR_LOGGING="1", PATH="/usr/bin:/bin:/usr/local/bin")
+                        QSG_RHI_BACKEND="null", QT_FORCE_STDERR_LOGGING="1", DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",  # nothing of this may reach the desktop
+                        QT_NO_XDG_DESKTOP_PORTAL="1", PATH="/usr/bin:/bin:/usr/local/bin")
         self.sessions = self.dir + "/state/axeterm/sessions"
         self.started = []
 
@@ -276,6 +277,25 @@ def restarting(w):
     assert "printf" in b.text(one), "what was there before is gone:\n" + b.text(one)
 
 
+def renewing(w):
+    """axeterm --restart changes all of them over, whichever axeTerm they belong to."""
+    ts = [w.start(), w.start()]
+    names = [t.first() for t in ts]
+    for n, t in zip(names, ts):
+        t.send("export KEPT=$((40+2))\r", n)
+    time.sleep(1)
+    said = subprocess.run([BUILD + "/axeterm", "--restart"], env=w.env, capture_output=True, text=True, timeout=10).stdout
+    assert "2 axeTerms" in said, said
+    for t in ts:
+        t.ends()
+    def back():
+        return {p["pane"]: Term(w, None, s) for s in w.sockets() if w.answers(s) for p in Term(w, None, s).panes()}
+    w.wait(lambda: set(back()) == set(names), "both windows", 20)
+    for n, t in back().items():
+        t.send("echo kept-$KEPT\r", n)
+        t.shows("kept-42", n)
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -423,7 +443,7 @@ def programs(w):
     e.shows(f"claude runs with: --permission-mode auto --resume {chat}", one)
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, several, leaving, folded, arranged, switchedOff, programs)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, folded, arranged, switchedOff, programs)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

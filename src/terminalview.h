@@ -91,6 +91,7 @@ public:
     Q_INVOKABLE void upload(const QStringList &files);
     Q_INVOKABLE void download(const QString &file, const QString &to = {});
     static QHash<QString, TerminalView *> &panes();
+    static bool harmless(const QString &command); // nothing in it would be a key, such as Return
     QString paneId() const { return m_id; }
     void setPaneId(const QString &id);
     QString tmuxPane() const { return m_tmuxPane; }
@@ -124,7 +125,7 @@ public:
     Q_INVOKABLE QVariantMap lastRun(bool withOutput = true) const;
     // Every finished command in the scrollback, or those the selection touches: command, output
     Q_INVOKABLE QVariantList runs(bool selected) const;
-    Q_INVOKABLE QVariantMap runAt(int row) const; // the one whose prompt is there in view
+    Q_INVOKABLE QVariantMap runAt(int row, bool output = true) const; // the one whose prompt is there in view
     Q_INVOKABLE QString typedNow() const;         // at the prompt, up to a cursor with nothing behind it
     QString folder() const;
     QString process() const { return m_process; }

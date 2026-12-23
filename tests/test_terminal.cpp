@@ -1,4 +1,5 @@
 // axeTerm - behaviour tests against real child processes. GPL-3.0-or-later.
+#include "alone.h"
 #include "ai.h"
 #include "config.h"
 #include "fonts.h"
