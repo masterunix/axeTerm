@@ -22,10 +22,13 @@ Window {
     height: Config.opts.windowHeight
     minimumWidth: 200
     minimumHeight: 120
-    visible: true
+    property bool dropDown: false  // comes out of an edge of the screen
+    visible: !dropDown
+    onActiveChanged: if (dropDown && !active && Config.opts.dropDownAutohide) leaving.restart(); else leaving.stop()
+    Timer { id: leaving; interval: 120; onTriggered: if (!win.active) win.hide() }
     title: fixedTitle ? fixedTitle : !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
     color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
-    flags: Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
+    flags: dropDown ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint : Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
@@ -63,7 +66,7 @@ Window {
         ["Clear scrollback", "clear"], ["Reset terminal", "reset"],
         ["Larger text", "increase_font"], ["Smaller text", "decrease_font"], ["Default text size", "reset_font"],
         ["Next look", "next_look"], ["Text color…", "pick_text_color"], ["Screen color…", "pick_screen_color"],
-        ["Toggle effects", "toggle_effects"], ["Toggle status bar", "toggle_status_bar"], ["Toggle tab bar", "toggle_tab_bar"],
+        ["Toggle effects", "toggle_effects"], ["Toggle status bar", "toggle_status_bar"], ["Toggle tab bar", "toggle_tab_bar"], ["Time of every line", "toggle_line_times"],
         ["Toggle title bar", "toggle_decoration"], ["Toggle see-through background", "toggle_opacity"],
         ["Read-only pane", "toggle_read_only"], ["Mouse for programs", "toggle_mouse_reporting"], ["Maximize", "toggle_maximize"], ["Inspector", "inspector"], ["Fullscreen", "toggle_fullscreen"], ["Command palette", "command_palette"],
         ["Settings", "settings"], ["Keyboard shortcuts…", "settings:keys"], ["Edit configuration file", "open_config"], ["Reload configuration", "reload_config"]]
@@ -514,6 +517,7 @@ Window {
         case "toggle_read_only": t.readOnly = !t.readOnly; break
         case "toggle_mouse_reporting": t.mouseReporting = !t.mouseReporting; toast.show(t.mouseReporting ? "Programs get the mouse" : "The mouse only selects"); break
         case "toggle_status_bar": Config.set("status-bar", !Config.opts.statusBar); break
+        case "toggle_line_times": Config.set("line-times", !Config.opts.lineTimes); break
         case "toggle_tab_bar": Config.set("tab-bar", Config.opts.tabBar === "never" ? "always" : "never"); break
         case "toggle_decoration": Config.set("window-decoration", !Config.opts.windowDecoration); break
         case "toggle_opacity": {

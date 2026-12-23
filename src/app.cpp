@@ -22,11 +22,16 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QCursor>
 #include <QSaveFile>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <cstdlib>
+#ifdef AXETERM_LAYER_SHELL
+#include <LayerShellQt/Window>
+#endif
 
 App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engine)
 {
@@ -106,11 +111,12 @@ QQuickWindow *App::front() const
 
 void App::remote(const QString &line)
 {
-    if (line == "toggle") {
+    if (line == "drop-down") toggleDropDown();
+    else if (line == "toggle") {
         if (m_windows.isEmpty()) { newWindow(); return; } // kept running without one
         const bool shown = std::any_of(m_windows.cbegin(), m_windows.cend(), [](const auto &w) { return w && w->isVisible(); });
         for (const auto &w : std::as_const(m_windows)) {
-            if (!w) continue;
+            if (!w || w == m_dropDown) continue;
             w->setVisible(!shown);
             if (!shown) { w->raise(); w->requestActivate(); }
         }
@@ -126,10 +132,22 @@ void App::remote(const QString &line)
 
 bool App::eventFilter(QObject *o, QEvent *e)
 {
-    if (e->type() != QEvent::KeyPress) return false;
+    if (e->type() != QEvent::KeyPress && (e->type() != QEvent::KeyRelease || m_remapping)) return false;
     auto *w = qobject_cast<QQuickWindow *>(o);
     if (!w) return false;
     auto *k = static_cast<QKeyEvent *>(e);
+    if (const auto to = m_remapping ? k->modifiers() : Config::instance()->remapped(k->modifiers()); to != k->modifiers()) {
+        QString text = k->text();
+        const bool plain = !(to & (Qt::ControlModifier | Qt::MetaModifier));
+        if (k->key() >= 0x20 && k->key() < 0x7f && (text.isEmpty() || text[0] < QChar(0x20)))
+            text = plain || !(to & Qt::ShiftModifier) ? QString(QChar(k->key())).toLower() : QString(QChar(k->key()));
+        QKeyEvent other(k->type(), k->key(), to, k->nativeScanCode(), k->nativeVirtualKey(), k->nativeModifiers(), text, k->isAutoRepeat(), quint16(k->count()));
+        m_remapping = true;
+        QCoreApplication::sendEvent(w, &other);
+        m_remapping = false;
+        return true;
+    }
+    if (e->type() != QEvent::KeyPress) return false;
     if (w == m_capture) {
         static const QList<int> modifiers = {Qt::Key_Shift, Qt::Key_Control, Qt::Key_Alt, Qt::Key_AltGr, Qt::Key_Meta,
                                              Qt::Key_Super_L, Qt::Key_Super_R, Qt::Key_CapsLock, Qt::Key_NumLock};
@@ -214,6 +232,51 @@ void App::visited(const QString &dir)
     m_foldersTimer.start(1000);
 }
 
+// A window that comes out of an edge of the screen, over everything else.
+void App::toggleDropDown()
+{
+    if (!m_dropDown) {
+        firstWindow = {{"dropDown", true}};
+        newWindow();
+        m_dropDown = m_windows.isEmpty() ? nullptr : m_windows.last();
+        if (!m_dropDown) return;
+    }
+    QQuickWindow *w = m_dropDown;
+    if (w->isVisible()) { w->hide(); return; }
+    auto *cfg = Config::instance();
+    const QString edge = cfg->value("drop-down-edge").toString();
+    const bool across = edge == "top" || edge == "bottom";
+    QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    const QSize all = screen->size();
+    const int part = qBound(10, cfg->value("drop-down-size").toInt(), 100);
+    const QSize size = across ? QSize(all.width(), all.height() * part / 100) : QSize(all.width() * part / 100, all.height());
+    w->resize(size);
+#ifdef AXETERM_LAYER_SHELL
+    if (QGuiApplication::platformName().startsWith("wayland")) {
+        using L = LayerShellQt::Window;
+        auto *l = L::get(w);
+        l->setLayer(L::LayerTop);
+        l->setScope("axeterm");
+        l->setKeyboardInteractivity(L::KeyboardInteractivityOnDemand);
+        l->setExclusiveZone(0);
+        L::Anchors a = across ? L::Anchors(L::AnchorLeft | L::AnchorRight) : L::Anchors(L::AnchorTop | L::AnchorBottom);
+        a |= edge == "top" ? L::AnchorTop : edge == "bottom" ? L::AnchorBottom : edge == "left" ? L::AnchorLeft : L::AnchorRight;
+        l->setAnchors(a);
+        l->setDesiredSize(across ? QSize(0, size.height()) : QSize(size.width(), 0));
+        l->setWantsToBeOnActiveScreen(true);
+        w->show();
+        w->requestActivate();
+        return;
+    }
+#endif
+    const QRect g = screen->geometry();
+    w->setPosition(edge == "right" ? g.right() - size.width() + 1 : g.x(), edge == "bottom" ? g.bottom() - size.height() + 1 : g.y());
+    w->show();
+    w->raise();
+    w->requestActivate();
+}
+
 void App::windowClosed(QQuickWindow *w)
 {
     if (m_windows.size() <= 1) saveSession();
@@ -254,7 +317,7 @@ QJsonArray App::windowStates() const
     QJsonArray windows;
     for (const auto &w : std::as_const(m_windows)) {
         QVariant state;
-        if (w && QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state)))
+        if (w && w != m_dropDown && QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state)))
             windows.append(QJsonValue::fromVariant(state.canConvert<QJSValue>() ? state.value<QJSValue>().toVariant() : state));
     }
     return windows;

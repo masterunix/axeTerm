@@ -23,7 +23,7 @@ using ShapedRun = QList<ShapedGlyph>;
 class GlyphCache {
 public:
     struct Key {
-        QString family, bold, italic, boldItalic, features, styleName, variation;
+        QString family, bold, italic, boldItalic, features, styleName, variation, ranges;
         double pixelSize = 16, lineHeight = 1, letterSpacing = 0;
         bool ligatures = true;
         int pixels = 0;    // pixel fonts: drawn at this height, without smoothing
@@ -60,6 +60,8 @@ private:
 
     Key m_key;
     QFont m_fonts[4];
+    struct Range { uint from, to; QString family; };
+    QList<Range> m_ranges; // characters with a font of their own
     QString m_primary;
     int m_cw = 1, m_ch = 1, m_baseline = 1, m_underline = 1, m_thick = 1;
     QImage m_image;

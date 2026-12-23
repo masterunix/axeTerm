@@ -38,6 +38,12 @@ if(NOT APPLE)
     target_link_libraries(axetermcore PUBLIC util)
 endif()
 
+find_package(LayerShellQt QUIET) # the drop-down window on Wayland
+if(LayerShellQt_FOUND)
+    target_link_libraries(axetermcore PUBLIC LayerShellQt::Interface)
+    target_compile_definitions(axetermcore PRIVATE AXETERM_LAYER_SHELL)
+endif()
+
 qt_add_shaders(axetermcore shaders PREFIX "/axeterm" GLSL "300es,330" HLSL 50 MSL 12 FILES
     shaders/cells.vert shaders/cells.frag shaders/screen.vert shaders/screen.frag shaders/blur.frag shaders/persist.frag)
 
@@ -146,6 +152,7 @@ if(AXETERM_TESTS)
         # The same resizing with an allocator that notices writes to freed memory.
         add_library(guard SHARED tests/guard.c)
         target_link_libraries(guard PRIVATE ${CMAKE_DL_LIBS})
+        target_compile_options(guard PRIVATE -O1 -fno-builtin) # or the compiler sees through it
         add_test(NAME memory COMMAND ${draw} afterglowSurvivesResizing panesMoveWithTheirProgram replayShowsThePast tabsHide)
         add_test(NAME memory-selftest COMMAND ${draw} afterglowSurvivesResizing)
         set_tests_properties(drawing memory memory-selftest PROPERTIES SKIP_RETURN_CODE 77)

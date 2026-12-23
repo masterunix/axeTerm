@@ -12,5 +12,6 @@ if [ ! -d "$src" ]; then
     git -C "$src" checkout -q FETCH_HEAD
 fi
 cd "$src"
-zig build -Demit-lib-vt -Doptimize=ReleaseFast --prefix "$root/deps/ghostty-vt" "$@"
+# AXETERM_CPU=baseline makes a library for any machine, not just this one.
+zig build ${AXETERM_CPU:+-Dcpu=$AXETERM_CPU} -Demit-lib-vt -Doptimize=ReleaseFast --prefix "$root/deps/ghostty-vt" "$@"
 echo "Installed in $root/deps/ghostty-vt"

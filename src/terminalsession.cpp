@@ -15,6 +15,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <cmath>
+#include <sys/un.h>
 #include <cstring>
 
 static QByteArray bytes(GhosttyString s) { return QByteArray(reinterpret_cast<const char *>(s.ptr), qsizetype(s.len)); }
@@ -137,6 +138,7 @@ static QString findProgram(const QString &name)
 
 void TerminalView::printed(const QByteArray &b)
 {
+    stampTime();
     feed(b.constData(), size_t(b.size()));
     if (m_metaDirty) updateMeta();
     else if (!m_agent.name.isEmpty()) watchAgent();
@@ -222,6 +224,7 @@ void TerminalView::readPty()
 {
     if (!m_pty) return;
     static thread_local char buf[1 << 16];
+    stampTime();
     QElapsedTimer budget; // leave room for drawing while a command floods us
     budget.start();
     do {
@@ -643,7 +646,8 @@ void TerminalView::upload(const QStringList &files)
     // scp spells two of ssh's options differently, and cannot ask for a password here.
     QStringList args{"-r", "-o", "BatchMode=yes"};
     const QString run = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    if (!run.isEmpty()) args << "-o" << "ControlPath=" + run + "/axeterm-ssh-%C";
+    // As in axectl: a longer path than the system allows for sockets, and nothing works.
+    if (!run.isEmpty() && size_t(run.toUtf8().size()) + 13 + 40 + 17 < sizeof(sockaddr_un::sun_path)) args << "-o" << "ControlPath=" + run + "/axeterm-ssh-%C";
     for (qsizetype i = 0; i + 1 < m_sshArgs.size(); ++i) {
         const QString a = m_sshArgs[i];
         if (a.size() < 2 || !QStringLiteral("FiJlop").contains(a[1]) || !a.startsWith('-')) continue;

@@ -56,6 +56,13 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
         }
         m_fonts[s] = f;
     }
+    for (const QString &part : key.ranges.split(',', Qt::SkipEmptyParts)) { // "U+E000-U+F8FF=Symbols Nerd Font"
+        const QString span = part.section('=', 0, 0).trimmed().toUpper().remove("U+");
+        bool a = false, b = false;
+        const uint from = span.section('-', 0, 0).toUInt(&a, 16), to = span.section('-', -1).toUInt(&b, 16);
+        const QString family = part.section('=', 1).trimmed();
+        if (a && b && from <= to && !family.isEmpty()) m_ranges.append({from, to, family});
+    }
     const QRawFont raw = QRawFont::fromFont(m_fonts[0]);
     m_primary = raw.familyName();
     const QFontMetricsF fm(m_fonts[0]);
@@ -153,6 +160,25 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
     ShapedRun out;
     QTextLayout layout(text, m_fonts[style & 3]);
     layout.setCacheEnabled(false);
+    if (!m_ranges.isEmpty()) {
+        QList<QTextLayout::FormatRange> own;
+        for (qsizetype i = 0; i < text.size();) {
+            const bool pair = text[i].isHighSurrogate() && i + 1 < text.size();
+            const uint c = pair ? QChar::surrogateToUcs4(text[i], text[i + 1]) : text[i].unicode();
+            const int n = pair ? 2 : 1;
+            for (const Range &r : std::as_const(m_ranges)) {
+                if (c < r.from || c > r.to) continue;
+                QTextCharFormat f;
+                QFont font = m_fonts[style & 3];
+                font.setFamilies(QStringList{r.family} + font.families());
+                f.setFont(font);
+                own.append({int(i), n, f});
+                break;
+            }
+            i += n;
+        }
+        layout.setFormats(own);
+    }
     layout.beginLayout();
     QTextLine line = layout.createLine();
     line.setLineWidth(1e7);

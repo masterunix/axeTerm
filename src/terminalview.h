@@ -168,6 +168,7 @@ public:
     Q_INVOKABLE void forgetMarks();
     Q_INVOKABLE void scrollToRow(int row);
     Q_INVOKABLE QStringList links() const;
+    Q_INVOKABLE QString noteAt(int row) const { return m_rowTimes.value(row); } // what is at the right edge there
     Q_INVOKABLE void follow(const QString &link) { openLink(link); }
     Q_INVOKABLE bool copyAs(const QString &how);     // styled, html, codes, line, base64
     Q_INVOKABLE QString pasteAs(const QString &how, const QString &file = {}); // line, spaces, base64, decoded, plain, file; what went wrong
@@ -271,6 +272,7 @@ private:
     QByteArray formatted(GhosttyFormatterFormat how, const GhosttySelection &s) const;
     void tellCoprocess(const char *data, size_t len);
     void remember();
+    void stampTime();
     void watchOutput(const char *data, size_t len);
     QString openLog(const QString &dir);
     QString rowText(int y) const; // one unit per cell
@@ -386,13 +388,15 @@ private:
     qsizetype m_framesSize = 0;
     size_t m_lastFrame = 0;
     QTimer m_frameTimer;
+    struct Stamp { GhosttyTrackedGridRef ref; qint64 at; };
+    std::deque<Stamp> m_times;       // what is printed below one, until the next, is as old as it says
     // Options the drawing code asks for in every row
     struct Drawing {
         double contrast = 1, faint = 0.5, cursorOpacity = 1;
         int cursorThickness = 0;
         bool textBlink = true, smartCursor = false;
         double strike = 0;
-        bool boldBright = false, guide = false, hideUnfocused = false, times = false;
+        bool boldBright = false, guide = false, hideUnfocused = false, times = false, lineTimes = false;
         QColor bold, search, searchSelected, searchText, searchSelectedText, link, underline, guideColor;
         QList<Trigger> highlights;
     } m_look;

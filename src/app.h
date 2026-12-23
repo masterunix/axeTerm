@@ -51,6 +51,7 @@ public:
     static QString socketName();
     static QString ownSocket(); // the one this process answers on; what runs in a pane is told
     void listen();
+    void toggleDropDown();
     void restoreOrOpen(const QString &dir, const QString &command);
     bool eventFilter(QObject *o, QEvent *e) override;
 
@@ -113,5 +114,6 @@ private:
     QList<QKeyCombination> m_typed; // the first chords of a longer binding
     QElapsedTimer m_lastBell;
     QString m_shaderError;
-    bool m_saved = false;
+    bool m_saved = false, m_remapping = false;
+    QPointer<QQuickWindow> m_dropDown;
 };

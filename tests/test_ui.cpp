@@ -2,6 +2,7 @@
 #include "api.h"
 #include "app.h"
 #include "config.h"
+#include "glyphs.h"
 #include "terminalview.h"
 #include <QClipboard>
 #include <QGuiApplication>
@@ -13,6 +14,7 @@
 #include <QQmlExpression>
 #include <QQuickStyle>
 #include <QSGRendererInterface>
+#include <QScreen>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -952,6 +954,81 @@ for line in sys.stdin:
         type("z");
         QTRY_COMPARE(term()->frames(), 0);
         set("instant-replay", 4);
+    }
+    void modifiersTradePlaces()
+    {
+        QSignalSpy typed(term(), &TerminalView::typed);
+        auto sent = [&](Qt::Key k, Qt::KeyboardModifiers m) { typed.clear(); key(k, m); return typed.isEmpty() ? QByteArray() : typed.last()[0].toByteArray(); };
+        QCOMPARE(sent(Qt::Key_B, kCtrl), QByteArray("\x02"));
+        set("key-remap", "super=ctrl, ctrl=super");
+        const Qt::KeyboardModifier super = kCtrl == Qt::ControlModifier ? Qt::MetaModifier : Qt::ControlModifier;
+        QCOMPARE(sent(Qt::Key_B, super), QByteArray("\x02"));
+        QVERIFY(sent(Qt::Key_B, kCtrl) != QByteArray("\x02"));
+        QCOMPARE(sent(Qt::Key_B, {}), QByteArray("b"));
+        set("key-remap", "alt=ctrl");
+        key(Qt::Key_T, Qt::AltModifier | Qt::ShiftModifier); // shortcuts follow
+        QTRY_COMPARE(tabs(), kCtrl == Qt::ControlModifier ? 2 : 1);
+        m_cfg->unset("key-remap");
+    }
+    void charactersWithTheirOwnFont()
+    {
+        GlyphCache::Key k;
+        k.family = "JetBrainsMono Nerd Font Mono";
+        k.pixelSize = 24;
+        auto picture = [](GlyphCache &c, const QString &s) { const AtlasRect r = c.shape(s, {0}, 0, false).value(0).rect; return c.image().copy(r.x, r.y, r.w, r.h); };
+        GlyphCache plain(k);
+        k.ranges = "U+0041-U+0043 = OpenDyslexicM Nerd Font Mono, U+E000=nothing, junk";
+        GlyphCache own(k);
+        QVERIFY(!picture(plain, "B").isNull());
+        QVERIFY(picture(plain, "B") != picture(own, "B"));
+        QCOMPARE(picture(plain, "x"), picture(own, "x"));
+        QCOMPARE(plain.cellWidth(), own.cellWidth());
+        set("font-codepoint-map", "U+0041=OpenDyslexicM Nerd Font Mono");
+        m_cfg->unset("font-codepoint-map");
+    }
+    void linesHaveTimes()
+    {
+        QVERIFY(term()->noteAt(0).isEmpty());
+        act("toggle_line_times");
+        auto line = [&](const char *s) { type(s); key(Qt::Key_Return); QTRY_COMPARE(term()->screenText().count(s), 2); };
+        const QTime from = QTime::currentTime().addSecs(-1);
+        line("one");
+        QTest::qWait(1200);
+        line("two");
+        QTRY_VERIFY(!term()->noteAt(2).isEmpty());
+        const QTime a = QTime::fromString(term()->noteAt(0), "HH:mm:ss"), b = QTime::fromString(term()->noteAt(2), "HH:mm:ss");
+        QVERIFY2(a.isValid() && a >= from && b > a, qPrintable(term()->noteAt(0) + " " + term()->noteAt(2)));
+        QVERIFY(term()->noteAt(8).isEmpty()); // nothing printed there
+        act("toggle_line_times");
+        QTRY_VERIFY(term()->noteAt(0).isEmpty());
+    }
+    void windowDropsDown()
+    {
+        const auto before = QGuiApplication::topLevelWindows();
+        m_app->toggleDropDown();
+        QQuickWindow *drop = nullptr;
+        for (QWindow *w : QGuiApplication::topLevelWindows()) if (!before.contains(w) && qobject_cast<QQuickWindow *>(w)) drop = qobject_cast<QQuickWindow *>(w);
+        QVERIFY(drop && QTest::qWaitForWindowExposed(drop));
+        const QSize screen = drop->screen()->size();
+        QCOMPARE(drop->width(), screen.width());
+        QCOMPARE(drop->height(), screen.height() * 45 / 100);
+        QTRY_VERIFY(drop->isActive());
+        m_app->toggleDropDown();
+        QVERIFY(!drop->isVisible());
+        set("drop-down-edge", "right");
+        set("drop-down-size", 30);
+        m_app->toggleDropDown();
+        QTRY_VERIFY(drop->isActive());
+        QCOMPARE(drop->width(), screen.width() * 30 / 100);
+        QCOMPARE(drop->x(), screen.width() - drop->width());
+        m_win->requestActivate(); // it leaves when you do
+        QTRY_VERIFY(!drop->isVisible());
+        m_cfg->unset("drop-down-edge");
+        m_cfg->unset("drop-down-size");
+        drop->setProperty("closing", true);
+        drop->show();
+        drop->close();
+        QTest::qWait(50);
     }
     void foldersAreRemembered()
     {

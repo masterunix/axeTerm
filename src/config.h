@@ -96,6 +96,7 @@ public:
     const QList<Trigger> &triggers() const { return m_triggers; }
     // Bindings of several chords. `typed` collects them; pending: more must follow.
     QString sequenceFor(QList<QKeyCombination> &typed, const QKeyEvent *e, bool *pending) const;
+    Qt::KeyboardModifiers remapped(Qt::KeyboardModifiers held) const;
     // Empty when the chord is not bound.
     QString actionFor(const QKeyEvent *e) const;
 

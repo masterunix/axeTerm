@@ -336,6 +336,28 @@ void TerminalView::showFrame(const QByteArray &data)
     damage(true);
 }
 
+// ---- a time for every line ----------------------------------------------------------
+
+// Called before something is printed. One a second is as fine as it is shown.
+void TerminalView::stampTime()
+{
+    if (!m_look.lineTimes) return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!m_times.empty() && now - m_times.back().at < 1000) return;
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    if (screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY) return; // full-screen programs have no lines
+    GhosttyPoint pt{};
+    pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+    uint16_t y = 0;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+    pt.value.coordinate = {0, y};
+    Stamp s{nullptr, now};
+    if (ghostty_terminal_grid_ref_track(m_term, pt, &s.ref) != GHOSTTY_SUCCESS) return;
+    m_times.push_back(s);
+    if (m_times.size() > 5000) { ghostty_tracked_grid_ref_free(m_times.front().ref); m_times.pop_front(); }
+}
+
 // ---- triggers ---------------------------------------------------------------------
 
 // \0 is all that matched, \1 to \9 what the parentheses did.

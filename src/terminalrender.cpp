@@ -318,6 +318,7 @@ void TerminalView::applyConfig()
     k.boldItalic = cfg->value("font-family-bold-italic").toString();
     k.features = cfg->value("font-feature").toString();
     k.styleName = cfg->value("font-style").toString();
+    k.ranges = cfg->value("font-codepoint-map").toString();
     k.variation = cfg->value("font-variation").toString();
     k.thicken = cfg->value("font-thicken").toBool();
     k.underlineOffset = cfg->value("underline-offset").toDouble() * m_dpr;
@@ -348,6 +349,7 @@ void TerminalView::applyConfig()
     m_look.searchSelected = cfg->colorOption("search-selected-background");
     m_look.textBlink = cfg->value("text-blink").toBool();
     m_look.smartCursor = cfg->value("smart-cursor-color").toBool();
+    m_look.lineTimes = cfg->value("line-times").toBool();
     m_look.strike = cfg->value("strikethrough-offset").toDouble() * m_dpr;
     const bool report = cfg->value("title-report").toBool();
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_TITLE_REPORT, &report);
@@ -844,6 +846,20 @@ void TerminalView::updatePolish()
                 } else if (!marks.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS) {
                     if (!marks.isEmpty()) break; // above the viewport: so are the rest
                 }
+            }
+        }
+        if (m_look.lineTimes) {
+            GhosttyTerminalScrollbar bar{};
+            ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+            qint64 below = qint64(bar.offset) + rows; // rows from here on have theirs
+            for (auto it = m_times.rbegin(); it != m_times.rend() && below > qint64(bar.offset); ++it) {
+                GhosttyPointCoordinate at{};
+                if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS || qint64(at.y) >= below) continue;
+                const QString s = QDateTime::fromMSecsSinceEpoch(it->at).toString("HH:mm:ss");
+                const qint64 from = qMax(qint64(at.y), qint64(bar.offset));
+                for (qint64 y = from; y < below; ++y)
+                    if (const int row = int(y - qint64(bar.offset)); !times.contains(row) && !blank(uint32_t(row))) times.insert(row, s);
+                below = from;
             }
         }
         if (marks != m_rowMarks || times != m_rowTimes) { m_rowMarks = marks; m_rowTimes = times; m_all = true; }

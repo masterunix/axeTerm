@@ -180,8 +180,8 @@ __attribute__((constructor)) static void start(void)
     backtrace(first, 2); // loads what it needs now, not in the middle of an allocation
     busy = 0;
     if (getenv("GUARD_SELFTEST")) { // proves that a finding is a failure
-        char *volatile p = malloc(50);
-        free(p);
+        volatile char *p = malloc(50);
+        free((void *)p);
         p[9] = 1;
     }
     pthread_t t;

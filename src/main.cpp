@@ -70,7 +70,8 @@ int main(int argc, char *argv[])
     const QCommandLineOption importCrt("import-crt", "Copy the settings of cool-retro-term, then exit.");
     const QCommandLineOption title("title", "Title of the window.", "text");
     const QCommandLineOption hold("hold", "Stay open when the command has ended.");
-    cli.addOptions({dir, config, cls, title, hold, act, toggle, exec, importCrt});
+    const QCommandLineOption drop("drop-down", "Show or hide a window at the edge of the screen; start axeTerm if it is not open.");
+    cli.addOptions({drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     // Everything after -e belongs to the command, dashes included.
     QStringList args = app.arguments(), command;
@@ -80,16 +81,16 @@ int main(int argc, char *argv[])
     }
     cli.process(args);
 
-    if (cli.isSet(act) || cli.isSet(toggle)) {
+    if (cli.isSet(act) || cli.isSet(toggle) || cli.isSet(drop)) {
         QLocalSocket s;
         s.connectToServer(App::socketName());
         if (s.waitForConnected(500)) {
-            s.write((cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
+            s.write((cli.isSet(drop) ? QString("drop-down") : cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
             s.waitForBytesWritten(500);
             s.disconnectFromServer();
             return 0;
         }
-        if (!cli.isSet(toggle)) {
+        if (!cli.isSet(toggle) && !cli.isSet(drop)) {
             fprintf(stderr, "axeTerm is not running\n");
             return 1;
         }
@@ -119,6 +120,8 @@ int main(int argc, char *argv[])
     QQmlEngine engine;
     App axeterm(&engine, &cfg);
     axeterm.listen();
+
+    if (cli.isSet(drop)) { axeterm.toggleDropDown(); return QGuiApplication::exec(); }
 
     QStringList quoted; // back to one string that QProcess::splitCommand undoes
     for (QString a : std::as_const(command)) quoted << '"' + a.replace('"', "\"\"\"") + '"';

@@ -77,6 +77,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `cursor-opacity` `cursor-thickness` | `1` `0` | Thickness of the bar and underline in pixels; 0 is automatic |
 | `cursor-guide` | `false` | Lights up the line the cursor is on |
 | `cursor-hide-unfocused` | `false` | Instead of the hollow block |
+| `font-codepoint-map` | | Fonts for some characters: `U+E000-U+F8FF=Symbols Nerd Font, U+2500-U+257F=Iosevka` |
 
 ## Tabs and window
 
@@ -120,6 +121,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `log-directory` | | Record every pane into a file there |
 | `open-with` | | Opens files you Ctrl+click: `code -g {file}:{line}`. Without it their folder is shown |
 | `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |
+| `line-times` | `false` | When each line was printed, at the right edge |
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
 | `env` | | `env = NAME=value`, repeatable |
@@ -244,7 +246,8 @@ More in [ai.md](ai.md) and [plugins.md](plugins.md).
 Settings, Keys: click a shortcut and press the new one, which replaces all the action had. Or in the file:
 `keybind = ctrl+shift+s=split_right` adds or replaces one, `keybind = f11=unbind` frees the keys, `keybind = clear` drops
 all defaults. `ctrl+b>c=new_tab` needs one key after the other, like tmux. `ctrl+c=performable:copy` copies when something is
-selected and otherwise leaves the key to the program. `text:` types something: `keybind = ctrl+shift+l=text:git log\r`.
+selected and otherwise leaves the key to the program. `key-remap = super=ctrl, ctrl=super` makes modifiers trade places everywhere in axeTerm.
+`text:` types something: `keybind = ctrl+shift+l=text:git log\r`.
 
 | Action | Linux | macOS |
 |---|---|---|
@@ -283,17 +286,29 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
 `pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
-`profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
+`toggle_line_times`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
 **Mouse:** right-click a tab for its menu, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
+## A window that drops down
+
+`axeterm --drop-down` shows a terminal at an edge of the screen, over everything else, and hides it again; what runs in it goes on. Bind it to
+a key in your desktop, in Hyprland for example with `bind = SUPER, grave, exec, axeterm --drop-down`. It uses the layer shell on Wayland if
+axeTerm was built with layer-shell-qt, and an ordinary window without a frame elsewhere.
+
+| Option | Default | |
+|---|---|---|
+| `drop-down-edge` | `top` | `bottom` `left` `right` |
+| `drop-down-size` | `45` | Percent of the screen |
+| `drop-down-autohide` | `true` | Hides when you go somewhere else |
+
 ## From scripts
 
 `axeterm --action new_tab` runs any action in the axeTerm that is already open. `axeterm --toggle` shows or hides it, or starts it:
-bind that to a key in your desktop for a drop-down terminal. `axeterm -e htop` runs a program; add `--hold` to keep the window when it
+ `axeterm -e htop` runs a program; add `--hold` to keep the window when it
 has ended, or `--title` to name it.
 
 To open axeTerm wherever your Linux desktop wants a terminal, put `axeterm.desktop` first in `~/.config/xdg-terminals.list`.

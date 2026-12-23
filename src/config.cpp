@@ -129,6 +129,12 @@ const QList<Def> &defs()
         {"status-bar", false},
         {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
         {"command-times", false},
+        {"line-times", false},
+        {"font-codepoint-map", QString()}, // U+E000-U+F8FF=Symbols Nerd Font, ...
+        {"key-remap", QString()},          // super=ctrl, ctrl=super
+        {"drop-down-edge", QStringLiteral("top")},
+        {"drop-down-size", 45},            // percent of the screen
+        {"drop-down-autohide", true},
         {"instant-replay", 4},           // megabytes for each pane, 0 is off
         {"paste-tab-width", 4},
         {"cursor-style", QStringLiteral("block")},
@@ -231,7 +237,7 @@ const QHash<QString, QStringList> &choices()
         {"tab-new-position", {"end", "current"}}, {"tab-close-focus", {"right", "left"}},
         {"cursor-style", {"block", "bar", "underline"}}, {"scanline-style", {"lines", "pixels", "subpixels"}},
         {"window-state", {"normal", "maximized", "fullscreen"}}, {"resize-overlay", {"always", "after-first", "never"}},
-        {"scrollbar", {"auto", "always", "never"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
+        {"scrollbar", {"auto", "always", "never"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
         {"right-click", {"menu", "paste", "copy", "copy-or-paste", "ignore"}},
         {"middle-click", {"selection", "clipboard", "ignore"}}};
     return c;
@@ -379,6 +385,14 @@ std::optional<QKeyCombination> parseChord(const QString &text)
     }
     if (!key) return std::nullopt;
     return QKeyCombination(mods, Qt::Key(key));
+}
+
+static Qt::KeyboardModifier modifierFromName(const QString &n)
+{
+    if (n == "ctrl" || n == "control") return kMac ? Qt::MetaModifier : Qt::ControlModifier;
+    if (n == "cmd" || n == "super" || n == "command") return kMac ? Qt::ControlModifier : Qt::MetaModifier;
+    if (n == "alt" || n == "opt" || n == "option") return Qt::AltModifier;
+    return n == "shift" ? Qt::ShiftModifier : Qt::NoModifier;
 }
 
 // The other way around. Empty for keys the file has no name for.
@@ -1536,4 +1550,14 @@ QStringList Config::monospaceFonts() const
     for (const QString &f : QFontDatabase::families())
         if (!QFontDatabase::isPrivateFamily(f) && QFontDatabase::isFixedPitch(f)) l << f;
     return l;
+}
+
+// "super=ctrl, ctrl=super": all at once, so that two can trade places.
+Qt::KeyboardModifiers Config::remapped(Qt::KeyboardModifiers held) const
+{
+    Qt::KeyboardModifiers out = held;
+    const QStringList pairs = value("key-remap").toString().toLower().split(',', Qt::SkipEmptyParts);
+    for (const QString &p : pairs) if (held & modifierFromName(p.section('=', 0, 0).trimmed())) out &= ~Qt::KeyboardModifiers(modifierFromName(p.section('=', 0, 0).trimmed()));
+    for (const QString &p : pairs) if (held & modifierFromName(p.section('=', 0, 0).trimmed())) out |= modifierFromName(p.section('=', 1).trimmed());
+    return out;
 }
