@@ -726,6 +726,8 @@ void TerminalView::watchAgent()
     if (a.name.isEmpty()) {
         if (!agent) return;
         a.name = known;
+        m_agentAge.start();
+        m_agentAsked = false;
         a.to("idle");
         a.unseen = false;
     } else if (!agent && !m_direct && busyProcess().isEmpty()) { // back at the shell, however it ended
@@ -733,16 +735,24 @@ void TerminalView::watchAgent()
         return;
     }
     QString rest;
-    const QString sign = Agent::fromTitle(m_title, &rest);
-    if (!sign.isEmpty()) {
+    const bool codex = a.name == "codex" && !m_title.isEmpty();
+    QString sign = codex ? Agent::fromCodexTitle(m_title, &rest) : Agent::fromTitle(m_title, &rest);
+    // One that showed a sign while it worked and shows none now is done.
+    if (sign.isEmpty() && m_agentSigns) sign = "idle";
+    else if (!sign.isEmpty()) {
         m_agentSigns = true;
-        static const QRegularExpression generic("^(?:claude(?: code)?|codex)$", QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression generic("^(?:claude(?: code)?|codex)?$", QRegularExpression::CaseInsensitiveOption);
         if (!generic.match(rest).hasMatch()) a.title = rest.left(80);
     }
     if (!a.hooked) {
         if (!sign.isEmpty()) {
-            if (sign == "working") a.to("working");
+            // Starting up looks like work, too, but nobody has asked for anything yet.
+            if (m_agentAge.isValid() && m_lastInput.isValid() && m_lastInput.elapsed() < m_agentAge.elapsed()) m_agentAsked = true;
+            const bool real = !codex || m_agentAsked || !rest.isEmpty();
+            if (sign == "waiting") { if (a.state != "waiting") a.message = tr("needs your permission"); a.to("waiting"); }
+            else if (sign == "working") { if (real) a.to("working"); }
             else if (a.state == "working") a.to("done");
+            else if (a.state == "waiting") a.to("idle"); // answered with no
         } else if (!m_lastInput.isValid() || m_lastInput.elapsed() > 1000) { // not just an echo
             if (!m_agentOutput.isValid() || m_agentOutput.elapsed() > 1500) m_agentBurst.start();
             m_agentOutput.start();
@@ -806,6 +816,7 @@ QString TerminalView::title() const
 {
     if (!m_title.isEmpty()) {
         QString rest;
+        if (m_agent.name == "codex" && !m_title.isEmpty()) { Agent::fromCodexTitle(m_title, &rest); return rest.isEmpty() ? QStringLiteral("codex") : rest; }
         return m_agent.name.isEmpty() || Agent::fromTitle(m_title, &rest).isEmpty() ? m_title : rest;
     }
     if (!m_process.isEmpty()) return m_process;

@@ -123,6 +123,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |
 | `open-links-in` | `browser` | `pane` opens web links beside the terminal |
 | `toolbelt` | `false` | A panel at the side. `toolbelt-items` says what is in it: `notes folders commands jobs caught snippets marks`; `toolbelt-width` how wide |
+| `tab-status-colors` | `true` | A stripe on each tab: blue works, yellow waits for you, green is done, red failed |
 | `line-times` | `false` | When each line was printed, at the right edge |
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |

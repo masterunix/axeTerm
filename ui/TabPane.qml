@@ -19,7 +19,7 @@ Pane {
     term.onFinished: page.closePane(p)
     term.onPainted: { if (page.visible) page.painted(); else page.attention = true }
     term.onAgentChanged: if (page) page.look()
-    term.onCommandFinished: (code) => page.failed = code !== 0
+    term.onCommandFinished: (code) => { page.failed = code !== 0; if (!page.inView) page.finished = true }
     term.onTyped: bytes => {
         if (!p.term.activeFocus) return
         for (const other of host && host.broadcastAll ? host.allPanes() : page.broadcast ? page.panes : []) if (other !== p) other.term.sendBytes(bytes)

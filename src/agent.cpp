@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QUrl>
 
 static QString oneLine(QString s, qsizetype most)
@@ -119,4 +120,18 @@ QString Agent::fromTitle(const QString &raw, QString *rest)
     if (!busy && !calm) return {};
     if (rest) *rest = raw.mid(2).trimmed();
     return busy ? QStringLiteral("working") : QStringLiteral("idle");
+}
+
+QString Agent::fromCodexTitle(const QString &raw, QString *task)
+{
+    QStringList parts = raw.split(QStringLiteral(" | "));
+    QString state = QStringLiteral("idle");
+    static const QRegularExpression asks("^\\[ . \\] Action Required$");
+    if (asks.match(parts.first()).hasMatch()) {
+        parts.removeFirst();
+        state = QStringLiteral("waiting");
+    } else if (const QString s = fromTitle(parts.first(), &parts.first()); s == "working") state = s;
+    if (!parts.isEmpty()) parts.removeLast(); // the folder
+    if (task) *task = oneLine(parts.join(QStringLiteral(" | ")), 60);
+    return state;
 }

@@ -58,3 +58,9 @@ Apps with a settings file take this:
 **ChatGPT's "Work with Apps" on macOS** reads terminals through the system's accessibility interface, but only those on a list that
 OpenAI keeps: Terminal, iTerm, Warp and Prompt. axeTerm offers its text through that interface, so nothing is missing on this side, but it
 is not on the list.
+
+## Colors on the tabs
+
+A stripe on each tab shows what goes on in it, for agents and for ordinary commands: blue works, yellow waits for you, green is done, red
+failed. What you have already looked at steps back. `tab-status-colors = false` turns it off. Codex needs no setup: axeTerm follows the title
+Codex gives its terminal, so leave its `terminal_title` setting on.

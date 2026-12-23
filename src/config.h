@@ -103,6 +103,8 @@ public:
     Q_INVOKABLE void reload();
     void setListed(const QString &key, const QString &value, bool on);
     Q_INVOKABLE QColor ink(int index) const;
+    // Untinted: signs that have to differ, also on a screen of one color.
+    Q_INVOKABLE QColor signal(int index) const { return m_theme.palette[size_t(qBound(0, index, 255))]; }
     // Changes one line of the file and leaves every other line alone.
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
     Q_INVOKABLE void applyLook(const QString &name);

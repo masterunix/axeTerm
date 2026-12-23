@@ -22,6 +22,8 @@ struct Agent {
     void to(const QString &newState);
     // One event of Claude Code's hooks. True if anything changed.
     bool hook(const QJsonObject &event);
+    // Codex: "⠋ Fix the tabs | folder", "[ ! ] Action Required | Fix the tabs | folder", and without a sign when it is done.
+    static QString fromCodexTitle(const QString &raw, QString *task);
     // Titles like "⠂ Fix the tabs" and "✳ Fix the tabs": the state, and the rest without the sign.
     static QString fromTitle(const QString &raw, QString *rest);
 };

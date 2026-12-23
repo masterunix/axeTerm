@@ -108,6 +108,7 @@ const QList<Def> &defs()
         {"tab-width", 220},
         {"tab-title", QStringLiteral("title")},         // title | folder | process
         {"tab-numbers", true},
+        {"tab-status-colors", true},                    // blue works, yellow waits, green done, red failed
         {"tab-activity", true},                         // spinner and new-output dot
         {"tab-new-position", QStringLiteral("end")},    // end | current
         {"tab-close-focus", QStringLiteral("right")},   // right | left

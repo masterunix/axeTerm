@@ -1030,6 +1030,66 @@ for line in sys.stdin:
         drop->close();
         QTest::qWait(50);
     }
+    // The titles are what Codex 0.179 really sent.
+    void codexIsDoneSometimes()
+    {
+        QDir().mkpath(m_dir.filePath("bin2")); // a real program of that name
+        QVERIFY(QFile::copy(QStandardPaths::findExecutable("sleep"), m_dir.filePath("bin2/codex")));
+        js(QString("newTab('', '%1 60')").arg(m_dir.filePath("bin2/codex")));
+        TerminalView *t = term();
+        auto say = [&](const char *title) { QMetaObject::invokeMethod(t, "printForTest", Q_ARG(QByteArray, QByteArray("\x1b]0;") + title + "\x07.")); t->watchForTest(); return t->agent()["state"].toString(); };
+        QTRY_VERIFY((print("."), t->process().section('/', -1) == "codex")); // looked up when it prints
+        QCOMPARE(say("empty"), QString("idle"));
+        QCOMPARE(say("⠋ empty"), QString("idle")); // only starting
+        QCOMPARE(say("empty"), QString("idle"));
+        QCOMPARE(say("⠹ Run the command: touch x.txt | empty"), QString("working"));
+        QCOMPARE(t->agent()["task"].toString(), QString("Run the command: touch x.txt"));
+        QCOMPARE(say("⠧ Create x.txt | empty"), QString("working"));
+        QCOMPARE(say("[ ! ] Action Required | Create x.txt | empty"), QString("waiting"));
+        QCOMPARE(say("[ . ] Action Required | Create x.txt | empty"), QString("waiting"));
+        QCOMPARE(say("⠧ Create x.txt | empty"), QString("working"));
+        QCOMPARE(say("Create x.txt | empty"), QString("done"));
+        QCOMPARE(t->agent()["task"].toString(), QString("Create x.txt"));
+        for (int i = 0; i < 30; ++i) { QMetaObject::invokeMethod(t, "printForTest", Q_ARG(QByteArray, "\x1b[H*")); t->watchForTest(); QTest::qWait(80); }
+        QCOMPARE(t->agent()["state"].toString(), QString("done")); // its idle screen never stands still
+        QCOMPARE(say("⠧ Create x.txt | empty"), QString("working"));
+    }
+    void tabsShowTheirStatus()
+    {
+        set("tab-position", "left");
+        act("new_tab");
+        act("goto_tab:1");
+        TerminalView *other = qobject_cast<TerminalView *>(js("tabModel.get(1).page.current.term").value<QObject *>());
+        auto stripe = [&](int i) -> QQuickItem * {
+            QQuickItem *row = js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>();
+            for (QQuickItem *c : row ? row->childItems() : QList<QQuickItem *>()) if (c->objectName() == "status") return c;
+            return nullptr;
+        };
+        QTRY_VERIFY(stripe(1) && !stripe(1)->isVisible());
+        const QList<QPair<QString, int>> all = {{"working", 4}, {"waiting", 3}, {"failed", 1}, {"done", 2}};
+        for (const auto &[state, ink] : all) {
+            other->agentStatus("codex", state, "x", "y");
+            QTRY_VERIFY(stripe(1)->isVisible());
+            QCOMPARE(stripe(1)->property("color").value<QColor>(), m_cfg->signal(ink));
+            QCOMPARE(stripe(1)->opacity(), 1.0);
+        }
+        QSet<QRgb> seen; // four that differ, whatever the look
+        for (const char *look : {"ibm-3278", "e-ink", "neon-cyan"}) {
+            act(QString("look:") + look);
+            seen.clear();
+            for (int i : {1, 2, 3, 4}) { seen << m_cfg->signal(i).rgb(); QVERIFY(m_cfg->signal(i).hslSaturationF() > 0.15); }
+            QCOMPARE(seen.size(), 4);
+        }
+        act("goto_tab:2"); // seen, so it steps back
+        QTRY_COMPARE(stripe(1)->opacity(), 0.4);
+        other->agentStatus("codex", "idle", "", "");
+        QTRY_VERIFY(!stripe(1)->isVisible());
+        set("tab-status-colors", false);
+        other->agentStatus("codex", "waiting", "", "");
+        QTest::qWait(30);
+        QVERIFY(!stripe(1)->isVisible());
+        m_cfg->unset("tab-status-colors");
+    }
     void toolbeltHelps()
     {
         ghosttyFolder("/usr/lib");

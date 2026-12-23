@@ -92,6 +92,7 @@ public:
     qint64 lastFocus() const { return m_lastFocus; }
     // As if the program had printed it.
     Q_INVOKABLE void printForTest(const QByteArray &b) { feed(b.constData(), size_t(b.size())); updateMeta(); damage(); }
+    void watchForTest() { watchAgent(); }
     void agentHook(const QString &name, const QJsonObject &event);
     void agentStatus(const QString &name, const QString &state, const QString &text, const QString &task);
     Q_INVOKABLE void agentSeen();
@@ -380,7 +381,8 @@ private:
     quint64 m_stamp = 1;
     qint64 m_lastFocus = 0;
     bool m_agentSigns = false;          // its title shows whether it works
-    QElapsedTimer m_agentBurst, m_agentOutput;
+    QElapsedTimer m_agentBurst, m_agentOutput, m_agentAge;
+    bool m_agentAsked = false;          // somebody typed something into it
     QTimer m_agentQuiet;
     bool m_readOnly = false, m_mouseReporting = true, m_bare = false;
     QFile m_log;

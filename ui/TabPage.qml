@@ -18,6 +18,7 @@ Item {
     property string customTitle: ""
     property bool attention: false // output or a bell while in the background
     property bool failed: false
+    property bool finished: false  // a command ended while nobody looked
     property var dividers: []
     readonly property string tint: ownTint || (current ? current.term.givenColor : "") || rules.tabColor || ""
     property string ownTint: ""    // the tab's own color, as #rrggbb
@@ -36,7 +37,7 @@ Item {
     }
     readonly property bool inView: visible && Window.active
     onInViewChanged: look()
-    function look() { if (inView && current) current.term.agentSeen() }
+    function look() { if (!inView) return; finished = false; if (current) current.term.agentSeen() }
     property int revision: 0
     Connections { target: Config; function onChanged() { ++page.revision } }
     readonly property string title: {

@@ -23,6 +23,7 @@ Item {
     // Space taken from the terminal. Expanding on hover never changes it.
     readonly property int reserved: !visible ? 0 : vertical ? (expand === "always" ? full : rail) : 34
     property int renaming: -1
+    function rowAt(i) { return list.itemAtIndex(i) }
 
     property bool glassy: false // the effects see to the transparency
     readonly property color ownInk: { strip.cfg.opts.tabBarForeground; return strip.cfg.colorOption("tab-bar-foreground") }
@@ -109,7 +110,11 @@ Item {
             readonly property var agent: strip.cfg.opts.aiStatus ? page.agent : ({})
             readonly property bool told: agent.state !== undefined
             readonly property string sign: agent.state === "waiting" ? "?" : !agent.unseen ? "" : agent.state === "done" ? "✓" : agent.state === "failed" ? "!" : ""
-            readonly property color tone: agent.state === "waiting" ? strip.cfg.ink(3) : agent.state === "failed" ? strip.cfg.ink(1) : strip.cfg.ink(2)
+            // What it is up to, as a color: an agent, or a command.
+            readonly property string status: told ? agent.state : page.running ? "working" : page.finished ? page.failed ? "failed" : "done" : ""
+            readonly property color tone: { strip.cfg.opts; return strip.cfg.signal({ waiting: 3, failed: 1, working: 4 }[status] ?? 2) }
+            readonly property bool toned: strip.cfg.opts.tabStatusColors && ["working", "waiting", "done", "failed"].includes(status)
+            readonly property bool fresh: status === "waiting" || status === "working" || (told ? agent.unseen === true : status !== "")
             readonly property string tip: !told ? "" : agent.name + " " + ({ working: agent.detail || "works", waiting: "waits for you" + (agent.message ? ": " + agent.message : ""),
                 done: "is done" + (agent.message ? ": " + agent.message : ""), failed: "failed: " + agent.message }[agent.state] ?? "is ready")
             onHotChanged: if (hot && told) strip.hint(tab); else strip.unhint(tab)
@@ -135,6 +140,17 @@ Item {
                 Rectangle { visible: strip.edge !== "left"; x: parent.width - 1; width: 1; height: parent.height; color: parent.line }
             }
 
+            Rectangle { // along the outer edge
+                objectName: "status"
+                visible: tab.toned
+                color: tab.tone
+                opacity: tab.fresh ? 1 : 0.4 // you know about it already
+                readonly property int thick: 3
+                x: strip.edge === "right" ? parent.width - thick : 0
+                y: strip.vertical ? 3 : strip.edge === "top" ? 0 : parent.height - thick
+                width: strip.vertical ? thick : parent.width - 6
+                height: strip.vertical ? parent.height - 6 : thick
+            }
             MouseArea {
                 id: area
                 anchors.fill: parent
@@ -188,7 +204,7 @@ Item {
                         visible: tab.busy
                         property int step: 0
                         text: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[step]
-                        color: tab.mark
+                        color: tab.toned ? tab.tone : tab.mark
                         Timer { interval: 110; repeat: true; running: spinner.visible && strip.visible && strip.Window.active; onTriggered: spinner.step = (spinner.step + 1) % 10 }
                     }
                     Rectangle { // new output while you were elsewhere
@@ -213,7 +229,8 @@ Item {
                     text: tab.tip
                     elide: Text.ElideRight
                     font.pixelSize: 11
-                    opacity: 0.6
+                    color: tab.toned && tab.fresh ? tab.tone : strip.ink
+                    opacity: tab.toned && tab.fresh ? 1 : 0.6
                 }
                 Rectangle {
                     visible: tab.roomy && tab.hot && strip.renaming !== tab.index
