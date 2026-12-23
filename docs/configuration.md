@@ -319,6 +319,8 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 **Mouse:** right-click a tab for its menu, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
+`axeterm --save-arrangement work` saves the open windows, `axeterm --arrangement work` starts with them.
+
 ## A window that drops down
 
 `axeterm --drop-down` shows a terminal at an edge of the screen, over everything else, and hides it again; what runs in it goes on. Bind it to

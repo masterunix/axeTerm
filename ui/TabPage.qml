@@ -358,14 +358,16 @@ Item {
         dividers = zoomed ? [] : lines
     }
     function save() {
-        const walk = n => n.pane && n.pane.url ? { url: n.pane.url } : n.pane ? { cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
+        const walk = n => n.pane && n.pane.url ? { url: n.pane.url } : n.pane ? { id: n.pane.term.paneId, cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
                                  : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
         if (tmux) return null // tmux keeps those
         return tree ? { title: customTitle, tint: ownTint, group: group, tree: walk(tree), floats: floats.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, pane: walk({ pane: f.pane }) })) } : null
     }
     function webPane(url) { const p = App.createPane(page, { url: url, tmuxPane: "web" }); panes = panes.concat([p]); paneCreated(p); return p }
+    // What a saved window says to type there, as if somebody did.
+    function typed(p, text) { if (text) p.term.sendBytes(text); return p }
     function restore(s) {
-        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : n.url ? { pane: webPane(n.url) } : { pane: makePane(n.cwd, n.ssh || "", n.profile || "") }
+        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : n.url ? { pane: webPane(n.url) } : { pane: typed(makePane(n.cwd, n.ssh || "", n.profile || ""), n.type) }
         customTitle = s.title || ""
         ownTint = s.tint || ""
         tree = walk(s.tree)

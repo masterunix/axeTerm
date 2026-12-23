@@ -71,10 +71,12 @@ int main(int argc, char *argv[])
     const QCommandLineOption toggle("toggle", "Show or hide the running axeTerm; start it if there is none.");
     const QCommandLineOption exec("e", "Run a command instead of the shell: everything after -e.");
     const QCommandLineOption importCrt("import-crt", "Copy the settings of cool-retro-term, then exit.");
+    const QCommandLineOption arrangement("arrangement", "Open the windows saved as <name>, or in a file.", "name");
+    const QCommandLineOption keep("save-arrangement", "Save the windows of the axeTerm that is open as <name>.", "name");
     const QCommandLineOption title("title", "Title of the window.", "text");
     const QCommandLineOption hold("hold", "Stay open when the command has ended.");
     const QCommandLineOption drop("drop-down", "Show or hide a window at the edge of the screen; start axeTerm if it is not open.");
-    cli.addOptions({drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
+    cli.addOptions({arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     // Everything after -e belongs to the command, dashes included.
     QStringList args = app.arguments(), command;
@@ -84,11 +86,11 @@ int main(int argc, char *argv[])
     }
     cli.process(args);
 
-    if (cli.isSet(act) || cli.isSet(toggle) || cli.isSet(drop)) {
+    if (cli.isSet(act) || cli.isSet(toggle) || cli.isSet(drop) || cli.isSet(keep)) {
         QLocalSocket s;
         s.connectToServer(App::socketName());
         if (s.waitForConnected(500)) {
-            s.write((cli.isSet(drop) ? QString("drop-down") : cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
+            s.write((cli.isSet(keep) ? "arrangement " + cli.value(keep) : cli.isSet(drop) ? QString("drop-down") : cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
             s.waitForBytesWritten(500);
             s.disconnectFromServer();
             return 0;
@@ -132,6 +134,10 @@ int main(int argc, char *argv[])
     QString start = cli.isSet(dir) ? QDir(cli.value(dir)).absolutePath() : QString();
     // Typed into a shell, "axeterm" means "here"; from a launcher it means home.
     if (start.isEmpty() && isatty(STDIN_FILENO)) start = QDir::currentPath();
+    if (cli.isSet(arrangement)) {
+        if (axeterm.restoreArrangement(cli.value(arrangement))) return QGuiApplication::exec();
+        fprintf(stderr, "axeTerm: nothing saved as %s\n", qPrintable(cli.value(arrangement)));
+    }
     axeterm.firstWindow = {{"fixedTitle", cli.value(title)}, {"hold", cli.isSet(hold)}};
     axeterm.restoreOrOpen(start, quoted.join(' '));
     return QGuiApplication::exec();

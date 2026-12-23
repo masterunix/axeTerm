@@ -1461,6 +1461,26 @@ for line in sys.stdin:
         QCOMPARE(tabs(), n);
         m_cfg->unset("after-exit");
     }
+    void savedWindowsTypeForYou()
+    {
+        QFile f(m_dir.filePath("again.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"windows":[{"current":1,"tabs":[{"title":"","tree":{"cwd":"/usr"}},{"title":"chat","tree":{"across":true,"ratio":0.5,"a":{"cwd":"/usr/share","type":"typed for you"},"b":{"cwd":"/"}}}]}]})");
+        f.close();
+        const auto before = m_app->windows().size();
+        QVERIFY(!m_app->restoreArrangement(m_dir.filePath("missing.json")));
+        QVERIFY(m_app->restoreArrangement(f.fileName()));
+        QCOMPARE(m_app->windows().size(), before + 1);
+        m_win->setProperty("closing", true);
+        m_win->close();
+        m_win = qobject_cast<QQuickWindow *>(m_app->windows().last().value<QObject *>());
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(current(), 1);
+        QCOMPARE(js("page.title").toString(), QString("chat"));
+        QTRY_VERIFY(js("page.panes[0].term.screenText()").toString().contains("typed for you"));
+        QTRY_COMPARE(js("page.panes[0].term.currentDirectory()").toString(), QString("/usr/share"));
+        QVERIFY(!js("page.save().tree.a.id").toString().isEmpty());
+    }
     void toolbeltHelps()
     {
         ghosttyFolder("/usr/lib");

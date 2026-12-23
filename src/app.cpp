@@ -99,7 +99,8 @@ void App::listen()
 {
     if (m_server.isListening()) return;
     m_server.setSocketOptions(QLocalServer::UserAccessOption); // it can type into shells
-    if (m_server.listen(socketName())) return;
+    // Ask first: with that option Qt moves its socket over whatever is there, and an
+    // axeTerm that was reachable would not be any more.
     QLocalSocket probe;
     probe.connectToServer(socketName());
     if (probe.waitForConnected(200)) { // another axeTerm answers already; our own panes still need us
@@ -121,6 +122,7 @@ QQuickWindow *App::front() const
 void App::remote(const QString &line)
 {
     if (line == "drop-down") toggleDropDown();
+    else if (line.startsWith("arrangement ")) saveArrangement(line.mid(12));
     else if (line == "toggle") {
         if (m_windows.isEmpty()) { newWindow(); return; } // kept running without one
         const bool shown = std::any_of(m_windows.cbegin(), m_windows.cend(), [](const auto &w) { return w && w->isVisible(); });
@@ -366,7 +368,7 @@ void App::saveArrangement(const QString &name)
 
 bool App::restoreArrangement(const QString &name)
 {
-    QFile f(stateDir() + '/' + safeName(name) + ".json");
+    QFile f(name.startsWith('/') ? name : stateDir() + '/' + safeName(name) + ".json");
     if (!f.open(QIODevice::ReadOnly)) return false;
     const QJsonArray windows = QJsonDocument::fromJson(f.readAll()).object().value("windows").toArray();
     for (const QJsonValue &w : windows) newWindow({}, {}, w.toVariant());
