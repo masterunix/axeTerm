@@ -132,6 +132,7 @@ const QList<Def> &defs()
         {"badge-opacity", 0.22},
         {"badge-size", 0.12},
         {"status-bar", false},
+        {"status-bar-panes", false},     // one below each pane instead of one for all
         {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
         {"command-times", false},
         {"line-times", false},
@@ -209,6 +210,7 @@ const QList<Def> &defs()
         {"ignore-notifications", QString()}, // a pattern: those of programs that match it are not shown
         {"bell-sound", QString()},        // system, or a sound file
         {"bell-attention", true},
+        {"bell-ignore", QString()},      // programs whose bell is not heard
         {"paste-protection", true},
         {"clipboard-write", true},
         {"tmux-clipboard", true},         // what is copied in an attached tmux is copied here

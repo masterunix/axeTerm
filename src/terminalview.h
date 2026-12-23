@@ -113,6 +113,8 @@ public:
     Q_INVOKABLE void agentSeen();
     // The last command: command, output, exit_code, running
     Q_INVOKABLE QVariantMap lastRun(bool withOutput = true) const;
+    // Every finished command in the scrollback, or those the selection touches: command, output
+    Q_INVOKABLE QVariantList runs(bool selected) const;
     QString folder() const;
     QString process() const { return m_process; }
     bool logging() const { return m_log.isOpen(); }
@@ -324,6 +326,7 @@ private:
     void openLink(const QString &link);
     void copyModeKey(QKeyEvent *e);
     bool lastOutput(GhosttySelection &s) const;
+    bool outputOf(const Mark &m, GhosttySelection &s) const;
     QString typedCommand() const;
     void changeAgent(const Agent &to);
     void watchAgent();

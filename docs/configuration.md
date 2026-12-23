@@ -90,7 +90,8 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `tab-title` | `title` | `title` `folder` `process` |
 | `tab-numbers` `tab-activity` | `true` | Numbers; the spinner and the dot for new output |
 | `tab-new-position` `tab-close-focus` | `end` `right` | New tabs at the `end` or after the `current` one; which neighbor follows a closed tab |
-| `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git agent process size plugins load memory battery clock host user` |
+| `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git changes agent process tmux size plugins cpu load memory network battery clock host user`; `clock:ddd_HH:mm:ss` for a format of your own; other words are shown as they are |
+| `status-bar-panes` | `false` | One below each pane instead |
 | `badge` `badge-opacity` `badge-size` | | Large faint text in the corner: `{title} {folder} {path} {process} {host} {user} {size}` |
 | `window-title` | the tab's | The same placeholders |
 | `window-state` | `normal` | `maximized` `fullscreen` |
@@ -169,6 +170,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `notify-focused` | `false` | Notify about the tab in view, too |
 | `desktop-notifications` | `true` | Let programs notify you |
 | `ignore-notifications` | | A pattern; what programs say that matches it is not shown |
+| `bell-ignore` | | Programs whose bell is not heard, such as `vim less` |
 | `bell-sound` `bell-attention` | `true` | `system` or a sound file; mark the window as urgent |
 | `confirm-close` | `true` | Ask when something is still running |
 | `restore-session` | `true` | Bring windows back at the next start, see below |
@@ -320,7 +322,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
-`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
+`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown`; those the selection touches, or all), `show_changes`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
 **Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own, Ctrl+click or Shift+click to choose
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that

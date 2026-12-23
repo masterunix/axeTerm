@@ -642,6 +642,7 @@ Rectangle {
 
                 Heading { text: "Status bar" }
                 Toggle { text: "Status bar"; key: "status-bar"; prop: "statusBar" }
+                Toggle { text: "One below each pane"; key: "status-bar-panes"; prop: "statusBarPanes" }
                 Field { text: "Shows"; key: "status-bar-items"; prop: "statusBarItems"; hint: "folder git clock" }
                 Note { text: "Any of: folder git process size load memory battery clock host user" }
 
@@ -730,6 +731,7 @@ Rectangle {
                 Toggle { text: "Flash on bell"; key: "visual-bell"; prop: "visualBell" }
                 Toggle { text: "Ask for attention on bell"; key: "bell-attention"; prop: "bellAttention" }
                 Field { text: "Bell sound"; key: "bell-sound"; prop: "bellSound"; hint: "system, or a file" }
+                Field { text: "No bell from"; key: "bell-ignore"; prop: "bellIgnore"; hint: "vim less" }
                 Note { text: "You are told when a command this long ends out of sight; 0 is never. Changes to the shell apply to new tabs." }
 
                 Heading { text: "Logs and more" }

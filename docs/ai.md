@@ -10,7 +10,7 @@ Run Claude Code, Codex or another agent in a tab, and the tab tells you about it
 - Pointing at the tab shows the current step, such as "Edits login.ts". Vertical tabs show it all the time.
 - You get a notification when an agent you are not looking at needs you or finishes.
 
-Ctrl+Shift+L lists the agents of every tab and window. Ctrl+Shift+J goes to the one that needs you most.
+Ctrl+Shift+L lists the agents of every tab and window, with what is changed (git) in the folder of each; D shows those changes. Ctrl+Shift+J goes to the one that needs you most.
 
 Claude Code tells axeTerm by itself whether it works, waits for you, is done, or still has something running in the background. There is
 nothing to set up. It uses the [program status protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), which works

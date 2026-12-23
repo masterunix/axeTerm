@@ -66,7 +66,7 @@ Window {
         ["Copy", "copy"], ["Paste", "paste"], ["Paste selection", "paste_selection"], ["Paste as one quoted word", "paste_escaped"],
         ["Paste slowly", "paste_slowly"], ["Edit, then paste", "paste_edited"], ["Paste as one line", "paste_as:line"], ["Paste with tabs as spaces", "paste_as:spaces"], ["Paste as plain characters", "paste_as:plain"],
         ["Paste as Base64", "paste_as:base64"], ["Paste, decoding Base64", "paste_as:decoded"], ["Paste a file as Base64…", "paste_file"],
-        ["Copy the last command", "copy_last_command"], ["Copy the last command with its output", "copy_last_run"], ["Copy the last command and output as Markdown", "copy_last_run:markdown"], ["Next note", "next_note"], ["Previous note", "previous_note"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
+        ["Copy the last command", "copy_last_command"], ["Copy the last command with its output", "copy_last_run"], ["Copy the last command and output as Markdown", "copy_last_run:markdown"], ["Copy the selected commands with their output", "copy_runs"], ["Copy the selected commands as Markdown", "copy_runs:markdown"], ["Show what is changed here (git)", "show_changes"], ["Next note", "next_note"], ["Previous note", "previous_note"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
         ["Copy with colors", "copy_as:styled"], ["Copy as HTML", "copy_as:html"], ["Copy with escape codes", "copy_as:codes"], ["Copy as one line", "copy_as:line"],
         ["Type a password…", "password"], ["Save a password…", "save_password"], ["Forget a password…", "forget_password"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Complete a word from the screen", "autocomplete"],
         ["Select with the keyboard", "copy_mode"], ["Write a command in a box", "composer"], ["Select all", "select_all"],
@@ -310,7 +310,7 @@ Window {
             if (!win.active) win.alert(0)
         })
         on(t.inputBlocked, () => say("This pane is read-only"))
-        on(t.bell, () => { App.playBell(Config.opts.bellSound); if (!win.active && Config.opts.bellAttention) win.alert(0); if (!p.visible) p.attention = true })
+        on(t.bell, () => { if (Config.opts.bellIgnore.split(/[\s,]+/).includes(t.process)) return; App.playBell(Config.opts.bellSound); if (!win.active && Config.opts.bellAttention) win.alert(0); if (!p.visible) p.attention = true })
     }
     function notify(p, title, body) {
         if (win.active && p === win.page && !Config.opts.notifyFocused) return
@@ -509,6 +509,13 @@ Window {
     function say(text) { toast.show(text) }
     function ask(title, body, verb, then) { dialog.show(title, body, verb, then) }
 
+    // A command as it stood there, and what it printed
+    function runText(r, markdown) {
+        const text = "$ " + r.command + "\n" + (r.output || "").replace(/\s+$/, "")
+        let fence = "```"
+        while (text.includes(fence)) fence += "`"
+        return markdown ? fence + "console\n" + text.replace(/\n$/, "") + "\n" + fence + "\n" : text
+    }
     function perform(spec) {
         const cut = spec.indexOf(":")
         const name = cut < 0 ? spec : spec.slice(0, cut), arg = cut < 0 ? "" : spec.slice(cut + 1)
@@ -611,11 +618,22 @@ Window {
         case "copy_last_run": { // the command with what it printed
             const r = t.lastRun()
             if (!r.command) { toast.show("No command yet"); break }
-            const text = "$ " + r.command + "\n" + (r.output || "").replace(/\s+$/, "")
-            let fence = "```"
-            while (text.includes(fence)) fence += "`"
-            App.copyText(arg === "markdown" ? fence + "console\n" + text.replace(/\n$/, "") + "\n" + fence + "\n" : text)
+            App.copyText(runText(r, arg === "markdown"))
             toast.show("Copied " + r.command + " with its output")
+            break
+        }
+        case "show_changes": { // until q
+            const dir = arg || (t.sshHost ? "" : t.currentDirectory())
+            if (!App.gitBranch(dir)) { toast.show("There is no git repository here"); break }
+            newTab(dir, "env LESS=R git -c core.fsmonitor=false diff --stat --patch HEAD")
+            page.customTitle = "changes"
+            break
+        }
+        case "copy_runs": {
+            const l = t.runs(t.hasSelection)
+            if (!l.length) { toast.show("No finished command" + (t.hasSelection ? " in the selection" : "")); break }
+            App.copyText(l.map(r => runText(r, arg === "markdown")).join("\n"))
+            toast.show("Copied " + l.length + (l.length > 1 ? " commands" : " command"))
             break
         }
         case "copy_last_command": { const c = t.lastRun(false).command; if (c) App.copyText(c); toast.show(c ? "Copied " + c : "No command yet"); break }
@@ -864,7 +882,7 @@ Window {
         }
         StatusBar {
             id: status
-            visible: cfg.opts.statusBar
+            visible: cfg.opts.statusBar && !(cfg.opts.statusBarPanes && win.page && win.page.panes.length > 1 && !win.page.tmux && !win.page.zoomed)
             glassy: effects.glassy
             pane: win.page ? win.page.current : null
             x: area.x; width: area.width

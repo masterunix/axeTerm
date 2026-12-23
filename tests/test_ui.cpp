@@ -1659,6 +1659,70 @@ for line in sys.stdin:
         act("close_chosen_tabs");
         QTRY_COMPARE(tabs(), 1);
     }
+    void changesAreCounted()
+    {
+        if (QStandardPaths::findExecutable("git").isEmpty()) QSKIP("git is not installed");
+        const QString repo = m_dir.filePath("repo");
+        QDir().mkpath(repo);
+        auto git = [&](QStringList a) { QProcess p; p.start("git", QStringList{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"} + a); p.waitForFinished(5000); return p.exitCode(); };
+        auto put = [&](const QString &name, const QByteArray &t) { QFile f(repo + '/' + name); if (f.open(QIODevice::WriteOnly)) f.write(t); };
+        QCOMPARE(git({"init", "-q", "-b", "main"}), 0);
+        put("a", "1\n2\n3\n");
+        git({"add", "."});
+        QCOMPARE(git({"commit", "-qm", "x"}), 0);
+        put("a", "1\n3\n4\n5\n");
+        put("new", "x");
+        QVERIFY(m_app->changes(repo).isEmpty()); // not known yet, and nobody waits for it
+        QTRY_COMPARE(m_app->changes(repo)["files"].toInt(), 2);
+        const QVariantMap c = m_app->changes(repo);
+        QCOMPARE(c["added"].toInt(), 2);
+        QCOMPARE(c["removed"].toInt(), 1);
+        QCOMPARE(c["branch"].toString(), QString("main"));
+        QVERIFY(m_app->changes(m_dir.filePath("nowhere")).isEmpty());
+
+        js("newTab('" + repo + "', '')");
+        term()->agentHook("claude", {{"hook_event_name", "UserPromptSubmit"}, {"prompt", "Change things"}});
+        act("agents");
+        QTRY_COMPARE(js("agentList.changed(agentList.list[0].path)").toString(), QString("±2  +2  −1"));
+        key(Qt::Key_D);
+        QCOMPARE(tabs(), 3);
+        QTRY_VERIFY(term()->screenText().contains("a | 3 ++-"));
+        type("q");
+        QTRY_COMPARE(tabs(), 2);
+        set("status-bar", true);
+        set("status-bar-items", "git changes cpu network clock:HH_mm nothing-else");
+        QTRY_VERIFY(js("status.changed.files").toInt() == 2);
+        QCOMPARE(js("status.value('changes')").toString(), QString("±2 +2 −1"));
+        QVERIFY(js("status.value('clock:HH_mm')").toString().contains(' '));
+#ifdef Q_OS_LINUX
+        QTRY_VERIFY(js("status.value('cpu')").toString().startsWith("cpu "));
+        QVERIFY(js("status.value('network')").toString().contains("B"));
+#endif
+        act("split_right");
+        const int rows = term()->gridSize().height();
+        set("status-bar-panes", true);
+        QCOMPARE(js("status.visible").toBool(), false);
+        QCOMPARE(js("page.current.foot").toInt(), 24);
+        QTRY_VERIFY(std::abs(term()->gridSize().height() - rows) <= 1); // where the common one was
+        for (const char *k : {"status-bar", "status-bar-items", "status-bar-panes"}) m_cfg->unset(k);
+    }
+    void severalRuns()
+    {
+        for (int i = 1; i <= 3; ++i) {
+            const QByteArray n = QByteArray::number(i);
+            print("\x1b]133;A\x07$ \x1b]133;B\x07" "do " + n + "\r\n\x1b]133;C\x07" + (i == 2 ? QByteArray() : "out " + n + "\r\n") + "\x1b]133;D;0\x07");
+        }
+        print("\x1b]133;A\x07$ \x1b]133;B\x07");
+        QCOMPARE(term()->runs(false).size(), 3);
+        QCOMPARE(term()->runs(false)[1].toMap()["output"].toString(), QString()); // not that of the third
+        act("copy_runs");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("$ do 1\nout 1\n$ do 2\n\n$ do 3\nout 3"));
+        // The selection is in the output of the first and the line of the second
+        const QPointF from = term()->mapToScene({30, js("term.cellSize.height").toDouble() * 1.5 + 14}), to = from + QPointF(40, js("term.cellSize.height").toDouble());
+        drag(from.toPoint(), to.toPoint());
+        QVERIFY(term()->hasSelection());
+        QCOMPARE(term()->runs(true).size(), 2);
+    }
     void tabsAreDraggedOut()
     {
         act("new_tab");

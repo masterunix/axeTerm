@@ -113,6 +113,9 @@ public:
     // For the status bar
     Q_INVOKABLE QString gitBranch(const QString &dir) const;
     Q_INVOKABLE QVariantMap system() const; // load, memory (%), battery (%), charging; what the system tells
+    // What is changed in a folder under git: branch, files, added, removed, ahead, behind. Empty until
+    // git has answered, which changesSeen() tells.
+    Q_INVOKABLE QVariantMap changes(const QString &dir);
     Q_INVOKABLE QString hostName() const;
     Q_INVOKABLE QString homePath() const;
     Q_INVOKABLE QString userName() const;
@@ -122,6 +125,7 @@ public:
     Q_INVOKABLE void screenshot(QQuickWindow *w, const QString &path);
 
 signals:
+    void changesSeen(const QString &dir);
     void action(QQuickWindow *window, const QString &spec);
     void captured(QQuickWindow *window, int key, int modifiers);
 
@@ -136,6 +140,9 @@ private:
     class QProcess *m_awake = nullptr;
     QStringList m_folders;
     QTimer m_foldersTimer;
+    struct Changes { QVariantMap seen; QElapsedTimer age; bool busy = false; };
+    QHash<QString, Changes> m_changes;
+    mutable struct { qint64 busy = 0, all = 0, in = 0, out = 0; QElapsedTimer since; QVariantMap last; } m_load;
     QList<QPointer<QQuickWindow>> m_windows;
     QLocalServer m_server;
     QPointer<QQuickWindow> m_capture;

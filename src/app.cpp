@@ -638,6 +638,52 @@ QString App::gitBranch(const QString &dir) const
     }
 }
 
+QVariantMap App::changes(const QString &dir)
+{
+    if (dir.isEmpty()) return {};
+    if (m_changes.size() > 200) m_changes.clear();
+    Changes &c = m_changes[dir];
+    if (c.busy || (c.age.isValid() && c.age.elapsed() < 3000)) return c.seen;
+    c.busy = true;
+    // Agents use git at the same time: take no locks. And run nothing that a repository brings along.
+    auto ask = [this, dir](const QStringList &what, const std::function<void(const QByteArray &)> &then) {
+        auto *p = new QProcess(this);
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("GIT_OPTIONAL_LOCKS", "0");
+        p->setProcessEnvironment(env);
+        p->setStandardInputFile(QProcess::nullDevice());
+        connect(p, &QProcess::finished, this, [p, then](int code) { then(code == 0 ? p->readAllStandardOutput() : QByteArray()); p->deleteLater(); });
+        connect(p, &QProcess::errorOccurred, this, [p, then](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { then({}); p->deleteLater(); } });
+        QTimer::singleShot(10000, p, [p] { p->kill(); });
+        p->start("git", QStringList{"-C", dir, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"} + what);
+    };
+    ask({"status", "--porcelain=v2", "--branch"}, [this, dir, ask](const QByteArray &status) {
+        QVariantMap m;
+        int files = 0;
+        for (const QByteArray &l : status.split('\n')) {
+            if (l.startsWith("# branch.head ")) m["branch"] = QString::fromUtf8(l.mid(14));
+            else if (l.startsWith("# branch.ab ")) { const auto w = l.split(' '); m["ahead"] = w.value(2).toInt(); m["behind"] = -w.value(3).toInt(); }
+            else if (!l.isEmpty() && !l.startsWith('#')) ++files;
+        }
+        if (!m.isEmpty()) m["files"] = files;
+        auto done = [this, dir, m](const QByteArray &numbers) {
+            QVariantMap all = m;
+            int added = 0, removed = 0;
+            for (const QByteArray &l : numbers.split('\n')) { const auto w = l.split('\t'); added += w.value(0).toInt(); removed += w.value(1).toInt(); }
+            if (!all.isEmpty()) { all["added"] = added; all["removed"] = removed; }
+            Changes &c = m_changes[dir];
+            c.busy = false;
+            c.age.start();
+            const bool news = c.seen != all;
+            c.seen = all;
+            if (news) emit changesSeen(dir);
+        };
+        if (files) ask({"diff", "--no-ext-diff", "--no-textconv", "--numstat", "HEAD"}, done);
+        else done({});
+    });
+    return m_changes[dir].seen;
+}
+
 QVariantMap App::system() const
 {
     QVariantMap m;
@@ -651,6 +697,31 @@ QVariantMap App::system() const
         }
         if (total > 0) m["memory"] = 100 * (total - free) / total;
     }
+    // Rates, measured since somebody last asked. Several bars may ask at once.
+    if (!m_load.since.isValid() || m_load.since.elapsed() > 900) {
+        qint64 busy = 0, all = 0, in = 0, out = 0;
+        if (QFile f("/proc/stat"); f.open(QIODevice::ReadOnly)) {
+            const auto w = f.readLine().simplified().split(' ');
+            for (int i = 1; i < qMin<int>(9, int(w.size())); ++i) { all += w[i].toLongLong(); if (i != 4 && i != 5) busy += w[i].toLongLong(); }
+        }
+        if (QFile f("/proc/net/dev"); f.open(QIODevice::ReadOnly))
+            for (const QByteArray &line : f.readAll().split('\n')) {
+                const qsizetype at = line.indexOf(':');
+                if (at < 0 || !QFileInfo::exists("/sys/class/net/" + QString::fromLatin1(line.left(at).trimmed()) + "/device")) continue; // real ones only
+                const auto w = line.mid(at + 1).simplified().split(' ');
+                in += w.value(0).toLongLong();
+                out += w.value(8).toLongLong();
+            }
+        if (m_load.since.isValid()) {
+            const double secs = qMax(0.001, m_load.since.elapsed() / 1000.0);
+            m_load.last["cpu"] = all > m_load.all ? 100.0 * double(busy - m_load.busy) / double(all - m_load.all) : 0.0;
+            m_load.last["received"] = qMax(0.0, double(in - m_load.in) / secs);
+            m_load.last["sent"] = qMax(0.0, double(out - m_load.out) / secs);
+        }
+        m_load.busy = busy; m_load.all = all; m_load.in = in; m_load.out = out;
+        m_load.since.start();
+    }
+    m.insert(m_load.last);
     for (const QString &b : QDir("/sys/class/power_supply").entryList({"BAT*"})) {
         const QString at = "/sys/class/power_supply/" + b;
         QFile c(at + "/capacity"), s(at + "/status");

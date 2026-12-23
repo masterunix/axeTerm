@@ -20,11 +20,18 @@ Item {
     readonly property color base: ownBase.valid ? ownBase : bar.cfg.background
 
     // What the machine is doing goes to the right, what the pane is doing to the left.
-    readonly property var machineItems: ["plugins", "load", "memory", "battery", "clock", "host", "user"]
+    readonly property var machineItems: ["plugins", "cpu", "load", "memory", "network", "battery", "clock", "host", "user"]
+    property var changed: ({})
+    function rate(n) { return n < 1000 ? Math.round(n) + " B" : n < 1e6 ? (n / 1e3).toFixed(0) + " kB" : (n / 1e6).toFixed(1) + " MB" }
     function value(item) {
+        if (item.startsWith("clock:")) return time ? Qt.formatDateTime(new Date(), item.slice(6).replace(/_/g, " ")) : ""
         switch (item) {
         case "folder": return term && term.sshHost ? term.sshHost + (term.cwd ? ":" + term.cwd : "") : term ? term.cwd.replace(new RegExp("^" + App.homePath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=/|$)"), "~") : ""
-        case "git": return branch ? "\ue0a0 " + branch : ""
+        case "git": return branch ? "\ue0a0 " + branch + (changed.ahead ? " ↑" + changed.ahead : "") + (changed.behind ? " ↓" + changed.behind : "") : ""
+        case "changes": return !changed.files ? "" : "±" + changed.files + (changed.added ? " +" + changed.added : "") + (changed.removed ? " −" + changed.removed : "")
+        case "tmux": return bar.pane && bar.pane.tmux ? "tmux " + bar.pane.tmux.session : ""
+        case "cpu": return system.cpu === undefined ? "" : "cpu " + Math.round(system.cpu) + "%"
+        case "network": return system.received === undefined ? "" : "↓ " + rate(system.received) + " ↑ " + rate(system.sent)
         case "process": return term ? term.process : ""
         case "size": return term ? term.gridSize.width + "×" + term.gridSize.height : ""
         case "load": return system.load === undefined ? "" : "load " + system.load.toFixed(2)
@@ -42,15 +49,18 @@ Item {
         return item // any other word is shown as it is
     }
     function look() {
-        time = Qt.formatTime(new Date(), "HH:mm")
+        if (!items) return // still being made
+        time = Qt.formatTime(new Date(), items.some(i => /^clock:.*s/.test(i)) ? "HH:mm:ss" : "HH:mm")
         system = App.system()
         branch = term && !term.sshHost && items.includes("git") ? App.gitBranch(term.cwd) : ""
+        changed = branch || (term && items.includes("changes")) ? !term.sshHost ? App.changes(term.cwd) : {} : {}
     }
+    Connections { target: bar.visible ? App : null; function onChangesSeen(dir) { if (bar.term && dir === bar.term.cwd) bar.changed = App.changes(dir) } }
     onTermChanged: if (visible) look()
     onItemsChanged: if (visible) look()
     onVisibleChanged: if (visible) look()
     Connections { target: bar.visible ? bar.term : null; function onCwdChanged() { bar.look() } }
-    Timer { interval: 3000; repeat: true; running: bar.visible && bar.Window.active; triggeredOnStart: true; onTriggered: bar.look() }
+    Timer { interval: (bar.items || []).some(i => /^clock:.*s/.test(i)) ? 1000 : 3000; repeat: true; running: bar.visible && bar.Window.active; triggeredOnStart: true; onTriggered: bar.look() }
 
     Rectangle { anchors.fill: parent; color: Qt.alpha(bar.base, bar.glassy ? 1 : bar.cfg.opts.backgroundOpacity) }
     Rectangle { width: parent.width; height: 1; color: Qt.tint(bar.base, Qt.alpha(bar.ink, 0.5)) }
@@ -70,13 +80,13 @@ Item {
         Row {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 18
-            Repeater { model: bar.items.filter(i => !bar.machineItems.includes(i)); Part {} }
+            Repeater { model: bar.items.filter(i => !bar.machineItems.includes(i.split(":")[0])); Part {} }
         }
     }
     Row {
         id: machine
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         spacing: 18
-        Repeater { model: bar.items.filter(i => bar.machineItems.includes(i)); Part {} }
+        Repeater { model: bar.items.filter(i => bar.machineItems.includes(i.split(":")[0])); Part {} }
     }
 }

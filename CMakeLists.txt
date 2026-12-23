@@ -138,6 +138,7 @@ if(AXETERM_TESTS)
         target_link_libraries(test_${name} PRIVATE axetermcore Qt6::Test)
         target_compile_definitions(test_${name} PRIVATE AXECTL="$<TARGET_FILE:axectl>" AXEMCP="$<TARGET_FILE:axeterm-mcp>")
         add_dependencies(test_${name} axectl axeterm-mcp)
+        target_compile_options(test_${name} PRIVATE -O0) # what is tested is optimized, the tests need not be
         foreach(part 0 1 2)
             add_test(NAME ${name}-${part} COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/part.sh $<TARGET_FILE:test_${name}> ${part} 3)
             # The null backend runs the full scene graph without needing a GPU.

@@ -256,6 +256,7 @@ QVariantList Api::agents() const
         if (a.isEmpty()) continue;
         a["pane"] = t->paneId();
         a["folder"] = t->folder();
+        a["path"] = t->sshHost().isEmpty() ? t->currentDirectory() : QString();
         a["title"] = t->title();
         l << a;
     }

@@ -799,29 +799,61 @@ void TerminalView::selectAll()
     if (ghostty_terminal_select_all(m_term, &s) == GHOSTTY_SUCCESS) setSelection(&s);
 }
 
+bool TerminalView::outputOf(const Mark &m, GhosttySelection &out) const
+{
+    GhosttyPointCoordinate at{};
+    if (ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return false;
+    // The output starts somewhere below the prompt line(s).
+    for (uint32_t dy = 1; dy < 40; ++dy) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_SCREEN;
+        pt.value.coordinate = {0, at.y + dy};
+        GhosttyGridRef ref{};
+        GhosttySelection s{};
+        if (ghostty_terminal_grid_ref(m_term, pt, &ref) != GHOSTTY_SUCCESS) return false;
+        if (ghostty_terminal_select_output(m_term, &ref, &s) != GHOSTTY_SUCCESS) continue;
+        out = s;
+        return true;
+    }
+    return false;
+}
+
 bool TerminalView::lastOutput(GhosttySelection &out) const
 {
     // The newest mark is the prompt we are sitting at, so look one further back.
     int skip = m_commandRunning ? 0 : 1;
-    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
-        if (skip-- > 0) continue;
-        GhosttyPointCoordinate at{};
-        if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return false;
-        // The output starts somewhere below the prompt line(s).
-        for (uint32_t dy = 1; dy < 40; ++dy) {
-            GhosttyPoint pt{};
-            pt.tag = GHOSTTY_POINT_TAG_SCREEN;
-            pt.value.coordinate = {0, at.y + dy};
-            GhosttyGridRef ref{};
-            GhosttySelection s{};
-            if (ghostty_terminal_grid_ref(m_term, pt, &ref) != GHOSTTY_SUCCESS) return false;
-            if (ghostty_terminal_select_output(m_term, &ref, &s) != GHOSTTY_SUCCESS) continue;
-            out = s;
-            return true;
-        }
-        return false;
-    }
+    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it)
+        if (skip-- <= 0) return outputOf(*it, out);
     return false;
+}
+
+QVariantList TerminalView::runs(bool selected) const
+{
+    uint32_t first = 0, last = UINT32_MAX;
+    if (selected) {
+        GhosttySelection s{};
+        GhosttyPointCoordinate a{}, b{};
+        if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS
+            || ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS
+            || ghostty_terminal_point_from_grid_ref(m_term, &s.end, GHOSTTY_POINT_TAG_SCREEN, &b) != GHOSTTY_SUCCESS) return {};
+        first = qMin(a.y, b.y);
+        last = qMax(a.y, b.y);
+    }
+    // From the end: each reaches down to the prompt after it.
+    QVariantList l;
+    uint32_t below = UINT32_MAX;
+    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
+        GhosttyPointCoordinate at{};
+        if (it->manual || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
+        const uint32_t next = std::exchange(below, at.y);
+        if (it->command.isEmpty() || it->exit < 0 || at.y > last || next <= first) continue;
+        GhosttySelection s{};
+        GhosttyPointCoordinate from{};
+        // One without output must not take that of the next.
+        const bool own = outputOf(*it, s) && ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &from) == GHOSTTY_SUCCESS && from.y < next;
+        l.prepend(QVariantMap{{"command", it->command}, {"output", own ? selectionText(&s) : QString()}, {"exit_code", it->exit}});
+    }
+    return l;
 }
 
 bool TerminalView::copyLastOutput()

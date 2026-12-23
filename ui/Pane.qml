@@ -28,7 +28,8 @@ FocusScope {
     onRulesChanged: term.ruleProfile = rules.profile ?? ""
     property bool untitled: false  // it has a frame with a title of its own, or tmux counts its lines
     readonly property int head: cfg.opts.paneTitles && !alone && !untitled ? 20 : 0
-    readonly property real room: Math.max(1, height - head)
+    readonly property int foot: cfg.opts.statusBar && cfg.opts.statusBarPanes && !alone && !untitled ? 24 : 0
+    readonly property real room: Math.max(1, height - head - foot)
     property bool alertWhenDone: false
     property bool hears: false     // typing goes to all that do
     function findCursor() { ring.restart() }
@@ -259,6 +260,12 @@ FocusScope {
         }
     }
 
+    Loader {
+        active: pane.foot > 0
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        sourceComponent: Component { StatusBar { width: parent ? parent.width : 0; pane: footOf } }
+    }
+    readonly property var footOf: pane
     Rectangle { // columns × rows while the size changes
         id: sizeNote
         property size seen: Qt.size(0, 0)

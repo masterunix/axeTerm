@@ -21,7 +21,13 @@ Item {
         const s = Math.max(0, Math.round((now - since) / 1000))
         return s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + " min" : Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min"
     }
-    Timer { interval: 1000; repeat: true; running: agents.open; onTriggered: agents.now = Date.now() }
+    // What is changed in the folder it works in
+    property int looked: 0
+    function changed(path) { looked; const c = path ? App.changes(path) : {}; return c.files ? "±" + c.files + "  +" + c.added + "  −" + c.removed : "" }
+    function review(i) { const a = list[i]; if (!a || !a.path) return; open = false; win.perform("show_changes:" + a.path) }
+    Connections { target: agents.open ? App : null; function onChangesSeen() { ++agents.looked } }
+    Timer { interval: 1000; repeat: true; running: agents.open; onTriggered: { agents.now = Date.now(); if (new Date().getSeconds() % 4 === 0) ++agents.looked } }
+    Keys.onPressed: e => { if (e.key === Qt.Key_D) { e.accepted = true; review(at) } }
     Keys.onEscapePressed: hide()
     Keys.onReturnPressed: go(at)
     Keys.onUpPressed: at = Math.max(0, at - 1)
@@ -36,6 +42,7 @@ Item {
         color: agents.win.cfg.background
         border.color: Qt.tint(agents.win.cfg.background, Qt.alpha(agents.win.cfg.foreground, 0.5))
         MouseArea { anchors.fill: parent }
+        Text { anchors { right: parent.right; rightMargin: 18 } y: 18; visible: agents.list.length > 0; text: "Enter goes there   D shows its changes"; color: agents.win.cfg.foreground; opacity: 0.5; font { family: agents.win.cfg.opts.fontFamily; pixelSize: 11 } }
         Text { x: 18; y: 16; text: "Agents"; color: agents.win.cfg.foreground; font { family: agents.win.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
         Text {
             visible: !agents.list.length
@@ -76,7 +83,16 @@ Item {
                     font { family: agents.win.cfg.opts.fontFamily; pixelSize: 12 }
                 }
                 Text {
-                    x: 42; y: 27; width: parent.width - x - 14
+                    id: changes
+                    objectName: "changes"
+                    anchors { right: parent.right; rightMargin: 14 }
+                    y: 27
+                    text: agents.changed(row.modelData.path)
+                    color: agents.win.cfg.foreground; opacity: 0.8
+                    font { family: agents.win.cfg.opts.fontFamily; pixelSize: 12 }
+                }
+                Text {
+                    x: 42; y: 27; width: parent.width - x - 14 - (changes.text ? changes.width + 12 : 0)
                     text: [row.modelData.name + " in " + row.modelData.folder, row.modelData.helpers ? row.modelData.helpers + " helpers" : "",
                            row.modelData.state === "working" ? row.modelData.detail : row.modelData.message].filter(s => s).join("   ")
                     textFormat: Text.PlainText; elide: Text.ElideRight
