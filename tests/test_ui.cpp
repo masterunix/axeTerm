@@ -412,6 +412,14 @@ for line in sys.stdin:
         QTRY_VERIFY(std::abs(red->cellSize().height() - plain->cellSize().height()) < 1);
         QTest::qWait(50);
     }
+    void tmuxDiesInTheMiddleOfAnAnswer()
+    {
+        print("\x1bP1000p%begin 1 1 0\r\n%end 1 1 0\r\n%begin 1 2 1\r\n\x1b]8;;http://a\x1b\\link\x1b]8;;\x1b\\\r\nhalf an ans");
+        QTRY_COMPARE(js("gates.length").toInt(), 1); // the end of a link is not the end
+        print("wer\r\n%exit\r\n\x1b\\after it");
+        QTRY_COMPARE(js("gates.length").toInt(), 0);
+        QVERIFY(term()->screenText().contains("after it"));
+    }
     // The real tmux, with a server of its own
     void tmuxWindowsAreTabs()
     {
@@ -1591,6 +1599,31 @@ for line in sys.stdin:
         act("close_tab");
         QTRY_VERIFY_WITH_TIMEOUT(gone.isNull(), 3000);
         set("undo-timeout", 5);
+    }
+    void tabsAreDraggedOut()
+    {
+        act("new_tab");
+        TerminalView *t = term();
+        const QPoint second(260, 14);
+        drag(second, QPoint(500, 60)); // a little beside the bar is still the bar
+        QCOMPARE(tabs(), 2);
+        const auto before = m_app->windows().size();
+        act("goto_tab:2");
+        drag(second, QPoint(500, 300));
+        QTRY_COMPARE(m_app->windows().size(), before + 1);
+        QCOMPARE(tabs(), 1);
+        QVERIFY(t->window() != m_win); // the pane itself went, with its program
+        auto *other = m_app->windows().last().value<QQuickWindow *>();
+        other->setProperty("closing", true);
+        other->close();
+    }
+    void whatDeadProgramsLeaveBehind()
+    {
+        print("\x1b[?1003h\x1b[?1006h\x1b]9;4;1;40\x07");
+        QTRY_COMPARE(term()->progress(), 40);
+        QVERIFY(term()->inspect()["modes"].toString().contains("mouse"));
+        print("\x1b]133;A\x07$ \x1b]133;B\x07");
+        QVERIFY(!term()->inspect()["modes"].toString().contains("mouse"));
     }
     void tabsInTheOrderOfUse()
     {

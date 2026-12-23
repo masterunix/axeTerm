@@ -188,6 +188,9 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
     m_frameTimer.setSingleShot(true);
     m_frameTimer.setInterval(300);
     connect(&m_frameTimer, &QTimer::timeout, this, &TerminalView::remember);
+    m_progressTimer.setSingleShot(true);
+    m_progressTimer.setInterval(15000);
+    connect(&m_progressTimer, &QTimer::timeout, this, [this] { m_progress = -1; emit progressChanged(); });
     m_metaTimer.setSingleShot(true);
     m_metaTimer.setInterval(250); // the foreground process changes without telling us
     connect(&m_metaTimer, &QTimer::timeout, this, &TerminalView::updateMeta);

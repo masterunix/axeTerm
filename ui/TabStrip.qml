@@ -198,11 +198,18 @@ Item {
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                 property bool dragging: false
                 property point from
-                onPressed: m => { from = Qt.point(m.x, m.y); dragging = false; if (m.button === Qt.LeftButton) strip.win.selectTab(tab.index) }
+                property bool out: false   // far enough from the bar to become a window
+                onOutChanged: if (out) strip.win.say("Let go, and it gets a window of its own")
+                onReleased: { const w = strip.win; if (dragging && out) Qt.callLater(() => w.perform("tab_to_new_window")); out = false }
+                onCanceled: out = false
+                onPressed: m => { from = Qt.point(m.x, m.y); dragging = out = false; if (m.button === Qt.LeftButton) strip.win.selectTab(tab.index) }
                 onPositionChanged: m => {
                     if (!(pressedButtons & Qt.LeftButton)) return
                     if (!dragging && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) < 8) return
                     dragging = true
+                    const at = mapToItem(strip, m.x, m.y), away = strip.vertical ? Math.max(-at.x, at.x - strip.width) : Math.max(-at.y, at.y - strip.height)
+                    out = away > 90 && strip.tabs.count > 1 && !tab.page.tmux
+                    if (out) return
                     const p = mapToItem(list.contentItem, m.x, m.y)
                     const over = list.indexAt(strip.vertical ? 5 : p.x, strip.vertical ? p.y : 5)
                     const to = over >= 0 ? over : (strip.vertical ? p.y : p.x) < 0 ? 0 : list.count - 1

@@ -321,7 +321,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
-**Mouse:** right-click a tab for its menu, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
+**Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
 `axeterm --save-arrangement work` saves the open windows, `axeterm --arrangement work` starts with them.

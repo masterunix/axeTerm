@@ -117,7 +117,7 @@ void TerminalView::installCallbacks()
         t->m_progress = r->state == GHOSTTY_TERMINAL_PROGRESS_STATE_REMOVE ? -1
             : r->state == GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE    ? 101
                                                                            : qBound(0, int(r->progress), 100);
-        QMetaObject::invokeMethod(t, &TerminalView::progressChanged, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(t, [t] { t->m_progress >= 0 ? t->m_progressTimer.start() : t->m_progressTimer.stop(); emit t->progressChanged(); }, Qt::QueuedConnection);
     });
     // Having this makes the core answer programs that ask whether we understand it.
     set(GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, +[](GhosttyTerminal, void *u, const GhosttyTerminalProgramStatus *s) {
@@ -540,6 +540,11 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
     case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START: {
         m_commandRunning = false;
         if (p.prompt_kind != GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY) break;
+        // A program that died may have left the mouse to itself. No shell asks for it.
+        if (bool mouse = false; ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &mouse) == GHOSTTY_SUCCESS && mouse) {
+            static const char off[] = "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l";
+            ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(off), sizeof off - 1);
+        }
         if (!m_later.isEmpty()) QTimer::singleShot(80, this, &TerminalView::typeLater);
         uint16_t y = 0;
         ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);

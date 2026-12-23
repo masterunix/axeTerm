@@ -73,7 +73,8 @@ QByteArray Tmux::read(const QByteArray &data)
         line(l);
     }
     // The control string ends with ESC \, also when tmux was killed.
-    if (const qsizetype st = m_buffer.indexOf("\x1b\\"); st >= 0 && !m_inBlock) {
+    // In an answer it may belong to what a pane shows, but no line of one starts with it.
+    if (const qsizetype st = m_buffer.indexOf("\x1b\\"); st == 0 || (st > 0 && !m_inBlock)) {
         m_ended = true;
         m_buffer.remove(0, st + 2);
     }

@@ -467,6 +467,7 @@ private:
     QList<Span> m_linkSpans, m_matchSpans;
     int m_searchTotal = 0, m_searchIndex = 0;
     int m_progress = -1;
+    QTimer m_progressTimer;          // without news for so long, whoever reported it is gone
     bool m_progressError = false;
     double m_scrollPos = 0, m_scrollLen = 1;
 };
