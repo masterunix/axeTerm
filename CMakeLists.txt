@@ -150,7 +150,7 @@ if(AXETERM_TESTS)
     endforeach()
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux") # reads /proc
-        foreach(how quitting crashing crashingAtOnce terminating restarting renewing several leaving dropDownFirst dropDownLast withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths folded arranged switchedOff programs scripts atOnce fullDisk wrongDoor nowhere reconnecting)
+        foreach(how quitting crashing crashingAtOnce terminating restarting renewing several leaving dropDownFirst dropDownLast withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths folded arranged switchedOff programs scripts atOnce fullDisk damaged wrongDoor nowhere reconnecting)
             add_test(NAME restore-${how} COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/restore.py ${CMAKE_BINARY_DIR} ${how})
             set_tests_properties(restore-${how} PROPERTIES TIMEOUT 90)
         endforeach()

@@ -300,6 +300,89 @@ bool Session::leave()
     return true;
 }
 
+// ---- records that are damaged --------------------------------------------------------
+
+// A window that fails halfway leaves you without a terminal. So every value has its type and a sensible size before
+// anybody uses it; what makes no sense is left out, and the rest comes back.
+static double numberIn(const QVariant &v, double least, double most, double otherwise)
+{
+    bool ok = v.typeId() == QMetaType::Double || v.typeId() == QMetaType::Int || v.typeId() == QMetaType::LongLong;
+    const double d = ok ? v.toDouble(&ok) : 0;
+    return ok && qIsFinite(d) && d >= least && d <= most ? d : otherwise;
+}
+
+static QString textIn(const QVariant &v) { return v.typeId() == QMetaType::QString ? v.toString().remove(QChar(0)) : QString(); }
+
+static QStringList textsIn(const QVariant &v)
+{
+    QStringList l;
+    if (v.typeId() == QMetaType::QVariantList || v.typeId() == QMetaType::QStringList)
+        for (const QVariant &t : v.toList()) if (t.typeId() == QMetaType::QString) l << t.toString();
+    return l;
+}
+
+static QVariantMap mapIn(const QVariant &v) { return v.typeId() == QMetaType::QVariantMap ? v.toMap() : QVariantMap(); }
+
+static QVariantMap saneNode(const QVariant &v, QSet<QString> &seen, int depth = 0)
+{
+    const QVariantMap n = mapIn(v);
+    if (n.isEmpty() || depth > 60) return {};
+    if (n.contains("a") || n.contains("b")) {
+        const QVariantMap a = saneNode(n["a"], seen, depth + 1), b = saneNode(n["b"], seen, depth + 1);
+        if (a.isEmpty() || b.isEmpty()) return a.isEmpty() ? b : a;
+        return {{"across", n["across"].typeId() != QMetaType::Bool || n["across"].toBool()}, {"ratio", numberIn(n["ratio"], 0.01, 0.99, 0.5)}, {"a", a}, {"b", b}};
+    }
+    QVariantMap out;
+    for (const char *k : {"cwd", "profile", "ssh", "command", "type", "shown", "url", "givenTitle", "givenBadge", "givenColor"})
+        if (n.contains(k)) out[k] = textIn(n[k]);
+    for (const char *k : {"direct", "hold"}) if (n[k].typeId() == QMetaType::Bool) out[k] = n[k];
+    if (const double f = numberIn(n["font"], 4, 200, 0); f > 0) out["font"] = f;
+    if (n.contains("reports")) out["reports"] = n["reports"].typeId() == QMetaType::QVariantList ? n["reports"] : QVariant(QVariantList());
+    static const QRegularExpression name("^[\\w-]{1,64}$"); // a file is called like it
+    QString id = textIn(n["id"]);
+    if (!name.match(id).hasMatch() || seen.contains(id)) id.clear();
+    seen << id;
+    out["id"] = id;
+    return out;
+}
+
+QVariantMap Session::sane(const QVariantMap &w)
+{
+    QSet<QString> seen;
+    QVariantList tabs;
+    for (const QVariant &v : w["tabs"].typeId() == QMetaType::QVariantList ? w["tabs"].toList() : QVariantList()) {
+        const QVariantMap t = mapIn(v);
+        QVariantMap tree = saneNode(t["tree"], seen);
+        QVariantList floats;
+        for (const QVariant &f : t["floats"].typeId() == QMetaType::QVariantList ? t["floats"].toList() : QVariantList()) {
+            const QVariantMap m = mapIn(f), pane = saneNode(m["pane"], seen);
+            if (pane.isEmpty() || pane.contains("a")) continue;
+            if (tree.isEmpty()) { tree = pane; continue; } // a tab needs something that does not float
+            floats << QVariantMap{{"x", numberIn(m["x"], -1, 1, 0.2)}, {"y", numberIn(m["y"], -1, 1, 0.2)}, {"w", numberIn(m["w"], 0.05, 1, 0.6)}, {"h", numberIn(m["h"], 0.05, 1, 0.6)}, {"pane", pane}};
+        }
+        if (tree.isEmpty()) continue;
+        QString tint = textIn(t["tint"]);
+        if (!tint.isEmpty() && !QColor::isValidColorName(tint)) tint.clear();
+        QVariantMap out{{"title", textIn(t["title"])}, {"tint", tint}, {"group", textIn(t["group"])}, {"tree", tree}, {"floats", floats}};
+        for (const char *k : {"pinned", "hidden", "zoomed"}) if (t[k].typeId() == QMetaType::Bool) out[k] = t[k];
+        if (t.contains("order")) { out["order"] = textsIn(t["order"]); out["current"] = int(numberIn(t["current"], -1, 10000, -1)); }
+        tabs << out;
+    }
+    if (tabs.isEmpty()) return {};
+    QVariantMap out{{"tabs", tabs}, {"current", int(numberIn(w["current"], 0, 100000, 0))}, {"folded", textsIn(w["folded"])}};
+    if (const QString id = textIn(w["id"]); !id.isEmpty() && id.size() < 100) out["id"] = id;
+    if (const double used = numberIn(w["used"], 0, 1e15, 0); used > 0) out["used"] = used;
+    if (const QString s = textIn(w["shown"]); !s.isEmpty()) out["shown"] = s;
+    auto pair = [&](const char *k, double least, double most) {
+        const QVariantList l = w[k].typeId() == QMetaType::QVariantList ? w[k].toList() : QVariantList();
+        const double a = numberIn(l.value(0), least, most, 1e9), b = numberIn(l.value(1), least, most, 1e9);
+        if (l.size() == 2 && a < 1e9 && b < 1e9) out[k] = QVariantList{a, b};
+    };
+    pair("size", 60, 30000);
+    pair("at", -100000, 100000);
+    return out;
+}
+
 // ---- what was open -----------------------------------------------------------------
 
 Session::Found Session::claim(Kind kind, const QString &only)

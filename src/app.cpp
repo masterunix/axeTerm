@@ -239,7 +239,9 @@ void App::newWindow(const QString &dir, const QString &command, const QVariant &
 {
     if (m_component.status() == QQmlComponent::Null) m_component.loadUrl(QUrl("qrc:/axeterm/ui/TerminalWindow.qml"));
     QVariantMap p{{"startDirectory", dir}, {"command", command}};
-    if (state.isValid()) p["restoreState"] = state;
+    if (const QVariantMap m = state.toMap(); m.contains("tabs")) {
+        if (const QVariantMap ok = Session::sane(m); !ok.isEmpty()) p["restoreState"] = ok;
+    } else if (state.isValid()) p["restoreState"] = state;
     p.insert(std::exchange(firstWindow, {}));
     auto *w = qobject_cast<QQuickWindow *>(m_component.createWithInitialProperties(p));
     if (!w) {

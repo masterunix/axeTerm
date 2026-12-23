@@ -518,6 +518,19 @@ for line in sys.stdin:
         QTRY_COMPARE(js("gates[0].session").toString(), QString("other one"));
         js("gates[0].go('work', '')");
         QTRY_COMPARE(js("gates[0].session").toString(), QString("work"));
+        // What the program in a pane switched on before we came
+        const QString modes = script("modes", "#!/bin/sh\nprintf '\\033[?2004h\\033[?1002h\\033[?1006h\\033[?1h\\033[2;6rREADY\\r\\n'\nexec sleep 60\n");
+        tmux({"new-session", "-d", "-s", "modes", modes});
+        QTRY_VERIFY(tmux({"capture-pane", "-p", "-t", "modes"}).contains("READY"));
+        js("page.tmux.go('modes', '')");
+        QTRY_COMPARE(js("gates[0].session").toString(), QString("modes"));
+        QTRY_VERIFY(term()->screenText().contains("READY"));
+        auto isOn = [&](const char *code) { for (const QVariant &m : term()->modes()) if (m.toMap()["code"].toString() == code) return m.toMap()["on"].toBool(); return false; };
+        QTRY_VERIFY(isOn("1002") && isOn("1"));
+        QVERIFY(!isOn("1003")); // it wants drags, not every movement
+        if (!tmux({"display-message", "-p", "#{bracket_paste_flag}"}).isEmpty()) QVERIFY(isOn("2004"));
+        js("gates[0].go('work', '')");
+        QTRY_COMPARE(js("gates[0].session").toString(), QString("work"));
         act("goto_tab:3");
         const int before3 = tabs();
         act("duplicate_tab"); // that is for tmux to do

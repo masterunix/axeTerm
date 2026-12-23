@@ -731,7 +731,7 @@ static const QList<std::tuple<QString, GhosttyMode, QByteArray>> &switches()
 {
     static const QList<std::tuple<QString, GhosttyMode, QByteArray>> l = {
         {"Alternate screen", GHOSTTY_MODE_ALT_SCREEN_SAVE_CURSOR_CLEAR_ENTER, "1049"}, {"Bracketed paste", GHOSTTY_MODE_BRACKETED_PASTE, "2004"},
-        {"Mouse clicks", GHOSTTY_MODE_MOUSE_EVENT_NORMAL, "1000"}, {"Mouse movement", GHOSTTY_MODE_MOUSE_EVENT_ANY, "1003"},
+        {"Mouse clicks", GHOSTTY_MODE_MOUSE_EVENT_NORMAL, "1000"}, {"Mouse drags", GHOSTTY_MODE_MOUSE_EVENT_BUTTON, "1002"}, {"Mouse movement", GHOSTTY_MODE_MOUSE_EVENT_ANY, "1003"},
         {"Focus reports", GHOSTTY_MODE_FOCUS_EVENT, "1004"}, {"Application cursor keys", GHOSTTY_MODE_CURSOR_KEYS, "1"},
         {"Application keypad", GHOSTTY_MODE_KEYPAD_KEYS, "66"}, {"Cursor visible", GHOSTTY_MODE_CURSOR_VISIBLE, "25"},
         {"Wrap long lines", GHOSTTY_MODE_WRAPAROUND, "7"}, {"Reverse colors", GHOSTTY_MODE_REVERSE_COLORS, "5"}};
@@ -741,7 +741,7 @@ static const QList<std::tuple<QString, GhosttyMode, QByteArray>> &switches()
 QVariantList TerminalView::modes() const
 {
     QVariantList l;
-    for (const auto &[name, id, code] : switches()) l << QVariantMap{{"name", name}, {"on", mode(id)}};
+    for (const auto &[name, id, code] : switches()) l << QVariantMap{{"name", name}, {"on", mode(id)}, {"code", code}};
     return l;
 }
 

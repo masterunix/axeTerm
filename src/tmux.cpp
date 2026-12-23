@@ -256,7 +256,7 @@ void Tmux::fill(const QString &pane)
 {
     const QByteArray id = pane.toUtf8();
     auto state = std::make_shared<QList<QByteArray>>();
-    send("display-message -p -t " + id + " '#{cursor_x},#{cursor_y},#{alternate_on},#{cursor_flag},#{keypad_cursor_flag},#{mouse_standard_flag},#{mouse_button_flag},#{mouse_any_flag},#{mouse_sgr_flag},#{pane_current_path}'",
+    send("display-message -p -t " + id + " '#{cursor_x},#{cursor_y},#{alternate_on},#{cursor_flag},#{keypad_cursor_flag},#{mouse_standard_flag},#{mouse_button_flag},#{mouse_all_flag},#{mouse_sgr_flag},#{bracket_paste_flag},#{keypad_flag},#{insert_flag},#{wrap_flag},#{scroll_region_upper},#{scroll_region_lower},#{pane_current_path}'",
          [state](const QList<QByteArray> &l, bool ok) { if (ok && !l.isEmpty()) *state = l[0].split(','); });
     send("capture-pane -peq -S -5000 -t " + id, [this, pane, state](const QList<QByteArray> &lines, bool) {
         auto it = m_panes.find(pane);
@@ -264,16 +264,23 @@ void Tmux::fill(const QString &pane)
         it->filled = true;
         const auto &s = *state;
         const auto on = [&](int i) { return s.value(i) == "1"; };
-        QByteArray out = "\x1b[H\x1b[2J\x1b[3J";
+        // From the beginning: what ended while we did not listen must not stay on.
+        QByteArray out = "\x1b[?1049l\x1b[!p\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[H\x1b[2J\x1b[3J";
         if (on(2)) out += "\x1b[?1049h";
-        out += lines.join("\r\n") + "\x1b[0m\x1b[" + QByteArray::number(s.value(1).toInt() + 1) + ';' + QByteArray::number(s.value(0).toInt() + 1) + 'H';
+        out += lines.join("\r\n") + "\x1b[0m";
+        if (s.size() > 14 && !s[14].isEmpty()) out += "\x1b[" + QByteArray::number(s[13].toInt() + 1) + ';' + QByteArray::number(s[14].toInt() + 1) + 'r'; // where it scrolls
+        out += "\x1b[" + QByteArray::number(s.value(1).toInt() + 1) + ';' + QByteArray::number(s.value(0).toInt() + 1) + 'H';
         if (!on(3)) out += "\x1b[?25l";
         if (on(4)) out += "\x1b[?1h";
         if (on(5)) out += "\x1b[?1000h";
         if (on(6)) out += "\x1b[?1002h";
         if (on(7)) out += "\x1b[?1003h";
         if (on(8)) out += "\x1b[?1006h";
-        if (s.size() > 9) out += "\x1b]7;file://localhost" + s.mid(9).join(',').toPercentEncoding("/") + "\x1b\\";
+        if (on(9)) out += "\x1b[?2004h"; // tmux tells since 3.7; without it several lines ask before they are pasted
+        if (on(10)) out += "\x1b=";
+        if (on(11)) out += "\x1b[4h";
+        if (s.value(12) == "0") out += "\x1b[?7l";
+        if (s.size() > 15) out += "\x1b]7;file://localhost" + s.mid(15).join(',').toPercentEncoding("/") + "\x1b\\";
         it->view->printed(out);
     });
 }

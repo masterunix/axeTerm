@@ -71,6 +71,9 @@ private:
     QHash<QQuickWindow *, QJsonObject> places() const;
     void takeOver(const QString &dir, int lock); // it is empty and gone afterwards
     void takeOverAll();
+public:
+    static QVariantMap sane(const QVariantMap &window); // a record of a window as it has to be, whatever happened to the file
+private:
     void fetch(const QString &path);
     void end(bool forget);
     void dropTexts();

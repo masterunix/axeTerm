@@ -720,6 +720,56 @@ def fullDisk(w):
     assert len(records) == 1, records  # the old ones are gone in the end
 
 
+def damaged(w):
+    """Whatever is in the record: there is a terminal, and what is not damaged comes back."""
+    a = w.start()
+    one = a.first()
+    a.send("echo still-here\r", one)
+    a.act("split_right")
+    a.act("new_float")
+    a.act("new_tab")
+    a.saved()
+    a.act("quit")
+    a.ends()
+    d = [w.sessions + "/" + x for x in os.listdir(w.sessions) if x != "lock"][0]
+    shutil.copytree(d, w.dir + "/good")
+    with open(d + "/state.json") as f:
+        good = f.read()
+    def spoil(change):
+        s = json.loads(good)
+        change(s["windows"][0])
+        return json.dumps(s)
+    def tab(t, **with_):
+        t["tabs"][0].update(with_)
+    cases = [  # and whether the text of the first pane still has to be there
+        (spoil(lambda x: x.update(size=[[[]], 660], at=None, id=7, current="x", folded={"a": 1}, used=[])), True),
+        (spoil(lambda x: tab(x, title=5, tint=[1], group=None, floats=[None, {"pane": 3}, {"x": "a", "pane": {}}], order=3, current={}, zoomed="yes")), True),
+        (spoil(lambda x: x["tabs"][0]["tree"].update(b=None, ratio="wide", across=[])), True),
+        (spoil(lambda x: x["tabs"].insert(0, {"tree": {}})), True),
+        (spoil(lambda x: x["tabs"][0]["tree"]["a"].update(cwd=9, font="big", type=[], givenTitle={}, profile=1e300, reports=3)), True),
+        (spoil(lambda x: tab(x, tree=[])), False),
+        (spoil(lambda x: x["tabs"][1].update(tree={"id": "../../../x"})), True),
+        (spoil(lambda x: x.update(tabs={"0": 1})), False),
+        (good[:len(good) // 2], False),
+        ("[]", False),
+    ]
+    for i, (state, text) in enumerate(cases):
+        shutil.rmtree(w.sessions)
+        os.mkdir(w.sessions)
+        shutil.copytree(w.dir + "/good", d)
+        with open(d + "/state.json", "w") as f:
+            f.write(state)
+        b = w.start()
+        pane = w.wait(b.panes, f"a terminal in case {i}")[0]["pane"]
+        if text:
+            b.shows("still-here", one)
+        else:
+            b.shows("box$", pane)
+        b.act("new_tab")
+        b.act("quit")
+        b.ends()
+
+
 def wrongDoor(w):
     """A program whose axeTerm was replaced finds its pane, although somebody else has the socket it knows."""
     a, b = w.start(), w.start()
@@ -776,7 +826,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
