@@ -92,7 +92,9 @@ Item {
             rightMargin: strip.vertical ? 0 : tools.width + 12
             bottomMargin: strip.vertical ? tools.height + 14 : 0
         }
-        readonly property real tabWidth: Math.max(60, Math.min(230, width / Math.max(1, count)))
+        readonly property int pins: { strip.win.groupStamp; strip.tabs.count; return strip.win.pins() }
+        readonly property int pinWidth: 48
+        readonly property real tabWidth: Math.max(60, Math.min(230, (width - pins * pinWidth) / Math.max(1, strip.tabs.count - pins)))
         displaced: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
         move: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
 
@@ -103,13 +105,14 @@ Item {
             readonly property bool active: index === strip.current
             readonly property bool hot: over.hovered // of the whole tab, or the close button would hide itself
             HoverHandler { id: over }
-            readonly property bool roomy: !strip.vertical || strip.width > strip.rail + 2
+            readonly property bool small: page.pinned && !strip.vertical // only its number
+            readonly property bool roomy: !small && (!strip.vertical || strip.width > strip.rail + 2)
             // The first of a group carries its name; a folded group is only that.
             readonly property string group: page.group
             readonly property bool first: { strip.win.groupStamp; strip.tabs.count; return group !== "" && (index === 0 || strip.tabs.get(index - 1)?.page?.group !== group) }
             readonly property bool away: group !== "" && strip.win.folded.includes(group)
             readonly property int head: !first ? 0 : strip.vertical ? 22 : Math.min(120, groupWidth.width + 18)
-            readonly property int bodyWidth: strip.vertical ? list.width : away ? 0 : list.tabWidth
+            readonly property int bodyWidth: strip.vertical ? list.width : away ? 0 : small ? list.pinWidth : list.tabWidth
             readonly property int bodyHeight: !strip.vertical ? list.height : away ? 0 : told && strip.expand !== "never" ? 50 : 34
             readonly property alias body: body
             // Not the colors that say how things are going.
@@ -126,9 +129,9 @@ Item {
             readonly property color tone: { strip.cfg.opts; return strip.cfg.signal({ waiting: 3, failed: 1, working: 4 }[status] ?? 2) }
             readonly property bool toned: strip.cfg.opts.tabStatusColors && ["working", "waiting", "done", "failed"].includes(status)
             readonly property bool fresh: status === "waiting" || status === "working" || (told ? agent.unseen === true : status !== "")
-            readonly property string tip: !told ? "" : agent.name + " " + ({ working: agent.detail || "works", waiting: "waits for you" + (agent.message ? ": " + agent.message : ""),
+            readonly property string tip: !told ? small ? page.title : "" : (small ? page.title + "\u2002" : "") + agent.name + " " + ({ working: agent.detail || "works", waiting: "waits for you" + (agent.message ? ": " + agent.message : ""),
                 done: "is done" + (agent.message ? ": " + agent.message : ""), failed: "failed: " + agent.message }[agent.state] ?? "is ready")
-            onHotChanged: if (hot && told) strip.hint(tab); else strip.unhint(tab)
+            onHotChanged: if (hot && (told || small)) strip.hint(tab); else strip.unhint(tab)
             Component.onDestruction: if (strip.hinted === tab) strip.hinted = null
 
             readonly property color mark: page.tint ? page.tint : strip.cfg.opts.accentColor ? strip.cfg.accent : strip.ink
@@ -164,6 +167,11 @@ Item {
                 visible: !tab.away
                 x: strip.vertical ? 0 : tab.head; y: strip.vertical ? tab.head : 0
                 width: tab.bodyWidth; height: tab.bodyHeight
+            Rectangle { // one of several
+                visible: tab.page.chosen
+                anchors { fill: parent; margins: 3 }
+                color: Qt.alpha(strip.ink, 0.16)
+            }
             Item { // the box around the active tab, open towards the terminal
                 visible: tab.active
                 anchors {
@@ -200,11 +208,20 @@ Item {
                 property point from
                 property bool out: false   // far enough from the bar to become a window
                 onOutChanged: if (out) strip.win.say("Let go, and it gets a window of its own")
-                onReleased: { const w = strip.win; if (dragging && out) Qt.callLater(() => w.perform("tab_to_new_window")); out = false }
+                onReleased: { const w = strip.win; if (dragging && out) Qt.callLater(() => w.perform("tab_to_new_window")); else if (dragging) w.gather(tab.page); else if (!picking && tab.active && pressedOne) w.chooseNone(); out = false }
                 onCanceled: out = false
-                onPressed: m => { from = Qt.point(m.x, m.y); dragging = out = false; if (m.button === Qt.LeftButton) strip.win.selectTab(tab.index) }
+                onPressed: m => { from = Qt.point(m.x, m.y); dragging = out = false
+                    pressedOne = false
+                    if (m.button !== Qt.LeftButton) return
+                    if (m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) { strip.win.chooseTab(tab.index, (m.modifiers & Qt.ShiftModifier) !== 0); picking = true; return }
+                    picking = false
+                    pressedOne = true
+                    strip.win.selectTab(tab.index)
+                }
+                property bool pressedOne: false
+                property bool picking: false // tabs, not one to look at
                 onPositionChanged: m => {
-                    if (!(pressedButtons & Qt.LeftButton)) return
+                    if (!(pressedButtons & Qt.LeftButton) || picking) return
                     if (!dragging && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) < 8) return
                     dragging = true
                     const at = mapToItem(strip, m.x, m.y), away = strip.vertical ? Math.max(-at.x, at.x - strip.width) : Math.max(-at.y, at.y - strip.height)
@@ -216,7 +233,7 @@ Item {
                     if (to !== tab.index) strip.win.moveTab(tab.index, to)
                 }
                 onClicked: m => {
-                    if (m.button === Qt.MiddleButton) strip.win.closeTab(tab.index)
+                    if (m.button === Qt.MiddleButton) { if (!tab.page.pinned) strip.win.closeTab(tab.index) }
                     else if (m.button === Qt.RightButton) { strip.win.selectTab(tab.index); const at = mapToItem(null, m.x, m.y); strip.win.tabMenu(at.x, at.y) }
                 }
                 onDoubleClicked: strip.renaming = tab.index
@@ -264,7 +281,7 @@ Item {
                 Letters {
                     id: label
                     visible: tab.roomy && strip.renaming !== tab.index
-                    anchors { left: strip.edge === "right" ? parent.left : badge.right; leftMargin: strip.edge === "right" ? 12 : badge.visible ? 7 : 0; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: tab.hot && tab.roomy ? 30 : 12; verticalCenter: parent.verticalCenter; verticalCenterOffset: second.visible ? -8 : 0 }
+                    anchors { left: strip.edge === "right" ? parent.left : badge.right; leftMargin: strip.edge === "right" ? 12 : badge.visible ? 7 : 0; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: (tab.hot || tab.page.pinned) && tab.roomy ? 30 : 12; verticalCenter: parent.verticalCenter; verticalCenterOffset: second.visible ? -8 : 0 }
                     text: tab.page.title + (tab.page.panes.length > 1 ? " (" + tab.page.panes.length + ")" : "") + (tab.page.broadcast ? "  ⇉" : "")
                     elide: tab.told && tab.page.agent.task ? Text.ElideRight : Text.ElideMiddle // paths matter at both ends
                     opacity: tab.active || tab.sign ? 1 : tab.hot ? 0.85 : 0.55
@@ -280,12 +297,18 @@ Item {
                     opacity: tab.toned && tab.fresh ? 1 : 0.6
                 }
                 Rectangle {
-                    visible: tab.roomy && tab.hot && strip.renaming !== tab.index
+                    visible: tab.roomy && tab.hot && strip.renaming !== tab.index && !tab.page.pinned
                     anchors { right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                     width: 16; height: strip.letters + 5
                     color: close.containsMouse ? strip.ink : "transparent"
                     Letters { anchors.centerIn: parent; text: "×"; color: close.containsMouse ? strip.base : strip.ink }
                     MouseArea { id: close; anchors.fill: parent; hoverEnabled: true; onClicked: strip.win.closeTab(tab.index) }
+                }
+                Text { // pinned, where others have their cross
+                    visible: tab.roomy && tab.page.pinned && strip.renaming !== tab.index
+                    anchors { right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 11; verticalCenter: parent.verticalCenter }
+                    text: "\ueba0"; color: strip.ink; opacity: 0.6
+                    font { family: "JetBrainsMono Nerd Font Mono"; pixelSize: 14 }
                 }
                 Loader {
                     active: strip.renaming === tab.index

@@ -2,7 +2,11 @@
 #include "tmux.h"
 #include "terminalview.h"
 
-Tmux::Tmux(TerminalView *gateway) : QObject(gateway), m_gateway(gateway) {}
+Tmux::Tmux(TerminalView *gateway) : QObject(gateway), m_gateway(gateway)
+{
+    // Killed, it says nothing. Its windows would stay for ever.
+    connect(gateway, &TerminalView::finished, this, [this] { if (!std::exchange(m_ended, true)) emit finished({}); });
+}
 
 QByteArray Tmux::unescape(const QByteArray &t)
 {
@@ -61,6 +65,8 @@ QVariantMap Tmux::parseLayout(const QByteArray &layout)
     return cell(layout, at, 0);
 }
 
+static QByteArray quoted(const QString &s) { return "'" + s.toUtf8().replace("'", "'\\''") + "'"; }
+
 // ---- the line protocol --------------------------------------------------------------
 
 QByteArray Tmux::read(const QByteArray &data)
@@ -96,6 +102,7 @@ void Tmux::line(const QByteArray &l)
             if (const Answer then = m_waiting.takeFirst()) then(lines, end);
         if (!m_started) { // the answer to attaching itself
             m_started = true;
+            send("refresh-client -f pause-after=3", {}); // rather a gap than an ever longer delay; older ones do not know it
             listWindows();
         }
         return;
@@ -151,7 +158,11 @@ void Tmux::notice(const QByteArray &l)
         m_session = QString::fromUtf8(rest.mid(rest.startsWith('$') ? rest.indexOf(' ') + 1 : 0));
         emit sessionChanged();
     } else if (what == "%pause") {
+        // It printed faster than we could follow. Show what is there now and go on from it.
         run("refresh-client -A '" + first + ":continue'");
+        if (const auto it = m_panes.find(first); it != m_panes.end()) { it->filled = false; fill(first); }
+    } else if (what == "%paste-buffer-changed") {
+        send("show-buffer -b " + quoted(first), [this](const QList<QByteArray> &lines, bool ok) { if (ok && !lines.isEmpty()) emit copied(QString::fromUtf8(lines.join('\n'))); });
     } else if (what == "%exit") {
         m_reason = QString::fromUtf8(rest);
         m_ended = true;
@@ -189,7 +200,6 @@ void Tmux::resize(int columns, int rows)
     run(QString("refresh-client -C %1x%2").arg(s.width()).arg(s.height()));
 }
 
-static QByteArray quoted(const QString &s) { return "'" + s.toUtf8().replace("'", "'\\''") + "'"; }
 void Tmux::rename(const QString &window, const QString &name) { send("rename-window -t " + window.toUtf8() + ' ' + quoted(name), {}); }
 
 // Everything the server has, other sessions included

@@ -213,6 +213,16 @@ private slots:
         auto *t = open("sh " + m_dir.filePath("ask.sh"));
         QTRY_VERIFY(t->screenText().contains("]7501;?:sta"));
     }
+    void everyLastWordArrives()
+    {
+        // More than one look at the pty takes in, printed right before the end. Nobody looks before it is over.
+        file("flood.sh", "i=0; while [ $i -lt 40 ]; do head -c 1500 /dev/zero | tr '\\0' x; echo; i=$((i+1)); done; echo the-last-word");
+        auto *t = open("sh " + m_dir.filePath("flood.sh"));
+        t->setProperty("hold", true);
+        QTest::qSleep(700); // as a busy computer would
+        QTRY_VERIFY(t->screenText().contains("finished with code"));
+        QVERIFY2(t->screenText().contains("the-last-word"), qPrintable(t->screenText().right(200)));
+    }
     void agentAsTheProgramOfAPane()
     {
         auto *t = show("ready"); // no shell to go back to

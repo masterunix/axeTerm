@@ -211,6 +211,7 @@ const QList<Def> &defs()
         {"bell-attention", true},
         {"paste-protection", true},
         {"clipboard-write", true},
+        {"tmux-clipboard", true},         // what is copied in an attached tmux is copied here
         {"option-as-alt", true},
         {"confirm-close", true},
         {"restore-session", true},

@@ -37,6 +37,7 @@ public:
 
 signals:
     void sessionChanged();
+    void copied(const QString &text);
     void windowAdded(const QString &window, const QString &name, const QVariantMap &layout, bool active);
     void windowChanged(const QString &window, const QVariantMap &layout);
     void windowClosed(const QString &window);

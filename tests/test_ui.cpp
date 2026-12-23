@@ -420,6 +420,15 @@ for line in sys.stdin:
         QTRY_COMPARE(js("gates.length").toInt(), 0);
         QVERIFY(term()->screenText().contains("after it"));
     }
+    void tmuxGoesWithoutAWord()
+    {
+        act("new_tab");
+        TerminalView *gate = term();
+        print("\x1bP1000p%begin 1 1 0\r\n%end 1 1 0\r\n");
+        QTRY_COMPARE(js("gates.length").toInt(), 1);
+        emit gate->finished(0); // killed, so that nothing more came
+        QTRY_COMPARE(js("gates.length").toInt(), 0);
+    }
     // The real tmux, with a server of its own
     void tmuxWindowsAreTabs()
     {
@@ -470,6 +479,8 @@ for line in sys.stdin:
         act("close_tab");
         QTRY_COMPARE(tabs(), 3);
 
+        tmux({"set-buffer", "it's from\ntmux"});
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("it's from\ntmux"));
         tmux({"new-session", "-d", "-s", "other one", "sleep 60"});
         act("tmux_sessions");
         QTRY_VERIFY(offered().join('|').contains("other one  0  "));
@@ -1601,6 +1612,53 @@ for line in sys.stdin:
         QTRY_VERIFY_WITH_TIMEOUT(gone.isNull(), 3000);
         set("undo-timeout", 5);
     }
+    void severalTabsAndPins()
+    {
+        for (int i = 0; i < 4; ++i) act("new_tab");
+        for (int i = 0; i < 5; ++i) js(QString("tabModel.get(%1).page.customTitle = 't%1'").arg(i));
+        auto order = [&] { return js("outline().tabs.map(t => t.title).join(' ')").toString(); };
+        act("goto_tab:4");
+        act("pin_tab");
+        QCOMPARE(order(), QString("t3 t0 t1 t2 t4"));
+        QCOMPARE(current(), 0);
+        for (int i : {0, 1}) QTRY_VERIFY(js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>());
+        QTRY_COMPARE(js("strip.rowAt(0).width").toDouble(), 48.0);
+        js("moveTab(0, 3)"); // it stays at the beginning, and others behind it
+        QCOMPARE(order(), QString("t3 t0 t1 t2 t4"));
+        js("moveTab(4, 0)");
+        QCOMPARE(order(), QString("t3 t4 t0 t1 t2"));
+        QTest::qWait(250); // they glide to their places
+        QTest::mouseClick(m_win, Qt::MiddleButton, {}, {30, 17}); // not by accident
+        QCOMPARE(tabs(), 5);
+
+        // t0 is in front, t2 is added with Ctrl, and both move together
+        act("goto_tab:3");
+        QTest::qWait(250);
+        const QPoint last = js("strip.rowAt(4)").value<QQuickItem *>()->mapToScene({40, 17}).toPoint();
+        QTest::mouseClick(m_win, Qt::LeftButton, kCtrl, last);
+        QCOMPARE(js("chosenPages().map(p => p.customTitle).join(' ')").toString(), QString("t0 t2"));
+        QCOMPARE(current(), 2);
+        js("moveTab(2, 1)");
+        js("gather(chosenPages()[0])");
+        QCOMPARE(order(), QString("t3 t0 t2 t4 t1"));
+        act("group_chosen_tabs:pair");
+        QCOMPARE(js("chosenPages().length").toInt(), 0);
+        QCOMPARE(js("outline().tabs.map(t => t.group || '-').join(' ')").toString(), QString("- pair pair - -"));
+        js("chooseTab(4, true)"); // from the one in front to the last
+        QCOMPARE(js("chosenPages().length").toInt(), 5 - current());
+        js("chooseNone()");
+        js("tabModel.get(3).page.chosen = true; tabModel.get(4).page.chosen = true; selectTab(3)");
+        act("tab_to_new_window");
+        QCOMPARE(order(), QString("t3 t0 t2"));
+        auto *other = m_app->windows().last().value<QQuickWindow *>();
+        QCOMPARE(other->property("tabModel").value<QObject *>()->property("count").toInt(), 2);
+        act("merge_windows");
+        QCOMPARE(tabs(), 5);
+        act("choose_tabs");
+        js("tabModel.get(0).page.chosen = false"); // all of them would be the window, too
+        act("close_chosen_tabs");
+        QTRY_COMPARE(tabs(), 1);
+    }
     void tabsAreDraggedOut()
     {
         act("new_tab");
@@ -1904,7 +1962,7 @@ for line in sys.stdin:
     void everyActionInTheListWorks()
     {
         // The rest open programs, write files, or close what we test with.
-        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "ai_explain", "ai_fix", "tmux"};
+        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "close_chosen_tabs", "ai_explain", "ai_fix", "tmux"};
         for (const QVariant &a : js("actions.map(a => a[1])").toList()) {
             if (skip.contains(a.toString())) continue;
             act(a.toString());

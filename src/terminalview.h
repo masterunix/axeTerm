@@ -296,7 +296,7 @@ private:
     void showPast(const QByteArray &text, const QByteArray &alternate, bool lives);
     void takeUp(int fd, pid_t pid);
     void typeLater();
-    void readPty();
+    bool readPty();
     void feed(const char *data, size_t len);
     void vt(const char *data, size_t len);
     void inlineImage(const QByteArray &args, const QByteArray &base64);

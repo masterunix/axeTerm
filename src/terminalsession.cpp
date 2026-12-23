@@ -257,17 +257,19 @@ void TerminalView::listenToPty()
     connect(m_writable, &QSocketNotifier::activated, this, &TerminalView::flushPty);
 }
 
-void TerminalView::readPty()
+// True if there may be more.
+bool TerminalView::readPty()
 {
-    if (!m_pty) return;
+    if (!m_pty) return false;
     static thread_local char buf[1 << 16];
     stampTime();
+    bool more = true;
     QElapsedTimer budget; // leave room for drawing while a command floods us
     budget.start();
     do {
         const ssize_t n = m_pty->read(buf, sizeof buf);
-        if (n < 0) break;
-        if (n == 0) { m_readable->setEnabled(false); break; }
+        if (n < 0) { more = false; break; }
+        if (n == 0) { m_readable->setEnabled(false); more = false; break; }
         if (m_co) tellCoprocess(buf, size_t(n));
         feed(buf, size_t(n));
     } while (budget.nsecsElapsed() < 6'000'000);
@@ -277,6 +279,7 @@ void TerminalView::readPty()
     if (!m_frameTimer.isActive()) m_frameTimer.start();
     if (config()->value("scroll-on-output").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
     damage();
+    return more;
 }
 
 // iTerm2 inline images (OSC 1337) are the one protocol the core leaves out.
@@ -597,7 +600,11 @@ void TerminalView::childExited(int code)
 {
     if (m_exited) return;
     if (auto *s = Session::instance()) s->letGo(m_id);
-    if (m_readable && m_readable->isEnabled()) readPty(); // last words
+    // Its last words, all of them: readPty() stops early to leave room for drawing. Something it
+    // started may go on printing, so there is an end to this as well.
+    QElapsedTimer patience;
+    patience.start();
+    while (m_readable && m_readable->isEnabled() && patience.elapsed() < 1000 && readPty()) {}
     m_exited = true;
     if (m_readable) m_readable->setEnabled(false);
     if (m_writable) m_writable->setEnabled(false);

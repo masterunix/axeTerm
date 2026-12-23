@@ -44,7 +44,7 @@ Window {
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
-        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Sessions and windows of tmux…", "tmux_sessions"], ["Switch between tabs as last used", "switch_tab"], ["Lock the size of the window", "lock_size"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Tab used before this", "last_used_tab"], ["Keep the computer awake", "stay_awake"], ["Select what belongs together at the pointer", "smart_select"], ["Last tab", "last_tab"],
+        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Sessions and windows of tmux…", "tmux_sessions"], ["Switch between tabs as last used", "switch_tab"], ["Lock the size of the window", "lock_size"], ["Pin or unpin tab", "pin_tab"], ["Choose all tabs", "choose_tabs"], ["Close the chosen tabs", "close_chosen_tabs"], ["Group the chosen tabs…", "group_chosen_tabs"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Tab used before this", "last_used_tab"], ["Keep the computer awake", "stay_awake"], ["Select what belongs together at the pointer", "smart_select"], ["Last tab", "last_tab"],
         ["Rename tab", "rename_tab"], ["Color of tab…", "pick_tab_color"], ["Remove color of tab", "tab_color:"],
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
@@ -111,6 +111,7 @@ Window {
     // Tabs of a group stay together.
     function setGroup(i, name) {
         const p = tabs.get(i).page
+        if (name && p.pinned) { setPinned(i, false); i = indexOf(p) }
         p.group = name
         let last = -1
         for (let k = 0; k < tabs.count; ++k) if (k !== i && tabs.get(k).page.group === name) last = k
@@ -266,6 +267,7 @@ Window {
         tm.paneChosen.connect((id, pane) => { const i = pageOf(tm, id); if (i < 0) return; const p = tabs.get(i).page, q = p.panes.find(q => q.tmuxPane === pane); p.tmuxChosen = pane; if (q && p.current !== q) { p.current = q; if (p.visible) q.forceActiveFocus() } })
         const drop = i => { const p = tabs.get(i).page; p.tmux = null; removePage(p) }
         tm.windowClosed.connect(id => { const i = pageOf(tm, id); if (i >= 0) drop(i) })
+        tm.copied.connect(text => { if (!Config.opts.tmuxClipboard || !text) return; App.copyText(text); win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30) })
         tm.finished.connect(reason => {
             gates = gates.filter(g => g !== tm)
             for (let i = tabs.count - 1; i >= 0; --i) if (tabs.get(i).page.tmux === tm) drop(i)
@@ -316,7 +318,7 @@ Window {
     }
     function newTab(dir, cmd, profile) {
         const from = dir || (term && Config.opts.tabInheritDirectory ? term.currentDirectory() : "")
-        const at = Config.opts.tabNewPosition === "current" && tabs.count ? current + 1 : tabs.count
+        const at = Config.opts.tabNewPosition === "current" && tabs.count ? Math.max(current + 1, pins()) : tabs.count
         const size = term && Config.opts.inheritFontSize && term.fontSize !== Config.opts.fontSize ? term.fontSize : 0
         const same = profile ?? (term ? term.profile : undefined)
         const p = addPage(at)
@@ -383,6 +385,47 @@ Window {
         if (Config.opts.confirmClose && busy.length) ask("Close this tab?", "Still running: " + busy.join(", "), "Close", go)
         else go()
     }
+    function pins() { let n = 0; for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.pinned) ++n; return n }
+    function seat(p) { if (p.pinned) { p.pinned = false; setPinned(indexOf(p), true) } } // one that came from elsewhere
+    function setPinned(i, on) {
+        const p = tabs.get(i).page
+        if (p.pinned === on) return
+        if (on) { p.group = ""; const to = pins(); p.pinned = true; if (to !== i) moveTab(i, to) }
+        else { const last = pins() - 1; if (last > i) moveTab(i, last); p.pinned = false }
+        ++groupStamp
+    }
+    // ---- several tabs at a time
+    function chosenPages() { const l = []; for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.chosen) l.push(tabs.get(i).page); return l }
+    function chooseNone() { for (const p of chosenPages()) p.chosen = false }
+    function chooseTab(i, range) {
+        if (range) {
+            chooseNone()
+            for (let k = Math.min(i, current); k <= Math.max(i, current); ++k) tabs.get(k).page.chosen = true
+            return
+        }
+        const p = tabs.get(i).page
+        if (!chosenPages().length && p !== page) page.chosen = true
+        p.chosen = !p.chosen
+        if (chosenPages().length === 1) chooseNone()
+    }
+    function indexOf(p) { for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === p) return i; return -1 }
+    // The other chosen ones follow the one that was dragged.
+    function gather(p) {
+        const l = chosenPages(), at = l.indexOf(p)
+        if (at < 0) return
+        for (let k = at - 1; k >= 0; --k) { const i = indexOf(l[k]), next = indexOf(l[k + 1]); moveTab(i, i < next ? next - 1 : next) }
+        for (let k = at + 1; k < l.length; ++k) { const i = indexOf(l[k]), prev = indexOf(l[k - 1]); moveTab(i, i < prev ? prev : prev + 1) }
+    }
+    function pagesToNewWindow(l) {
+        l = l.filter(p => !p.tmux)
+        if (!l.length) { say("tmux decides where its windows are"); return }
+        if (l.length >= tabs.count) return // it would only be this window again
+        for (const p of l) p.chosen = false
+        App.newWindow("", "", { page: l[0].hand() })
+        const w = App.windows()[App.windows().length - 1]
+        for (const p of l.slice(1)) w.addPage().receive(p.hand())
+        for (const p of l) removePage(p)
+    }
     // Several at once, asking once.
     function closeTabs(which) {
         const pages = []
@@ -405,11 +448,19 @@ Window {
         if (!closed.length) { say("No closed tab to reopen"); return }
         const state = closed[closed.length - 1]
         closed = closed.slice(0, -1)
-        addPage().restore(state)
-        selectTab(tabs.count - 1)
+        const p = addPage()
+        p.restore(state)
+        seat(p)
+        selectTab(indexOf(p))
     }
     function tabMenu(x, y) {
-        menu.show(x, y, [["Rename", "rename_tab", true], ["Color…", "pick_tab_color", true], ["Remove color", "tab_color:", page.ownTint !== ""], ["Duplicate", "duplicate_tab", true], null,
+        const many = chosenPages().length
+        if (many > 1 && page.chosen) {
+            menu.show(x, y, [["Close " + many + " tabs", "close_chosen_tabs", true], ["Group " + many + " tabs…", "group_chosen_tabs", true], ["Move " + many + " tabs to a new window", "tab_to_new_window", many < tabs.count],
+                [page.pinned ? "Unpin" : "Pin " + many + " tabs", "pin_tab", true], null, ["Choose none", "choose_tabs:none", true]])
+            return
+        }
+        menu.show(x, y, [["Rename", "rename_tab", true], ["Color…", "pick_tab_color", true], ["Remove color", "tab_color:", page.ownTint !== ""], ["Duplicate", "duplicate_tab", true], [page.pinned ? "Unpin" : "Pin", "pin_tab", true], null,
             ["Move left", "move_tab_left", current > 0], ["Move right", "move_tab_right", current < tabs.count - 1], null,
             ["Reopen closed tab", "reopen_tab", closed.length + parted.length > 0], ["Close others", "close_other_tabs", tabs.count > 1],
             ["Close tabs after this one", "close_tabs_after", current < tabs.count - 1], ["Close", "close_tab", true]])
@@ -434,6 +485,9 @@ Window {
     }
     function moveTab(from, to) {
         App.touch()
+        const n = pins() // pinned ones stay together at the beginning
+        to = tabs.get(from).page.pinned ? Math.min(to, Math.max(0, n - 1)) : Math.max(to, n)
+        if (to === from) return
         tabs.move(from, to, 1)
         if (current === from) current = to
         else if (from < current && to >= current) --current
@@ -500,12 +554,12 @@ Window {
         case "rename_tab": if (strip.visible) strip.renaming = current; break
         case "pick_tab_color": { const p = page; { const was = p.ownTint; pickColor("Color of tab", p.tint || cfg.accent, c => p.ownTint = String(c), () => p.ownTint = was) } break }
         case "tab_color": page.ownTint = arg; break
-        case "duplicate_tab": { const s = page.save(); addPage(current + 1).restore(s); selectTab(current + 1); break }
+        case "duplicate_tab": { const s = page.save(), at = Math.max(current + 1, pins()); if (!s) break; s.pinned = false; addPage(at).restore(s); selectTab(at); break }
         case "reopen_tab": reopenTab(); break
         case "move_tab_left": if (current > 0) moveTab(current, current - 1); break
         case "move_tab_right": if (current < tabs.count - 1) moveTab(current, current + 1); break
-        case "close_other_tabs": closeTabs(i => i !== current); break
-        case "close_tabs_after": closeTabs(i => i > current); break
+        case "close_other_tabs": closeTabs(i => i !== current && !tabs.get(i).page.pinned); break
+        case "close_tabs_after": closeTabs(i => i > current && !tabs.get(i).page.pinned); break
         case "run": newTab("", arg); break
         case "split_left": page.split(true, "", true); break
         case "split_up": page.split(false, "", true); break
@@ -517,18 +571,21 @@ Window {
         case "split_right": page.split(true); break
         case "split_down": page.split(false); break
         case "toggle_hears": page.current.hears = !page.current.hears; break
-        case "tab_to_new_window": {
-            if (page.tmux) { say("tmux decides where its windows are"); break }
-            if (tabs.count < 2) break
-            const p = page
-            App.newWindow("", "", { page: p.hand() })
-            removePage(p)
+        case "tab_to_new_window": pagesToNewWindow(page.chosen ? chosenPages() : [page]); break
+        case "pin_tab": { const l = page.chosen ? chosenPages() : [page], on = !page.pinned; for (const p of l) setPinned(indexOf(p), on); break }
+        case "choose_tabs": if (arg === "none") chooseNone(); else for (let i = 0; i < tabs.count; ++i) tabs.get(i).page.chosen = tabs.count > 1; break
+        case "close_chosen_tabs": closeTabs(i => tabs.get(i).page.chosen); break
+        case "group_chosen_tabs": {
+            const l = chosenPages(), go = name => { for (const p of l) { if (p.pinned) setPinned(indexOf(p), false); setGroup(indexOf(p), name) } chooseNone() }
+            if (!l.length) say("Choose tabs with Ctrl+click first")
+            else if (arg) go(arg)
+            else palette.type("Name of the group", go)
             break
         }
         case "merge_windows":
             for (const w of App.windows()) {
                 if (w === win) continue
-                for (const p of w.allPages()) if (!p.tmux) addPage().receive(p.hand())
+                for (const p of w.allPages()) if (!p.tmux) { const q = addPage(); q.receive(p.hand()); seat(q) }
                 w.closing = true
                 w.close()
             }

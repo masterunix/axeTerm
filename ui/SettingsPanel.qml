@@ -718,6 +718,7 @@ Rectangle {
 
                 Heading { text: "Clipboard" }
                 Toggle { text: "Ask before pasting lines"; key: "paste-protection"; prop: "pasteProtection" }
+                Toggle { text: "Copying in tmux copies here"; key: "tmux-clipboard"; prop: "tmuxClipboard" }
                 Toggle { text: "Programs may set clipboard"; key: "clipboard-write"; prop: "clipboardWrite" }
                 Toggle { text: "Programs may read clipboard"; key: "clipboard-read"; prop: "clipboardRead" }
 

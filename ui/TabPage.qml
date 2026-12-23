@@ -63,6 +63,9 @@ Item {
     property string tmuxName: ""
     property string tmuxChosen: "" // the pane tmux has made the active one, maybe before we know it
     property double used: 0        // when it was last chosen
+    property bool pinned: false    // stays at the beginning of the bar
+    property bool chosen: false    // together with others, by Ctrl+click or Shift+click
+    onPinnedChanged: App.touch()
     property bool killed: false    // its last program was ended by the system
     onCustomTitleChanged: App.touch()
     onOwnTintChanged: App.touch()
@@ -253,13 +256,13 @@ Item {
     }
     // Everything in it, for another window.
     function hand() {
-        const s = { title: customTitle, tint: ownTint, group: group, tree: tree, floats: floats, panes: panes, current: current }
+        const s = { title: customTitle, tint: ownTint, group: group, pinned: pinned, tree: tree, floats: floats, panes: panes, current: current }
         tree = null; panes = []; floats = []; current = null; zoomed = null; dividers = []
         return s
     }
     function receive(s) {
         for (const p of s.panes) { p.page = page; App.movePane(p, page) }
-        customTitle = s.title; ownTint = s.tint; group = s.group
+        customTitle = s.title; ownTint = s.tint; group = s.group; pinned = s.pinned === true
         panes = s.panes.slice(); tree = s.tree; floats = s.floats; current = s.current
         for (const p of panes) paneCreated(p)
         relayout()
@@ -370,6 +373,7 @@ Item {
         if (tmux) return null // tmux keeps those
         if (!tree) return null
         const s = { title: customTitle, tint: ownTint, group: group, tree: walk(tree), floats: floats.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, pane: walk({ pane: f.pane }) })) }
+        if (pinned) s.pinned = true
         if (full) { s.current = panes.filter(p => !p.url).findIndex(p => p === current); s.order = panes.filter(p => !p.url).map(p => p.term.paneId); s.zoomed = zoomed !== null }
         return s
     }
@@ -389,6 +393,7 @@ Item {
         tree = walk(s.tree)
         current = order(tree)[0]
         group = s.group || ""
+        pinned = s.pinned === true
         for (const f of s.floats || []) lift(walk(f.pane).pane, { x: f.x, y: f.y, w: f.w, h: f.h })
         const was = s.order && s.current >= 0 ? panes.find(p => !p.url && p.term.paneId === s.order[s.current]) : null
         if (was) current = was
