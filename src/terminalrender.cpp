@@ -326,6 +326,7 @@ void TerminalView::applyConfig()
 #else
     k.pixelSize = fontSize() * 96 / 72 * m_dpr;
 #endif
+    k.pixelSize = qBound(3.0, k.pixelSize, 1000.0);
     k.lineHeight = qBound(0.7, cfg->value("line-height").toDouble(), 3.0);
     k.letterSpacing = cfg->value("letter-spacing").toDouble() * m_dpr;
     k.ligatures = cfg->value("ligatures").toBool();
@@ -770,6 +771,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
 void TerminalView::updatePolish()
 {
     if (!m_font || !window()) return;
+    if (m_font->full()) { m_font = GlyphCache::get(m_font->key()); m_all = true; }
     // A program drawing a frame asks us to wait; do not let it hang forever.
     if (m_held && m_holdTimer.elapsed() < 500) {
         QTimer::singleShot(520 - int(m_holdTimer.elapsed()), this, [this] { if (m_held) damage(); });

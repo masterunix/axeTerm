@@ -223,6 +223,7 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
             if (!command.isEmpty() && QRegularExpression(p).match(command).hasMatch()) { emit commandDoubtful(command); return; }
     }
     if (!m_line.isEmpty() && action != GHOSTTY_KEY_ACTION_RELEASE && !modifier) { m_answered = true; m_asking.stop(); }
+    if (action != GHOSTTY_KEY_ACTION_RELEASE && !modifier) m_unechoed = true;
     writePty(out);
     emit typed(out);
 }
@@ -878,7 +879,7 @@ bool TerminalView::lastOutput(GhosttySelection &out) const
 
 QString TerminalView::typedNow() const
 {
-    if (m_commandRunning || m_marks.empty() || !shellJob().isEmpty()) return {};
+    if (m_unechoed || m_commandRunning || m_marks.empty() || !shellJob().isEmpty()) return {}; // what was typed last is not there yet
     uint16_t x = 0, y = 0;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);

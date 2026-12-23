@@ -289,6 +289,7 @@ bool TerminalView::readPty()
 void TerminalView::feed(const char *data, size_t len)
 {
     m_unsaved = true;
+    m_unechoed = false;
     m_printedAt.start();
     if (m_search && !m_searchTimer.isActive()) m_searchTimer.start(); // there may be more to find, or less
     if (auto *s = Session::instance()) s->stir();
@@ -700,6 +701,7 @@ bool TerminalView::writeUser(const QByteArray &b)
 {
     if (m_readOnly || m_gate) { emit inputBlocked(); return false; } // tmux would take it for a command
     if (!m_line.isEmpty()) { m_answered = true; m_asking.stop(); } // by hand
+    m_unechoed = true;
     writePty(b);
     if (m_idle.isActive()) m_idle.start();
     return true;

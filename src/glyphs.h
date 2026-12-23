@@ -1,5 +1,6 @@
 // axeTerm - font shaping and the glyph atlas. GPL-3.0-or-later.
 #pragma once
+#include <QElapsedTimer>
 #include <QFont>
 #include <QHash>
 #include <QImage>
@@ -50,7 +51,11 @@ public:
     const AtlasRect &undercurl();
 
     const QImage &image() const { return m_image; }
+    const Key &key() const { return m_key; }
     int generation() const { return m_generation; }
+    // Thousands of different characters later: no graphics card takes a picture of any size. Whoever draws with it gets
+    // a new one, and it is gone with the last of them. Not right after it was made: a screen may need that much.
+    bool full() const { return m_penY > 7000 && m_age.elapsed() > 2000; }
 
     enum Style { Regular = 0, Bold = 1, Italic = 2 };
 
@@ -66,6 +71,7 @@ private:
     QString m_primary;
     int m_cw = 1, m_ch = 1, m_baseline = 1, m_underline = 1, m_thick = 1;
     QImage m_image;
+    QElapsedTimer m_age;
     int m_penX = 0, m_penY = 0, m_shelf = 0, m_generation = 1;
     struct GlyphKey {
         QRawFont font;

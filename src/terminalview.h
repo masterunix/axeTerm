@@ -513,6 +513,7 @@ private:
     } m_look;
     QHash<int, QString> m_rowTimes;
     Qt::MouseButtons m_pressed;
+    bool m_unechoed = false; // typed, and nothing was printed since
     bool m_reported = false; // the program knows of a button that is down
     QString m_suggestion;
     int m_commandRow = -1, m_hoverRow = -1;

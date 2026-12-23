@@ -14,7 +14,7 @@ std::shared_ptr<GlyphCache> GlyphCache::get(const Key &key)
     static QList<std::pair<Key, std::weak_ptr<GlyphCache>>> all;
     all.removeIf([](const auto &p) { return p.second.expired(); });
     for (const auto &p : std::as_const(all))
-        if (p.first == key) return p.second.lock();
+        if (p.first == key) if (auto c = p.second.lock(); c && !c->full()) return c;
     auto c = std::make_shared<GlyphCache>(key);
     all.append({key, c});
     return c;
@@ -22,6 +22,7 @@ std::shared_ptr<GlyphCache> GlyphCache::get(const Key &key)
 
 GlyphCache::GlyphCache(const Key &key) : m_key(key)
 {
+    m_age.start();
     const bool pixel = key.pixels > 0;
     for (const QString &f : {key.family, key.bold, key.italic, key.boldItalic}) Fonts::need(f);
     for (int s = 0; s < 4; ++s) {
@@ -77,8 +78,8 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
     const double advance = fm.horizontalAdvance(QLatin1Char('M'));
     const QFontMetrics whole(m_fonts[0]); // whole pixels, or rows drift apart
     const double ascent = whole.ascent(), natural = whole.height();
-    m_cw = qMax(2, int(std::lround(advance + key.letterSpacing)));
-    m_ch = qMax(4, int(std::lround(natural * key.lineHeight)));
+    m_cw = qBound(2, int(std::lround(advance + key.letterSpacing)), 4000);
+    m_ch = qBound(4, int(std::lround(natural * key.lineHeight)), 4000);
     m_baseline = int(std::lround(ascent)) + int(std::lround((m_ch - natural) / 2 + key.baselineShift));
     m_thick = key.underlineThickness > 0 ? qMin(key.underlineThickness, m_ch / 2) : qMax(1, int(std::lround(key.pixelSize / 14)));
     m_underline = qBound(0, m_baseline + qMax(m_thick + 1, int(std::lround(raw.descent() * 0.45))) + int(std::lround(key.underlineOffset)), m_ch - m_thick);
@@ -93,6 +94,12 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
 
 AtlasRect GlyphCache::allocate(int w, int h)
 {
+    if (w + 1 > m_image.width()) { // a ligature of a very large font; what is there stays where it is
+        QImage wider(w + 8, m_image.height(), m_image.format());
+        wider.fill(Qt::transparent);
+        for (int y = 0; y < m_image.height(); ++y) memcpy(wider.scanLine(y), m_image.constScanLine(y), size_t(m_image.width()) * 4);
+        m_image = wider;
+    }
     if (m_penX + w + 1 > m_image.width()) {
         m_penX = 0;
         m_penY += m_shelf + 1;
@@ -102,7 +109,7 @@ AtlasRect GlyphCache::allocate(int w, int h)
         // Growing downwards keeps every coordinate handed out so far valid.
         QImage bigger(m_image.width(), qMax(m_image.height() * 2, m_penY + h + 1), m_image.format());
         bigger.fill(Qt::transparent);
-        memcpy(bigger.bits(), m_image.constBits(), size_t(m_image.sizeInBytes()));
+        for (int y = 0; y < m_image.height(); ++y) memcpy(bigger.scanLine(y), m_image.constScanLine(y), size_t(m_image.width()) * 4);
         m_image = bigger;
     }
     AtlasRect r;

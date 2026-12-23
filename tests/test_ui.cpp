@@ -1088,6 +1088,21 @@ for line in sys.stdin:
         QVERIFY(picture(plain, "B") != picture(own, "B"));
         QCOMPARE(picture(plain, "x"), picture(own, "x"));
         QCOMPARE(plain.cellWidth(), own.cellWidth());
+        // The picture of all glyphs grows with them, in both directions, and is given up before it is too large
+        GlyphCache::Key big = k;
+        big.pixelSize = 900;
+        auto one = GlyphCache::get(big);
+        const AtlasRect wide = one->shape(QStringLiteral("<!--"), {0, 1, 2, 3}, 0, false).value(0).rect;
+        one->shape(QStringLiteral("===="), {0, 1, 2, 3}, 0, false);
+        QVERIFY(wide.x + wide.w <= one->image().width() && one->image().width() > 1024);
+        QVERIFY(!one->full()); // not at once
+        for (char c = 'A'; c <= 'z'; ++c) for (int style : {0, 1}) one->shape(QString(QChar(c)), {0}, style, false);
+        QCOMPARE(GlyphCache::get(big), one);
+        QTest::qWait(2100);
+        QVERIFY(one->full());
+        auto two = GlyphCache::get(big);
+        QVERIFY(two != one && !two->full());
+        QCOMPARE(GlyphCache::get(big), two);
         // Characters that the font does not have, and what follows them
         for (const QString &s : {QString(u"1:16\u202fAM"), QString(u"a\u23f5b\u23f5cd"), QString(u"\u23f5\u23f5x"), QString(u"-\u2003>\u23f5e\u0301x"), QString(u"ab\U0001F9F6cd")}) {
             QList<quint16> cells;
@@ -2105,6 +2120,8 @@ for line in sys.stdin:
         key(Qt::Key_Right);
         QCOMPARE(sent.takeLast()[0].toByteArray(), QByteArray("ush origin main"));
         QCOMPARE(term()->property("suggestion").toString(), QString());
+        // Until the shell has printed it, it would fit once more
+        QVERIFY(term()->typedNow() != QString("git p"));
         print("\r\n\x1b]133;A\x07$ \x1b]133;B\x07git ");
         QTRY_COMPARE(term()->property("suggestion").toString(), QString("commit -m x")); // the space counts
         QTest::keyClick(m_win, Qt::Key_X);
