@@ -217,10 +217,11 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
     }
     if (action == GHOSTTY_KEY_ACTION_PRESS && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !m_commandRunning) {
         const QStringList doubtful = config()->list("ask-before");
-        const QString command = doubtful.isEmpty() || !busyProcess().isEmpty() ? QString() : typedCommand();
+        const QString command = doubtful.isEmpty() || !shellJob().isEmpty() ? QString() : typedCommand();
         for (const QString &p : doubtful)
             if (!command.isEmpty() && QRegularExpression(p).match(command).hasMatch()) { emit commandDoubtful(command); return; }
     }
+    if (!m_line.isEmpty() && action != GHOSTTY_KEY_ACTION_RELEASE && !modifier) { m_answered = true; m_asking.stop(); }
     writePty(out);
     emit typed(out);
 }
@@ -391,7 +392,7 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
         m_selecting = true;
         m_pressCell = e->modifiers() || e->type() == QEvent::MouseButtonDblClick || m_hasSelection ? QPoint(-1, -1) : cellAt(e->position());
         gestureEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, e->position(), e->modifiers());
-        if (e->type() == QEvent::MouseButtonDblClick && config()->value("double-click").toString() == "smart") { const QPoint c = cellAt(e->position()); if (smartSelect(c.x(), c.y())) m_selecting = false; }
+        if (e->type() == QEvent::MouseButtonDblClick && config()->value("double-click").toString() == "smart") { const QPoint c = cellAt(e->position()); if (smartSelect(c.x(), c.y())) { m_selecting = false; m_smart = true; } }
     } else if (e->button() == Qt::MiddleButton) {
         const QString what = config()->value("middle-click").toString();
         if (what == "selection") pasteSelection();
@@ -419,18 +420,23 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e)
     }
 }
 
+void TerminalView::selected()
+{
+    const QString t = selectionText(nullptr);
+    auto *cb = QGuiApplication::clipboard();
+    if (cb->supportsSelection()) cb->setText(t, QClipboard::Selection);
+    if (config()->value("copy-on-select").toBool()) put(t);
+}
+
 void TerminalView::mouseReleaseEvent(QMouseEvent *e)
 {
     m_scrollTimer.stop();
-    if (m_selecting) {
+    if (std::exchange(m_smart, false)) selected(); // chosen as a whole, there was no gesture
+    else if (m_selecting) {
         m_selecting = false;
         gestureEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_RELEASE, e->position(), e->modifiers());
-        if (m_hasSelection) {
-            const QString t = selectionText(nullptr);
-            auto *cb = QGuiApplication::clipboard();
-            if (cb->supportsSelection()) cb->setText(t, QClipboard::Selection);
-            if (config()->value("copy-on-select").toBool()) put(t);
-        } else if (m_pressCell.x() >= 0 && m_pressCell == cellAt(e->position())) {
+        if (m_hasSelection) selected();
+        else if (m_pressCell.x() >= 0 && m_pressCell == cellAt(e->position())) {
             moveCursorTo(m_pressCell);
         }
     } else if (m_pressed && mouseTracked(e->modifiers())) {
@@ -859,7 +865,7 @@ bool TerminalView::lastOutput(GhosttySelection &out) const
 
 QString TerminalView::typedNow() const
 {
-    if (m_commandRunning || m_marks.empty() || !busyProcess().isEmpty()) return {};
+    if (m_commandRunning || m_marks.empty() || !shellJob().isEmpty()) return {};
     uint16_t x = 0, y = 0;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
@@ -944,9 +950,28 @@ bool TerminalView::copyLastOutput()
 
 QStringList TerminalView::visibleRows() const
 {
+    // As it reads, unlike rowText(), which has one unit for each cell.
     static const QRegularExpression blank(" +$");
     QStringList l;
-    for (int y = 0; y < m_rows; ++y) l << rowText(y).remove(blank);
+    for (int y = 0; y < m_rows; ++y) {
+        QString line;
+        for (int x = 0; x < m_cols; ++x) {
+            GhosttyPoint pt{};
+            pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+            pt.value.coordinate = {uint16_t(x), uint32_t(y)};
+            GhosttyGridRef r{};
+            GhosttyCell c = 0;
+            uint32_t cp = 0;
+            GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+            if (ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_cell(&r, &c) == GHOSTTY_SUCCESS) {
+                ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+                ghostty_cell_get(c, GHOSTTY_CELL_DATA_WIDE, &wide);
+            }
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
+            line += cp >= 0x20 ? cluster(r) : QStringLiteral(" ");
+        }
+        l << line.remove(blank);
+    }
     return l;
 }
 
@@ -1010,7 +1035,7 @@ void TerminalView::clearScreen()
     // Drop history and let the shell repaint its prompt at the top.
     static const char seq[] = "\x1b[3J";
     vt(seq, sizeof seq - 1);
-    if (busyProcess().isEmpty()) writePty("\x0c");
+    if (shellJob().isEmpty()) writePty("\x0c");
     damage(true);
 }
 
@@ -1138,9 +1163,9 @@ void TerminalView::search(const QString &needle)
     const QByteArray b = needle.toUtf8();
     const GhosttyString s{reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())};
     ghostty_search_set(m_search, GHOSTTY_SEARCH_OPT_NEEDLE, &s);
+    m_searchNew = true;
     m_searchTimer.start();
     searchTick();
-    if (m_searchTotal && !m_searchIndex) searchNext(true);
 }
 
 void TerminalView::searchTick()
@@ -1156,7 +1181,12 @@ void TerminalView::searchTick()
     if (st == GHOSTTY_SEARCH_STATUS_COMPLETE) m_searchTimer.stop();
     size_t total = 0, index = 0;
     ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &total);
-    const bool has = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == GHOSTTY_SUCCESS;
+    bool has = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == GHOSTTY_SUCCESS;
+    // The first one found is shown, also if it took a while.
+    if (total && std::exchange(m_searchNew, false) && !has) {
+        ghostty_search_select_next(m_search);
+        has = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == GHOSTTY_SUCCESS;
+    }
     m_searchTotal = int(total);
     m_searchIndex = has && total ? int(index) + 1 : 0;
     emit searchChanged();
@@ -1166,6 +1196,7 @@ void TerminalView::searchTick()
 void TerminalView::searchNext(bool older)
 {
     if (!m_search) return;
+    m_searchNew = false;
     older ? ghostty_search_select_next(m_search) : ghostty_search_select_prev(m_search);
     searchTick();
 }

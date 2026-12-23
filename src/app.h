@@ -85,7 +85,7 @@ public:
     Q_INVOKABLE QString compileShader(const QString &file);
     Q_INVOKABLE QString shaderError() const { return m_shaderError; }
     // Window arrangements, by name
-    Q_INVOKABLE void saveArrangement(const QString &name);
+    Q_INVOKABLE QString saveArrangement(const QString &name); // what went wrong, if anything
     Q_INVOKABLE bool restoreArrangement(const QString &name);
     Q_INVOKABLE QStringList arrangements() const;
     // A pane that belongs to no tab, so that it can move to another one, or another window.
@@ -94,17 +94,20 @@ public:
     // Folders worked in, the latest first
     Q_INVOKABLE void visited(const QString &dir);
     Q_INVOKABLE QStringList folders();
-    Q_INVOKABLE QString notes() const;
+    Q_INVOKABLE QString notes();
     Q_INVOKABLE QStringList history(const QString &kind) const;
     Q_INVOKABLE QStringList shellHistory() const; // of bash, zsh and fish on this computer, the latest first
-    Q_INVOKABLE void saveHistory(const QString &kind, const QStringList &entries);
+    // "clips" and "commands", the latest first. All windows share them; on the disk is what was added while save-history was on.
+    Q_INVOKABLE QStringList recent(const QString &kind);
+    Q_INVOKABLE void addRecent(const QString &kind, const QString &entry);
+    Q_INVOKABLE void clearRecent();           // all of it, on the disk as well
     Q_INVOKABLE QStringList pictures(const QString &path) const; // a picture, or those in a folder
     Q_INVOKABLE void setAwake(bool on); // no sleep while this is on
     Q_INVOKABLE bool awake() const { return m_awake; }
     Q_INVOKABLE QString newScript(const QString &title); // its file
     Q_INVOKABLE QVariantMap readRecording(const QString &file) const; // grid, events
     Q_INVOKABLE QVariantList windows() const { QVariantList l; for (const auto &w : m_windows) if (w && w != m_dropDown) l << QVariant::fromValue(w.data()); return l; }
-    Q_INVOKABLE void setNotes(const QString &text);
+    Q_INVOKABLE void setNotes(const QString &text); // seen everywhere at once, written a moment later
     Q_INVOKABLE QObject *webProfile(); // for web pages in panes
     Q_INVOKABLE void openOutside(const QString &url) { QDesktopServices::openUrl(QUrl(url)); }
     // In the system's keychain; only their names are known here
@@ -128,6 +131,8 @@ public:
 
 signals:
     void changesSeen(const QString &dir);
+    void recentChanged(const QString &kind);
+    void notesChanged();
     void action(QQuickWindow *window, const QString &spec);
     void captured(QQuickWindow *window, int key, int modifiers);
 
@@ -142,6 +147,10 @@ private:
     class QProcess *m_awake = nullptr;
     QStringList m_folders;
     QTimer m_foldersTimer;
+    QHash<QString, QStringList> m_recent;
+    QString m_notes, m_notesOnDisk;
+    QTimer m_notesTimer;
+    void writeNotes();
     struct Changes { QVariantMap seen; QElapsedTimer age; bool busy = false; };
     QHash<QString, Changes> m_changes;
     mutable struct { qint64 busy = 0, all = 0, in = 0, out = 0; QElapsedTimer since; QVariantMap last; } m_load;

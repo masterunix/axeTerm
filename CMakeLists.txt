@@ -33,6 +33,8 @@ qt_add_library(axetermcore OBJECT
 target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
 target_compile_definitions(axetermcore PUBLIC AXETERM_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
 target_compile_options(axetermcore PRIVATE -Wall -Wextra)
+# The Qt headers are most of what there is to compile.
+target_precompile_headers(axetermcore PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:<QtCore/QtCore$<ANGLE-R>>" "$<$<COMPILE_LANGUAGE:CXX>:<QtQuick/QtQuick$<ANGLE-R>>" "$<$<COMPILE_LANGUAGE:CXX>:<QtNetwork/QLocalServer$<ANGLE-R>>")
 target_link_libraries(axetermcore PUBLIC Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Sql "${GHOSTTY_VT_LIB}")
 if(NOT APPLE)
     target_link_libraries(axetermcore PUBLIC util)

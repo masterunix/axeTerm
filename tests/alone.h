@@ -20,7 +20,7 @@ struct Guard {
         qputenv("QT_NO_XDG_DESKTOP_PORTAL", "1");
         for (const char *k : {"WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XDG_CURRENT_DESKTOP", "QT_QPA_PLATFORMTHEME", "BROWSER"}) qunsetenv(k);
         QDir().mkpath(folder());
-        for (const char *name : {"xdg-open", "gio", "kde-open", "gnome-open", "notify-send", "pw-play", "paplay", "canberra-gtk-play", "hyprctl", "lp", "code"}) {
+        for (const char *name : {"xdg-open", "gio", "kde-open", "gnome-open", "notify-send", "pw-play", "paplay", "canberra-gtk-play", "hyprctl", "lp", "code", "osascript", "open", "afplay"}) {
             QFile f(folder() + '/' + name);
             if (!f.open(QIODevice::WriteOnly)) continue;
             f.write("#!/bin/sh\necho \"" + QByteArray(name) + " $*\" >> '" + QFile::encodeName(folder()) + "/calls'\n");

@@ -12,31 +12,55 @@ Rectangle {
     opacity: switching && !settled ? 0 : 1  // a quick press changes tabs without a flash
     property bool switching: false // with Ctrl held, in the order they were used
     property bool settled: false
-    property var recent: []
+    property var recent: []         // pages, the last used first
+    property var target: null      // the page that is chosen; numbers change when a tab ends
+    onAtChanged: if (open) target = win.tabModel.get(at)?.page ?? null
+    property point pointer: Qt.point(-1, -1)
+    // A preview that appears under a resting pointer is not pointed at.
+    function moved(area, m, index) {
+        const p = area.mapToItem(overview, m.x, m.y), first = pointer.x < 0
+        const far = !first && Math.abs(p.x - pointer.x) + Math.abs(p.y - pointer.y) > 3
+        if (first || far) pointer = p
+        if (far) at = index
+    }
+    Connections {
+        target: overview.open ? overview.win.tabModel : null
+        function onCountChanged() {
+            const n = overview.win.tabModel.count
+            if (n < 2 && overview.switching) { overview.hide(); return }
+            overview.recent = overview.recent.filter(p => overview.win.indexOf(p) >= 0)
+            const now = overview.win.indexOf(overview.target)
+            const to = now >= 0 ? now : overview.switching ? overview.win.indexOf(overview.recent[Math.min(1, overview.recent.length - 1)]) : Math.min(overview.at, n - 1)
+            if (to === overview.at) overview.target = overview.win.tabModel.get(to).page
+            else overview.at = to
+            overview.forceActiveFocus()
+        }
+    }
     Timer { id: settling; interval: 150; onTriggered: overview.settled = true }
     function step(by) {
         if (!open) {
-            recent = []
-            for (let i = 0; i < win.tabModel.count; ++i) recent.push(i)
-            const used = i => win.tabModel.get(i).page.used
-            recent.sort((a, b) => a === win.current ? -1 : b === win.current ? 1 : used(b) - used(a))
+            const l = []
+            for (let i = 0; i < win.tabModel.count; ++i) l.push(win.tabModel.get(i).page)
+            recent = l.sort((a, b) => a === win.page ? -1 : b === win.page ? 1 : b.used - a.used)
+            pointer = Qt.point(-1, -1)
             if (recent.length < 2) return
             switching = true; settled = false
             open = true
-            at = recent[0]
+            at = win.current
+            target = win.page
             settling.restart()
             forceActiveFocus()
         }
-        const n = switching ? recent.length : win.tabModel.count, now = switching ? recent.indexOf(at) : at
+        const n = switching ? recent.length : win.tabModel.count, now = switching ? recent.indexOf(target) : at
         const to = (now + by + n) % n
-        at = switching ? recent[to] : to
+        at = switching ? win.indexOf(recent[to]) : to
     }
     Keys.onReleased: e => { if (switching && (e.key === Qt.Key_Control || e.key === Qt.Key_Alt || e.key === Qt.Key_Meta)) { e.accepted = true; pick(at) } }
     color: Qt.alpha(overview.win.cfg.background, 0.94)
     readonly property int across: Math.max(1, Math.ceil(Math.sqrt(win.tabModel.count)))
-    function show() { switching = false; at = win.current; open = true; forceActiveFocus() }
-    function hide() { if (open) { open = false; win.refocus() } }
-    function pick(i) { open = false; win.selectTab(i) }
+    function show() { switching = false; pointer = Qt.point(-1, -1); at = win.current; open = true; forceActiveFocus() }
+    function hide() { if (open) { open = false; target = null; recent = []; win.refocus() } }
+    function pick(i) { open = false; target = null; recent = []; if (i >= 0 && i < win.tabModel.count) win.selectTab(i); else win.refocus() }
     function move(by) { at = Math.max(0, Math.min(win.tabModel.count - 1, at + by)) }
     Keys.onEscapePressed: hide()
     Keys.onReturnPressed: pick(at)
@@ -64,7 +88,7 @@ Rectangle {
                     color: overview.win.cfg.background
                     border { width: card.index === overview.at ? 2 : 1; color: card.page.tint ? card.page.tint : card.index === overview.at ? overview.win.cfg.accent : Qt.alpha(overview.win.cfg.foreground, 0.4) }
                     ShaderEffectSource { anchors { fill: parent; margins: 2 } sourceItem: card.page; live: true; smooth: true; mipmap: true }
-                    MouseArea { anchors.fill: parent; hoverEnabled: true; onEntered: overview.at = card.index; onClicked: overview.pick(card.index) }
+                    MouseArea { id: over; anchors.fill: parent; hoverEnabled: true; onPositionChanged: m => overview.moved(over, m, card.index); onClicked: overview.pick(card.index) }
                 }
                 Text {
                     width: Math.max(40, grid.cellWidth)

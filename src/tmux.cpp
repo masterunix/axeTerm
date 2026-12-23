@@ -6,7 +6,7 @@
 Tmux::Tmux(TerminalView *gateway) : QObject(gateway), m_gateway(gateway)
 {
     // Killed, it says nothing. Its windows would stay for ever.
-    connect(gateway, &TerminalView::finished, this, [this] { if (!std::exchange(m_ended, true)) emit finished({}); });
+    connect(gateway, &TerminalView::finished, this, &Tmux::abandon);
 }
 
 QByteArray Tmux::unescape(const QByteArray &t)
@@ -73,17 +73,20 @@ static QByteArray quoted(const QString &s) { return "'" + s.toUtf8().replace("'"
 QByteArray Tmux::read(const QByteArray &data)
 {
     m_buffer += data;
-    for (qsizetype nl; !m_ended && (nl = m_buffer.indexOf('\n')) >= 0;) {
+    // The control string ends with ESC \, also when tmux was killed, and then even in the middle of an answer.
+    // In one it may belong to what a pane shows, but no line of an answer starts with it.
+    while (!m_ended) {
+        if (m_buffer.startsWith("\x1b\\")) { m_ended = true; break; }
+        const qsizetype nl = m_buffer.indexOf('\n');
+        if (nl < 0) break;
         QByteArray l = m_buffer.first(nl);
         m_buffer.remove(0, nl + 1);
         if (l.endsWith('\r')) l.chop(1);
         line(l);
     }
-    // The control string ends with ESC \, also when tmux was killed.
-    // In an answer it may belong to what a pane shows, but no line of one starts with it.
-    if (const qsizetype st = m_buffer.indexOf("\x1b\\"); st == 0 || (st > 0 && !m_inBlock)) {
+    if (const qsizetype st = m_buffer.indexOf("\x1b\\"); !m_ended && st > 0 && !m_inBlock) {
         m_ended = true;
-        m_buffer.remove(0, st + 2);
+        m_buffer.remove(0, st);
     }
     if (!m_ended) return {};
     if (m_buffer.startsWith("\x1b\\")) m_buffer.remove(0, 2);
@@ -181,14 +184,14 @@ void Tmux::send(const QByteArray &command, Answer then)
 
 void Tmux::listWindows(const QString &only)
 {
-    send("list-windows -F '#{window_id} #{window_visible_layout} #{window_active} #{window_name}'", [this, only](const QList<QByteArray> &lines, bool ok) {
+    send("list-windows -F '#{window_id} #{window_visible_layout} #{window_active} #{pane_id} #{window_name}'", [this, only](const QList<QByteArray> &lines, bool ok) {
         if (!ok) return;
         for (const QByteArray &l : lines) {
             const auto w = l.split(' ');
             const QString id = QString::fromUtf8(w.value(0));
-            if (w.size() < 4 || m_windows.contains(id) || (!only.isEmpty() && id != only)) continue;
+            if (w.size() < 5 || m_windows.contains(id) || (!only.isEmpty() && id != only)) continue;
             m_windows.insert(id, w[1]);
-            emit windowAdded(id, QString::fromUtf8(l.mid(w[0].size() + w[1].size() + w[2].size() + 3)), parseLayout(w[1]), w[2] == "1");
+            emit windowAdded(id, QString::fromUtf8(l.mid(w[0].size() + w[1].size() + w[2].size() + w[3].size() + 4)), parseLayout(w[1]), w[2] == "1", QString::fromUtf8(w[3]));
         }
     });
 }

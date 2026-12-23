@@ -68,7 +68,7 @@ Window {
         ["Paste as Base64", "paste_as:base64"], ["Paste, decoding Base64", "paste_as:decoded"], ["Paste a file as Base64…", "paste_file"],
         ["Copy the last command", "copy_last_command"], ["Copy the last command with its output", "copy_last_run"], ["Copy the last command and output as Markdown", "copy_last_run:markdown"], ["Copy the selected commands with their output", "copy_runs"], ["Copy the selected commands as Markdown", "copy_runs:markdown"], ["Show what is changed here (git)", "show_changes"], ["Next note", "next_note"], ["Previous note", "previous_note"], ["Read the selection as Markdown or a table", "read"], ["Print in color", "print:color"], ["Selection as readable JSON", "show_as:json"], ["Selection, decoding Base64", "show_as:decoded"], ["Selection as Base64", "show_as:encoded"],
         ["Copy with colors", "copy_as:styled"], ["Copy as HTML", "copy_as:html"], ["Copy with escape codes", "copy_as:codes"], ["Copy as one line", "copy_as:line"],
-        ["Type a password…", "password"], ["Save a password…", "save_password"], ["Forget a password…", "forget_password"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Complete a word from the screen", "autocomplete"],
+        ["Type a password…", "password"], ["Save a password…", "save_password"], ["Forget a password…", "forget_password"], ["Paste history", "paste_history"], ["Command history", "command_history"], ["Forget what was run and copied", "clear_history"], ["Complete a word from the screen", "autocomplete"],
         ["Select with the keyboard", "copy_mode"], ["Write a command in a box", "composer"], ["Select all", "select_all"],
         ["Copy output of last command", "copy_last_output"], ["Ask AI", "ai_ask"], ["Explain with AI", "ai_explain"], ["Fix the last command with AI", "ai_fix"], ["Describe a command to AI", "ai_command"],
         ["Show all agents", "agents"], ["Go to the agent that needs you", "next_agent"],
@@ -118,6 +118,7 @@ Window {
         for (let k = 0; k < tabs.count; ++k) if (k !== i && tabs.get(k).page.group === name) last = k
         if (name && last >= 0) moveTab(i, i < last ? last : last + 1)
         ++groupStamp
+        if (page && page.group && folded.includes(page.group)) fold(page.group, false) // the tab in front stays in sight
     }
     function fold(name, on) {
         if (!on) { folded = folded.filter(g => g !== name); return }
@@ -195,7 +196,7 @@ Window {
     property real clearness: 1     // the opacity to return to
 
     Component.onCompleted: {
-        if (Config.opts.saveHistory) { clips = App.history("clips"); commands = App.history("commands") }
+        clips = App.recent("clips"); commands = App.recent("commands")
         if (Config.opts.windowState === "maximized") showMaximized()
         else if (Config.opts.windowState === "fullscreen") showFullScreen()
         if (restoreState && restoreState.page) { addPage().receive(restoreState.page); selectTab(0) }
@@ -237,7 +238,11 @@ Window {
         const l = []
         for (const g of allPages())
             for (const p of g.panes)
-                if ((!only || only.includes(p)) && p.term.busyProcess()) l.push(p.term.busyProcess())
+                if ((!only || only.includes(p)) && p.term.busyProcess()) {
+                    // A window opened for one program is closed to end it. An agent at work is another matter.
+                    if (!only && command && p.term.command === command && !["working", "waiting"].includes(p.term.agent.state)) continue
+                    l.push(p.term.busyProcess())
+                }
         return l
     }
     function addPage(at) {
@@ -255,10 +260,10 @@ Window {
     function fitTmux() { for (const tm of gates) { for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p.tmux === tm && (p.visible || !page || page.tmux !== tm)) { const c = p.cells(area.width, area.height); tm.resize(c.width, c.height); break } } } }
     function attachTmux(tm) {
         gates = gates.concat([tm])
-        tm.windowAdded.connect((id, name, layout, active) => {
+        tm.windowAdded.connect((id, name, layout, active, pane) => {
             const before = current
             const p = addPage()
-            p.tmux = tm; p.tmuxWindow = id; p.tmuxName = name
+            p.tmux = tm; p.tmuxWindow = id; p.tmuxName = name; p.tmuxChosen = pane
             p.follow(layout)
             selectTab(active || before < 0 ? tabs.count - 1 : before)
             Qt.callLater(fitTmux)
@@ -269,7 +274,7 @@ Window {
         tm.paneChosen.connect((id, pane) => { const i = pageOf(tm, id); if (i < 0) return; const p = tabs.get(i).page, q = p.panes.find(q => q.tmuxPane === pane); p.tmuxChosen = pane; if (q && p.current !== q) { p.current = q; if (p.visible) q.forceActiveFocus() } })
         const drop = i => { const p = tabs.get(i).page; p.tmux = null; removePage(p) }
         tm.windowClosed.connect(id => { const i = pageOf(tm, id); if (i >= 0) drop(i) })
-        tm.copied.connect(text => { if (!Config.opts.tmuxClipboard || !text) return; App.copyText(text); win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30) })
+        tm.copied.connect(text => { if (!Config.opts.tmuxClipboard || !text) return; App.copyText(text); App.addRecent("clips", text) })
         tm.finished.connect(reason => {
             gates = gates.filter(g => g !== tm)
             for (let i = tabs.count - 1; i >= 0; --i) if (tabs.get(i).page.tmux === tm) drop(i)
@@ -316,8 +321,8 @@ Window {
         })
         on(t.pasteNeedsConfirmation, text => ask("Paste several lines?", text.length > 400 ? text.slice(0, 400) + "…" : text, "Paste", () => t.pasteText(text, true)))
         on(t.contextMenuRequested, (x, y) => { const at = t.mapToItem(null, x, y); menu.popup(at.x, at.y) })
-        on(t.copied, text => { if (text.trim()) { win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30); if (Config.opts.saveHistory) App.saveHistory("clips", win.clips) } })
-        on(t.commandStarted, c => { win.commands = [c].concat(win.commands.filter(o => o !== c)).slice(0, 500); if (Config.opts.saveHistory) App.saveHistory("commands", win.commands) })
+        on(t.copied, text => { if (text.trim()) { App.addRecent("clips", text) } })
+        on(t.commandStarted, c => App.addRecent("commands", c))
         on(t.said, text => say(text))
         on(t.uploadAsked, files => ask("Upload to " + t.sshHost + "?", files.map(f => f.split("/").pop()).join("\n") + (t.cwd ? "\n\ninto " + t.cwd : ""), "Upload", () => t.upload(files)))
         on(t.agentTurned, (from, to) => {
@@ -337,9 +342,13 @@ Window {
     function newTab(dir, cmd, profile) {
         const from = dir || (term && Config.opts.tabInheritDirectory ? term.currentDirectory() : "")
         const at = Config.opts.tabNewPosition === "current" && tabs.count ? Math.max(current + 1, pins()) : tabs.count
-        const size = term && Config.opts.inheritFontSize && term.fontSize !== Config.opts.fontSize ? term.fontSize : 0
+        const size = term && Config.opts.inheritFontSize ? term.zoomedTo : 0 // what a profile says is no zoom
         const same = profile ?? (term ? term.profile : undefined)
         const p = addPage(at)
+        if (at > 0 && at < tabs.count - 1) { // between two of a group it belongs to them
+            const g = tabs.get(at - 1).page.group
+            if (g && g === tabs.get(at + 1).page.group) { p.group = g; ++groupStamp }
+        }
         selectTab(at)
         p.open(from, cmd, same)
         if (size) p.current.term.fontSize = size
@@ -387,6 +396,7 @@ Window {
             const left = i === current && Config.opts.tabCloseFocus === "left"
             const next = i < current || current === tabs.count - 1 || left ? current - 1 : current
             if (p.last) closed = closed.concat([p.last]).slice(-20)
+            if (tabs.count === 1 && buried.length) unbury(buried[buried.length - 1]) // what runs out of sight is not over
             if (tabs.count === 1) { closing = ended = true; killed = p.killed; close(); return }
             tabs.remove(i)
             p.destroy()
@@ -434,6 +444,7 @@ Window {
         for (let k = at - 1; k >= 0; --k) { const i = indexOf(l[k]), next = indexOf(l[k + 1]); moveTab(i, i < next ? next - 1 : next) }
         for (let k = at + 1; k < l.length; ++k) { const i = indexOf(l[k]), prev = indexOf(l[k - 1]); moveTab(i, i < prev ? prev : prev + 1) }
     }
+    function detach(p) { if (indexOf(p) >= 0) pagesToNewWindow(p.chosen ? chosenPages() : [p]) }
     function pagesToNewWindow(l) {
         l = l.filter(p => !p.tmux)
         if (!l.length) { say("tmux decides where its windows are"); return }
@@ -449,7 +460,7 @@ Window {
         const pages = []
         for (let i = 0; i < tabs.count; ++i) if (which(i)) pages.push(tabs.get(i).page)
         if (!pages.length) return
-        const go = () => { for (const p of pages) if (!part(p)) shut(p) }
+        const go = () => { for (const p of pages) { if (p.tmux) p.tmux.run("kill-window -t " + p.tmuxWindow); else if (!part(p)) shut(p) } }
         const busy = busyList([].concat(...pages.map(p => p.panes)))
         if (Config.opts.confirmClose && busy.length) ask("Close " + pages.length + (pages.length > 1 ? " tabs?" : " tab?"), "Still running: " + busy.join(", "), "Close", go)
         else go()
@@ -483,15 +494,17 @@ Window {
             ["Reopen closed tab", "reopen_tab", closed.length + parted.length > 0], ["Close others", "close_other_tabs", tabs.count > 1],
             ["Close tabs after this one", "close_tabs_after", current < tabs.count - 1], ["Close", "close_tab", true]])
     }
-    function closePane() {
-        if (!page) return
-        const p = page, q = p.current, busy = q.term.busyProcess()
-        if (Config.opts.confirmClose && busy) ask("Close this pane?", "Still running: " + busy, "Close", () => p.closePane(q))
-        else p.closePane(q)
+    function closePane(from, pane) { // somebody wants it, unlike page.closePane()
+        const p = from || page
+        if (!p) return
+        const q = pane || p.current, busy = q.term.busyProcess(), go = () => { if (p.panes.includes(q)) p.closePane(q) }
+        if (Config.opts.confirmClose && busy) ask("Close this pane?", "Still running: " + busy, "Close", go)
+        else go()
     }
     function selectTab(i) {
         if (i < 0 || i >= tabs.count) return
         search.hide()
+        if (page && tabs.get(i).page !== page) for (const o of [replay, palette, reader]) if (o.open) o.hide()
         if (page && tabs.get(i).page !== page) before = page
         current = i
         tabs.get(i).page.used = Date.now()
@@ -516,12 +529,18 @@ Window {
         else if (p.group && near(to - 1) !== p.group && near(to + 1) !== p.group && groups().length && allPages().filter(q => q.group === p.group).length > 1) p.group = ""
         ++groupStamp
     }
-    function refocus() { if (page && page.current) page.current.forceActiveFocus() }
+    function refocus() { if (dialog.open) dialog.forceActiveFocus(); else if (overview.open) overview.forceActiveFocus(); else if (page && page.current) page.current.forceActiveFocus() }
     function pickColor(title, color, then, back) { colors.show(title, color, then, back) }
     // For an option: cancelling leaves the file without it if it had none.
-    function pickOption(key, title, color, then) {
-        const had = Config.isSet(key)
-        pickColor(title, color, then || (c => Config.set(key, String(c))), had ? null : () => Config.unset(key))
+    // Picking one of these ends a chosen theme. Changing one's mind brings it back.
+    function pickLookColor(title, which) {
+        const key = which + "-color", was = [key, "theme"].map(k => [k, Config.isSet(k), Config.value(k)])
+        pickColor(title, Config.color(which), c => settingsLazy.load().colorize(key, c), () => { for (const [k, had, v] of was) if (had) Config.set(k, v); else Config.unset(k) })
+    }
+    function pickOption(key, title, color, then, config) { // config: that of a profile, or the main one
+        const target = config || Config
+        const had = target.isSet(key)
+        pickColor(title, color, then || (c => target.set(key, String(c))), had ? null : () => target.unset(key))
     }
     function choose(text, entries, live) { palette.choose(text, entries, live) }
     function say(text) { toast.show(text) }
@@ -571,7 +590,12 @@ Window {
         case "next_tab": selectTab((current + 1) % tabs.count); break
         case "previous_tab": selectTab((current + tabs.count - 1) % tabs.count); break
         case "goto_tab": selectTab(Number(arg) - 1); break
-        case "last_used_tab": for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === before) { selectTab(i); break } break
+        case "last_used_tab": {
+            let to = -1
+            for (let i = 0; i < tabs.count; ++i) if (i !== current && (to < 0 || tabs.get(i).page.used > tabs.get(to).page.used)) to = i
+            if (to >= 0) selectTab(to)
+            break
+        }
         case "goto_pane": { const q = page.order(page.tree)[Number(arg) - 1]; if (q) page.focusPane(q); break }
         case "stay_awake": App.setAwake(!App.awake()); toast.show(App.awake() ? "The computer stays awake as long as this is on" : "The computer may sleep again"); break
         case "smart_select": { if (!t.smartSelectAtMouse()) toast.show("Point at something first"); break }
@@ -579,7 +603,7 @@ Window {
         case "rename_tab": if (strip.visible) strip.renaming = current; break
         case "pick_tab_color": { const p = page; { const was = p.ownTint; pickColor("Color of tab", p.tint || cfg.accent, c => p.ownTint = String(c), () => p.ownTint = was) } break }
         case "tab_color": page.ownTint = arg; break
-        case "duplicate_tab": { const s = page.save(), at = Math.max(current + 1, pins()); if (!s) break; s.pinned = false; addPage(at).restore(s); selectTab(at); break }
+        case "duplicate_tab": { const s = page.save(), at = Math.max(current + 1, pins()); if (!s) { say("tmux makes its windows itself"); break } s.pinned = false; addPage(at).restore(s); selectTab(at); break }
         case "reopen_tab": reopenTab(); break
         case "move_tab_left": if (current > 0) moveTab(current, current - 1); break
         case "move_tab_right": if (current < tabs.count - 1) moveTab(current, current + 1); break
@@ -596,7 +620,7 @@ Window {
         case "split_right": page.split(true); break
         case "split_down": page.split(false); break
         case "toggle_hears": page.current.hears = !page.current.hears; break
-        case "tab_to_new_window": pagesToNewWindow(page.chosen ? chosenPages() : [page]); break
+        case "tab_to_new_window": detach(page); break
         case "pin_tab": { const l = page.chosen ? chosenPages() : [page], on = !page.pinned; for (const p of l) setPinned(indexOf(p), on); break }
         case "choose_tabs": if (arg === "none") chooseNone(); else for (let i = 0; i < tabs.count; ++i) tabs.get(i).page.chosen = tabs.count > 1; break
         case "close_chosen_tabs": closeTabs(i => tabs.get(i).page.chosen); break
@@ -654,6 +678,7 @@ Window {
             toast.show("Copied " + l.length + (l.length > 1 ? " commands" : " command"))
             break
         }
+        case "clear_history": App.clearRecent(); toast.show("Forgotten, here and on the disk"); break
         case "copy_last_command": { const c = t.lastRun(false).command; if (c) App.copyText(c); toast.show(c ? "Copied " + c : "No command yet"); break }
         case "read": { const s = t.selectedText() || t.lastRun().output; if (s) reader.show(s); else toast.show("Select something first"); break }
         case "show_as": { const s = t.pretty(arg); if (s) composer.show(s); else toast.show(t.selectedText() ? "The selection is not that" : "Select something first"); break }
@@ -693,7 +718,7 @@ Window {
         case "swap_pane": page.swap(arg === "left" ? -1 : arg === "right" ? 1 : 0, arg === "up" ? -1 : arg === "down" ? 1 : 0); break
         case "bury_tab": bury(); break
         case "buried_tabs": if (buried.length) palette.choose("Bring back", buried.map(p => ({ title: p.title, hint: p.running ? "running" : "", run: () => unbury(p) }))); else toast.show("No tab is hidden"); break
-        case "restart": { const go = () => t.restart(), busy = t.busyProcess(); if (busy) ask("Restart this pane?", "Still running: " + busy, "Restart", go); else go(); break }
+        case "restart": { const go = () => t.restart(), busy = Config.opts.confirmClose ? t.busyProcess() : ""; if (busy) ask("Restart this pane?", "Still running: " + busy, "Restart", go); else go(); break }
         case "instant_replay": replay.open ? replay.hide() : replay.show(); break
         case "recent_folders": palette.choose("Go to a folder", App.folders().map(d => ({ title: d, hint: "", run: () => enter(d) }))); break
         case "open_quickly": {
@@ -766,7 +791,11 @@ Window {
         case "lock_size": locked = locked.width ? Qt.size(0, 0) : Qt.size(width, height); toast.show(locked.width ? "The window keeps its size" : "The window can change its size again"); break
         case "tab_overview": overview.open ? overview.hide() : overview.show(); break
         case "inspector": { const i = inspectorLazy.load(); i.visible = !i.visible; break }
-        case "save_arrangement": if (arg) { App.saveArrangement(arg); toast.show("Saved the windows as " + arg) } else palette.choose("Name these windows, then press Enter", [], q => q.trim() ? [{ title: "Save as " + q.trim(), hint: "", run: () => perform("save_arrangement:" + q.trim()) }] : []); break
+        case "save_arrangement": {
+            const save = n => { const wrong = App.saveArrangement(n); toast.show(wrong || "Saved the windows as " + n) }
+            if (arg) save(arg); else palette.type("Name these windows, then press Enter", save)
+            break
+        }
         case "restore_arrangement":
             if (arg) { if (!App.restoreArrangement(arg)) toast.show("There is no arrangement called " + arg) }
             else if (!App.arrangements().length) toast.show("No arrangement saved yet")
@@ -828,8 +857,8 @@ Window {
         case "toggle_fullscreen": visibility === Window.FullScreen ? showNormal() : showFullScreen(); break
         case "toggle_effects": Config.set("effects", !Config.opts.effects); break
         case "next_look": Config.nextLook(); toast.show(Config.looks().find(l => l.name === Config.opts.look)?.title ?? ""); break
-        case "pick_text_color": pickColor("Text color", Config.color("text"), c => settingsLazy.load().colorize("text-color", c)); break
-        case "pick_screen_color": pickColor("Screen color", Config.color("screen"), c => settingsLazy.load().colorize("screen-color", c)); break
+        case "pick_text_color": pickLookColor("Text color", "text"); break
+        case "pick_screen_color": pickLookColor("Screen color", "screen"); break
         case "look": Config.applyLook(arg); break
         case "set": Config.set(arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)); break
         case "text": t.sendEscaped(arg); break
@@ -856,6 +885,7 @@ Window {
     Connections {
         target: App
         function onAction(window, spec) { if (window === win) win.perform(spec) }
+        function onRecentChanged(kind) { if (kind === "clips") win.clips = App.recent(kind); else win.commands = App.recent(kind) }
     }
     Connections {
         target: Config
@@ -943,7 +973,7 @@ Window {
     Lazy { id: replayLazy; what: Component { Replay { win: self } } }
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
-    Lazy { id: colorsLazy; what: Component { ColorPicker { cfg: self.cfg } } }
+    Lazy { id: colorsLazy; what: Component { ColorPicker { cfg: self.cfg; onClosed: self.settings.open ? self.settings.forceActiveFocus() : self.refocus() } } }
     Component { id: fileDialog; FileDialog { property var then: null; onAccepted: { then(decodeURIComponent(String(selectedFile).replace("file://", ""))); destroy() } onRejected: destroy() } }
     function pickFile(title, filters, then) { fileDialog.createObject(win, { title: title, nameFilters: filters, then: then }).open() }
     ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }

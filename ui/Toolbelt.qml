@@ -84,10 +84,20 @@ Item {
                         font { family: belt.cfg.opts.fontFamily; pixelSize: 12 }
                         property bool ready: false
                         Component.onCompleted: { if (part.modelData === "notes") text = App.notes(); ready = true }
-                        onTextChanged: if (ready) saving.restart()
+                        onTextChanged: if (ready) App.setNotes(text)
+                        Connections { // written in another window
+                            target: part.modelData === "notes" ? App : null
+                            function onNotesChanged() {
+                                const now = App.notes()
+                                if (now === note.text) return
+                                const at = note.cursorPosition
+                                note.ready = false
+                                note.text = now
+                                note.cursorPosition = Math.min(at, note.length)
+                                note.ready = true
+                            }
+                        }
                         Keys.onEscapePressed: belt.win.refocus()
-                        Timer { id: saving; interval: 500; onTriggered: App.setNotes(note.text) }
-                        Component.onDestruction: if (saving.running) App.setNotes(text)
                     }
                 }
                 Rectangle { visible: part.y > 0; width: parent.width; height: 1; color: belt.cfg.foreground; opacity: 0.25 }

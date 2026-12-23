@@ -229,7 +229,7 @@ void TerminalView::takeUp(int fd, pid_t pid)
     const int w = m_cols * m_font->cellWidth(), h = m_rows * m_font->cellHeight();
     m_pty->resize(m_cols, m_rows, w, h);
     updateMeta();
-    if (busyProcess().isEmpty() && !m_direct) return;
+    if (shellJob().isEmpty() && !m_direct) return;
     // What it printed last may be missing. Programs draw again when their window changes.
     m_pty->resize(m_cols, qMax(1, m_rows - 1), w, h);
     QTimer::singleShot(60, this, [this] { if (m_pty) m_pty->resize(m_cols, m_rows, m_cols * m_font->cellWidth(), m_rows * m_font->cellHeight()); });

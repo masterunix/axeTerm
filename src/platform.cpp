@@ -73,7 +73,7 @@ void Platform::notify(const QString &title, const QString &body)
 {
     // Text is passed as arguments, never spliced into a script.
 #ifdef Q_OS_MACOS
-    QProcess::startDetached("/usr/bin/osascript",
+    QProcess::startDetached("osascript",
                             {"-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
                              "-e", "end run", title, body});
 #else

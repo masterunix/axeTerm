@@ -39,6 +39,10 @@
 App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engine)
 {
     m_session = new Session(this);
+    m_notesTimer.setSingleShot(true);
+    m_notesTimer.setInterval(500);
+    connect(&m_notesTimer, &QTimer::timeout, this, &App::writeNotes);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_notesTimer.isActive()) writeNotes(); });
     m_foldersTimer.setSingleShot(true);
     connect(&m_foldersTimer, &QTimer::timeout, this, [this] {
         const QString file = QFileInfo(sessionFile()).absolutePath() + "/folders";
@@ -359,6 +363,7 @@ bool App::restartApp()
     QString program = QCoreApplication::applicationFilePath();
     if (program.endsWith(" (deleted)")) program.chop(10);
     if (!QFileInfo(program).isExecutable() || !m_session->leave()) return false;
+    if (m_notesTimer.isActive()) writeNotes();
     Config::instance()->flush(); // what was changed a moment ago
     for (Config *c : Config::instance()->findChildren<Config *>()) c->flush();
     QStringList args{"--adopt", m_session->id()};
@@ -384,7 +389,17 @@ QJsonArray App::windowStates() const
     return windows;
 }
 
-static QString safeName(QString name)
+// Every name has a file of its own. The name itself is in the file as well, should it be too long for one.
+static QString fileFor(const QString &name)
+{
+    QByteArray b = QUrl::toPercentEncoding(name.trimmed(), " ()[]{}+=,;@!'", "%");
+    if (b.startsWith('.')) b.replace(0, 1, "%2E");
+    if (b.size() > 180) b = b.left(120) + '~' + QCryptographicHash::hash(name.trimmed().toUtf8(), QCryptographicHash::Sha256).toHex().left(24);
+    return QString::fromLatin1(b);
+}
+
+// Until 2026-12-24 different names could end up in the same file.
+static QString oldFileFor(QString name)
 {
     static const QRegularExpression odd("[^\\w .-]");
     name = name.trimmed().replace(odd, "-");
@@ -394,20 +409,19 @@ static QString safeName(QString name)
 
 QString App::stateDir() { return QFileInfo(sessionFile()).absolutePath() + "/arrangements"; }
 
-void App::saveArrangement(const QString &name)
+QString App::saveArrangement(const QString &name)
 {
-    const QString file = safeName(name);
-    if (file.isEmpty()) return;
-    QDir().mkpath(stateDir());
-    QSaveFile f(stateDir() + '/' + file + ".json");
-    if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(QJsonObject{{"version", 1}, {"windows", windowStates()}}).toJson());
-    f.commit();
+    if (name.trimmed().isEmpty()) return tr("It needs a name");
+    if (!QDir().mkpath(stateDir())) return tr("Could not make the folder %1").arg(stateDir());
+    QSaveFile f(stateDir() + '/' + fileFor(name) + ".json");
+    if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windowStates()}}).toJson());
+    return f.commit() ? QString() : tr("Could not save the windows: %1").arg(f.errorString());
 }
 
 bool App::restoreArrangement(const QString &name)
 {
-    QFile f(name.startsWith('/') ? name : stateDir() + '/' + safeName(name) + ".json");
+    QFile f(name.startsWith('/') ? name : stateDir() + '/' + fileFor(name) + ".json");
+    if (!f.exists() && !name.startsWith('/')) f.setFileName(stateDir() + '/' + oldFileFor(name) + ".json");
     if (!f.open(QIODevice::ReadOnly)) return false;
     const QJsonArray windows = QJsonDocument::fromJson(f.readAll()).object().value("windows").toArray();
     for (const QJsonValue &w : windows) newWindow({}, {}, w.toVariant());
@@ -417,7 +431,11 @@ bool App::restoreArrangement(const QString &name)
 QStringList App::arrangements() const
 {
     QStringList l;
-    for (const QFileInfo &i : QDir(stateDir()).entryInfoList({"*.json"}, QDir::Files, QDir::Name)) l << i.completeBaseName();
+    for (const QFileInfo &i : QDir(stateDir()).entryInfoList({"*.json"}, QDir::Files | QDir::Hidden, QDir::Name)) {
+        QFile f(i.absoluteFilePath());
+        const QString name = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object().value("name").toString() : QString();
+        l << (name.isEmpty() ? i.completeBaseName() : name);
+    }
     return l;
 }
 
@@ -622,7 +640,7 @@ void App::playBell(const QString &sound)
     QString file = sound;
     if (file.startsWith("~/")) file.replace(0, 1, QDir::homePath());
 #ifdef Q_OS_MACOS
-    QProcess::startDetached("/usr/bin/afplay", {"-v", QString::number(loud), sound == "system" ? QStringLiteral("/System/Library/Sounds/Tink.aiff") : file});
+    QProcess::startDetached("afplay", {"-v", QString::number(loud), sound == "system" ? QStringLiteral("/System/Library/Sounds/Tink.aiff") : file});
 #else
     if (sound == "system") {
         const QString exe = QStandardPaths::findExecutable("canberra-gtk-play");

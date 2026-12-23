@@ -127,6 +127,7 @@ private slots:
     void init()
     {
         g_warnings.clear();
+        m_app->clearRecent();
         set("tab-position", "top");
         m_app->newWindow();
         m_win = qobject_cast<QQuickWindow *>(QGuiApplication::topLevelWindows().last());
@@ -423,6 +424,18 @@ for line in sys.stdin:
         QTRY_COMPARE(js("gates.length").toInt(), 0);
         QVERIFY(term()->screenText().contains("after it"));
     }
+    void tmuxEndsWhereverTheReadsAre()
+    {
+        const QByteArray all = "%exit\r\n\x1b\\after it\r\nand more\r\n";
+        for (int cut = 0; cut < all.size(); ++cut) {
+            print("\x1b[2J\x1b[H\x1bP1000p%begin 1 1 0\r\n%end 1 1 0\r\n%begin 1 2 1\r\nan answer\r\n");
+            QTRY_COMPARE(js("gates.length").toInt(), 1);
+            if (cut) print(all.left(cut));
+            print(all.mid(cut));
+            QCOMPARE(js("gates.length").toInt(), 0);
+            QVERIFY2(term()->screenText().contains("after it\nand more"), qPrintable(QString::number(cut) + term()->screenText()));
+        }
+    }
     void tmuxGoesWithoutAWord()
     {
         act("new_tab");
@@ -494,6 +507,17 @@ for line in sys.stdin:
         js("gates[0].go('work', '')");
         QTRY_COMPARE(js("gates[0].session").toString(), QString("work"));
         act("goto_tab:3");
+        const int before3 = tabs();
+        act("duplicate_tab"); // that is for tmux to do
+        QCOMPARE(tabs(), before3);
+        // What is copied by a coprocess, and the pane in use when one comes back
+        QVERIFY(term()->startCoprocess("exec cat > " + m_dir.filePath("co")));
+        QTRY_VERIFY(QFile::exists(m_dir.filePath("co")));
+        term()->sendBytes("echo Hello''Here\r");
+        QTRY_VERIFY(term()->screenText().contains("HelloHere"));
+        QTRY_VERIFY([&] { QFile f(m_dir.filePath("co")); return f.open(QIODevice::ReadOnly) && f.readAll().contains("HelloHere"); }());
+        term()->stopCoprocess();
+        const QString chosen = tmux({"display-message", "-p", "#{pane_id}"});
         act("tmux_detach"); // it goes on without us
         QTRY_COMPARE(js("gates.length").toInt(), 0);
         QTRY_VERIFY(js("tabModel.count").toInt() <= 2);
@@ -501,6 +525,7 @@ for line in sys.stdin:
         js("newTab('', \"" + QString(attach).replace("'bash --norc --noprofile'", "bash") + "\")");
         QTRY_VERIFY_WITH_TIMEOUT(!js("page.tmuxWindow").toString().isEmpty() && panes() == 2, 5000);
         QTRY_VERIFY_WITH_TIMEOUT(js("page.panes.some(p => p.term.screenText().includes('over 42'))").toBool() || js("page.panes.length").toInt() == 2, 5000);
+        QCOMPARE(tmux({"display-message", "-p", "#{pane_id}"}), chosen); // looking at it changes nothing there
         tmux({"kill-server"}); // and that is the end of it
         QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);
         for (int i = 0; i < tabs(); ++i) QVERIFY(js(QString("tabModel.get(%1).page.tmuxWindow").arg(i)).toString().isEmpty());
@@ -536,17 +561,21 @@ for line in sys.stdin:
             seen = qMax(seen, first.section('=', 1).section('.', 0, 0).toInt());
         }, Qt::DirectConnection);
         beat.start();
-        for (int i = 1; i <= 40; ++i) {
+        // Whatever else the computer does at the time must not decide: only what is slow twice is slow.
+        for (int round = 0; round < 2 && (!round || took[20] >= 80 || longest >= 400); ++round) {
+        took.clear();
+        for (int i = round * 40 + 1; i <= round * 40 + 40; ++i) {
             clock.start();
             QTest::keyClick(m_win, Qt::Key_A);
             while (seen < i && clock.elapsed() < 3000) { QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 5); }
             took << clock.nsecsElapsed() / 1e6;
             QTest::qWait(12);
         }
-        QObject::disconnect(drawn);
         std::sort(took.begin(), took.end());
         longest = took.last();
         qInfo().noquote() << QString("typical %1 ms, slow one %2 ms, worst %3 ms").arg(took[20], 0, 'f', 1).arg(took[37], 0, 'f', 1).arg(longest, 0, 'f', 1);
+        }
+        QObject::disconnect(drawn);
         QVERIFY2(took[20] < 80 && longest < 400, "typing lags");
     }
     void askingTheAi()
@@ -1530,6 +1559,20 @@ for line in sys.stdin:
         QVERIFY(pid > 1);
         term()->endJob(pid);
         QTRY_VERIFY(term()->screenText().contains("was-ended"));
+        // Typed into the sheet, letter by letter, and another window's lines join it
+        QFile::remove(QFileInfo(App::sessionFile()).absolutePath() + "/notes.txt");
+        QQuickItem *sheet = nullptr;
+        QList<QQuickItem *> look{m_win->contentItem()};
+        while (!sheet && !look.isEmpty()) { auto *i = look.takeFirst(); if (i->objectName() == "notes") sheet = i; look += i->childItems(); }
+        QVERIFY(sheet);
+        sheet->setProperty("text", "");
+        sheet->forceActiveFocus();
+        for (const char c : {'n', 'o', 't', 'e'}) QTest::keyClick(m_win, c);
+        QCOMPARE(sheet->property("text").toString(), QString("note"));
+        QCOMPARE(m_app->notes(), QString("note"));
+        { QFile f(QFileInfo(App::sessionFile()).absolutePath() + "/notes.txt"); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("theirs"); }
+        QTRY_COMPARE(sheet->property("text").toString(), QString("note\ntheirs"));
+        QCOMPARE(sheet->property("cursorPosition").toInt(), 4);
         m_app->setNotes("remember");
         QCOMPARE(m_app->notes(), QString("remember"));
         act("toggle_toolbelt");
@@ -1638,7 +1681,7 @@ for line in sys.stdin:
         act("goto_tab:3");
         QTest::qWait(250);
         const QPoint last = js("strip.rowAt(4)").value<QQuickItem *>()->mapToScene({40, 17}).toPoint();
-        QTest::mouseClick(m_win, Qt::LeftButton, kCtrl, last);
+        QTest::mouseClick(m_win, Qt::LeftButton, Qt::ControlModifier, last); // Cmd on a Mac
         QCOMPARE(js("chosenPages().map(p => p.customTitle).join(' ')").toString(), QString("t0 t2"));
         QCOMPARE(current(), 2);
         js("moveTab(2, 1)");
@@ -1958,6 +2001,243 @@ for line in sys.stdin:
         m_cfg->unset("status-bar");
         m_cfg->unset("status-bar-items");
     }
+    void historyIsShared()
+    {
+        QFile::remove(QFileInfo(App::sessionFile()).absolutePath() + "/commands.json");
+        set("save-history", true);
+        QQuickWindow *first = m_win;
+        TerminalView *a = term();
+        m_app->newWindow();
+        auto *other = m_app->windows().last().value<QQuickWindow *>();
+        auto *b = qobject_cast<TerminalView *>(other->property("term").value<QObject *>());
+        auto saved = [&] { return m_app->history("commands").mid(0, 3); };
+        m_app->addRecent("commands", "zero"); // whatever other tests left is behind this
+        emit a->commandStarted("alpha");
+        emit b->commandStarted("beta");
+        emit a->commandStarted("gamma");
+        QCOMPARE(saved(), QStringList({"gamma", "beta", "alpha"}));
+        QCOMPARE(js("commands[1]").toString(), QString("beta"));
+        set("save-history", false);
+        emit a->commandStarted("not this");
+        QCOMPARE(js("commands[0]").toString(), QString("not this"));
+        set("save-history", true);
+        emit a->commandStarted("delta");
+        QCOMPARE(saved(), QStringList({"delta", "gamma", "beta"}));
+        m_cfg->unset("save-history");
+        other->setProperty("closing", true);
+        other->close();
+        m_win = first;
+        m_win->requestActivate();
+    }
+    void switchingSurvivesOthers()
+    {
+        js("newTab('', 'sleep 1')");
+        act("new_tab"); QTest::qWait(3);
+        QObject *c = js("page").value<QObject *>();
+        act("goto_tab:1"); QTest::qWait(3);
+        set("undo-timeout", 0);
+        moveMouse({300, 150}); // where a preview will be
+        js("overview.step(1)");
+        QTest::qWait(300);
+        QCOMPARE(js("tabModel.get(overview.at).page").value<QObject *>(), c); // a resting pointer chooses nothing
+        QTRY_COMPARE_WITH_TIMEOUT(tabs(), 2, 4000); // the one in between ends
+        QCOMPARE(js("overview.open").toBool(), true);
+        QCOMPARE(js("tabModel.get(overview.at).page").value<QObject *>(), c);
+        QTest::keyRelease(m_win, Qt::Key_Control);
+        QCOMPARE(js("overview.open").toBool(), false);
+        QCOMPARE(js("page").value<QObject *>(), c);
+        QTRY_VERIFY(term()->hasActiveFocus());
+        m_cfg->unset("undo-timeout");
+    }
+    void smallPromisesOfTabs()
+    {
+        // The tab used last is gone: the one before it
+        act("new_tab"); QTest::qWait(3);
+        act("new_tab"); QTest::qWait(3);
+        js("closeTab(1)");
+        act("last_used_tab");
+        QCOMPARE(current(), 0);
+        act("last_used_tab");
+        QCOMPARE(current(), 1);
+        // The size of a profile is no zoom
+        set("font-size", 12);
+        QDir().mkpath(m_dir.filePath("profiles"));
+        for (const auto &[name, size] : {std::pair("large", "20"), std::pair("small", "10")}) { QFile f(m_dir.filePath(QString("profiles/%1.conf").arg(name))); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(QByteArray("font-size = ") + size + "\n"); }
+        m_cfg->reload();
+        act("profile:large");
+        QCOMPARE(term()->fontSize(), 20.0);
+        act("profile:small");
+        QCOMPARE(term()->fontSize(), 10.0);
+        act("profile:");
+        QCOMPARE(term()->fontSize(), 12.0);
+        term()->setFontSize(15);
+        act("new_tab");
+        QCOMPARE(term()->fontSize(), 15.0); // that one is
+        m_cfg->unset("font-size");
+    }
+    void floatsAndTheirTab()
+    {
+        act("new_tab");
+        TerminalView *tile = term();
+        act("new_float");
+        QPointer<TerminalView> lifted(term());
+        // Typing goes to what one sees
+        act("toggle_floats");
+        QCOMPARE(term(), tile);
+        js("page.focusPane(page.floats[0].pane)");
+        QCOMPARE(term(), lifted.data());
+        QCOMPARE(js("page.floatsShown && page.current.visible").toBool(), true);
+        act("toggle_floats");
+        // The last tile goes, what floats above it takes its place
+        act("close_pane");
+        QTest::qWait(30);
+        QCOMPARE(tabs(), 2);
+        QVERIFY(lifted);
+        QCOMPARE(term(), lifted.data());
+        QCOMPARE(js("page.floats.length").toInt(), 0);
+        QCOMPARE(js("page.current.visible").toBool(), true);
+        QCOMPARE(js("page.save().tree.id").toString(), lifted->paneId());
+        // Into a tab where one that floats has the focus
+        act("new_float");
+        js("newTab('', '')");
+        TerminalView *moved = term();
+        js("movePane(tabModel.get(1).page)");
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(term(), moved);
+        QCOMPARE(js("page.order(page.tree).length").toInt(), 2);
+        QCOMPARE(js("page.floats.length").toInt(), 1);
+        // A zoomed one leaves, the rest is there again
+        js("page.focusPane(page.floats[0].pane)");
+        act("toggle_zoom");
+        act("pane_to_new_tab");
+        act("goto_tab:2");
+        QVERIFY(!js("page.zoomed").value<QObject *>());
+        QCOMPARE(js("page.current.visible").toBool(), true);
+        // The cross asks as well
+        set("confirm-close", true);
+        js("lift = page.lift(page.makePane('', 'sleep 60'))");
+        QTRY_COMPARE(term()->busyProcess(), QString("sleep"));
+        const QPointF cross = js("page.current.mapToItem(null, page.current.width - 12, -11)").toPointF();
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, cross.toPoint());
+        QCOMPARE(js("dialog.open").toBool(), true);
+        key(Qt::Key_Escape);
+        QCOMPARE(js("page.floats.length").toInt(), 1);
+        set("confirm-close", false);
+    }
+    void hiddenTabsOutliveTheOthers()
+    {
+        act("new_tab");
+        QPointer<TerminalView> hidden(term());
+        act("bury_tab");
+        QCOMPARE(tabs(), 1);
+        act("close_tab");
+        QTest::qWait(60);
+        QCOMPARE(m_app->windows().size(), 1);
+        QVERIFY(hidden);
+        QCOMPARE(term(), hidden.data());
+    }
+    void colorsGoWhereTheyBelong()
+    {
+        QDir().mkpath(m_dir.filePath("profiles"));
+        QFile f(m_dir.filePath("profiles/lab.conf"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+        Config *lab = m_cfg->profile("lab");
+        QVERIFY(lab && lab != m_cfg.get());
+        act("settings");
+        js("settings.edit('lab')");
+        js("pickOption('cursor-color', 'Cursor', '#ffffff', null, settings.target)");
+        js("colors.take(Qt.color('#345678')); colors.send(); colors.close(true)");
+        QVERIFY(lab->isSet("cursor-color") && !m_cfg->isSet("cursor-color"));
+        lab->unset("cursor-color");
+        js("settings.edit('')");
+        js("settings.hide()");
+        // Changing one's mind leaves no trace
+        set("theme", "dracula");
+        act("pick_text_color");
+        key(Qt::Key_Escape);
+        QVERIFY(!m_cfg->isSet("text-color"));
+        QCOMPARE(m_cfg->value("theme").toString(), QString("dracula"));
+        QVERIFY(term()->hasActiveFocus()); // and the keyboard is back
+        act("pick_text_color");
+        js("colors.send()");
+        QVERIFY(m_cfg->isSet("text-color"));
+        js("colors.close(false)");
+        QVERIFY(!m_cfg->isSet("text-color"));
+        QCOMPARE(m_cfg->value("theme").toString(), QString("dracula"));
+        m_cfg->unset("theme");
+    }
+    void panelsAndTabs()
+    {
+        // Find belongs to a pane, and goes with it
+        act("split_right");
+        act("search:foo");
+        act("close_pane");
+        QTRY_COMPARE(js("search.open").toBool(), false);
+        act("search");
+        QCOMPARE(js("search.open").toBool(), true);
+        key(Qt::Key_Escape);
+        // What covers the terminal does not stay when another tab comes
+        type("example");
+        QTRY_VERIFY(term()->frames() > 0);
+        act("new_tab");
+        act("goto_tab:1");
+        act("instant_replay");
+        QCOMPARE(js("replay.open").toBool(), true);
+        act("next_tab");
+        QCOMPARE(js("replay.open").toBool(), false);
+        act("command_palette");
+        act("next_tab");
+        QCOMPARE(js("palette.open").toBool(), false);
+        // Between two of a group
+        set("tab-new-position", "current");
+        act("goto_tab:1"); act("group_tab:g");
+        act("goto_tab:2"); act("group_tab:g");
+        act("goto_tab:1");
+        act("new_tab");
+        QCOMPARE(js("outline().tabs.map(t => t.group).join()").toString(), QString("g,g,g"));
+        m_cfg->unset("tab-new-position");
+        // Joining a folded one opens it
+        act("new_tab");
+        js("tabModel.get(3).page.group = ''; ++groupStamp");
+        act("goto_tab:4");
+        act("fold_group:g");
+        QCOMPARE(js("folded.length").toInt(), 1);
+        act("group_tab:g");
+        QCOMPARE(js("folded.length").toInt(), 0);
+    }
+    void notesAreShared()
+    {
+        const QString file = QFileInfo(App::sessionFile()).absolutePath() + "/notes.txt";
+        QFile::remove(file);
+        QCOMPARE(m_app->notes(), QString());
+        m_app->setNotes("alpha");
+        QCOMPARE(m_app->notes(), QString("alpha")); // another window sees it at once
+        auto disk = [&] { QFile f(file); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
+        QTRY_COMPARE(disk(), QString("alpha"));
+        m_app->setNotes("alpha\nbeta");
+        { QFile f(file); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("alpha\nfrom elsewhere\n"); }
+        QTRY_COMPARE(disk(), QString("alpha\nbeta\nfrom elsewhere"));
+        QFile::remove(file);
+    }
+    void recordingsBeginAgain()
+    {
+        QFile f(m_dir.filePath("sizes.cast"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"version\":2,\"width\":80,\"height\":24}\n[0,\"o\",\"abcde1234567890\"]\n[20,\"r\",\"10x8\"]\n[30,\"o\",\"!\"]\n");
+        f.close();
+        act("play_recording:" + f.fileName());
+        js("replay.go(2)");
+        QTRY_COMPARE(js("replay.view.gridSize.width").toInt(), 10);
+        js("replay.go(0)");
+        QTRY_COMPARE(js("replay.view.gridSize.width").toInt(), 80);
+        js("replay.hide()");
+        // Two in the same second
+        type("some text");
+        QTRY_VERIFY(term()->frames() > 0);
+        const QString a = term()->saveRecording(), b = term()->saveRecording();
+        QVERIFY(a != b && QFileInfo(a).size() > 0 && QFileInfo(b).size() > 0);
+    }
     void tabsAreDraggedOut()
     {
         act("new_tab");
@@ -1971,6 +2251,19 @@ for line in sys.stdin:
         QTRY_COMPARE(m_app->windows().size(), before + 1);
         QCOMPARE(tabs(), 1);
         QVERIFY(t->window() != m_win); // the pane itself went, with its program
+        // Another tab comes to the front while one is held: the held one goes
+        act("new_tab");
+        TerminalView *held = term();
+        moveMouse(second);
+        QTest::mousePress(m_win, Qt::LeftButton, {}, second);
+        for (int i = 1; i <= 8; ++i) moveMouse(second + QPoint(0, 36) * i);
+        act("goto_tab:1");
+        TerminalView *stays = term();
+        QTest::mouseRelease(m_win, Qt::LeftButton, {}, second + QPoint(0, 288));
+        QTRY_VERIFY(held->window() != m_win);
+        QCOMPARE(stays->window(), m_win);
+        held->window()->setProperty("closing", true);
+        held->window()->close();
         auto *other = m_app->windows().last().value<QQuickWindow *>();
         other->setProperty("closing", true);
         other->close();
@@ -2053,7 +2346,7 @@ for line in sys.stdin:
         qputenv("XDG_STATE_HOME", m_dir.path().toUtf8());
         act("split_right");
         act("save_arrangement:My ../work");
-        QCOMPARE(m_app->arrangements(), QStringList("My ..-work"));
+        QCOMPARE(m_app->arrangements(), QStringList("My ../work"));
         const auto before = QGuiApplication::topLevelWindows().size();
         act("restore_arrangement:My ../work");
         QCOMPARE(QGuiApplication::topLevelWindows().size(), before + 1);
@@ -2064,6 +2357,29 @@ for line in sys.stdin:
         m_win->close();
         m_win = first;
         QVERIFY(!m_app->restoreArrangement("nothing"));
+        // Every name is another one
+        const QString longName(150, QChar(0x6f22));
+        for (const QString &n : {QString("a+b"), QString("a=b"), QString("..."), longName + "1", longName + "2", QString("50% \"x\"")}) {
+            js("page.customTitle = " + QString::fromUtf8(QJsonDocument(QJsonArray{n}).toJson(QJsonDocument::Compact)) + "[0]");
+            act("save_arrangement:" + n);
+            QCOMPARE(js("toast.said").toString(), "Saved the windows as " + n);
+            QVERIFY(m_app->arrangements().contains(n));
+        }
+        for (const QString &n : {QString("a+b"), longName + "1"}) {
+            QVERIFY(m_app->restoreArrangement(n));
+            m_win = m_app->windows().last().value<QQuickWindow *>();
+            QCOMPARE(js("page.title").toString(), n);
+            m_win->setProperty("closing", true);
+            m_win->close();
+            m_win = first;
+        }
+        QVERIFY(!m_app->saveArrangement("  ").isEmpty());
+        QDir(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements").removeRecursively();
+        QFile block(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements");
+        QVERIFY(block.open(QIODevice::WriteOnly));
+        block.close();
+        QVERIFY(!m_app->saveArrangement("x").isEmpty()); // and it says so
+        block.remove();
     }
     void ownListsInThePalette()
     {
@@ -2277,7 +2593,7 @@ for line in sys.stdin:
     {
         act("scripts_folder");
         m_app->notify("title", "text");
-        QTRY_VERIFY(Alone::calls().contains("notify-send "));
+        QTRY_VERIFY(Alone::calls().contains("notify-send ") || Alone::calls().contains("osascript "));
         act("paste_file"); // Qt's own dialog, in a window that nobody sees
         QTest::qWait(300);
         for (QWindow *w : QGuiApplication::topLevelWindows()) if (w != m_win && w->isVisible()) w->close();
@@ -2437,7 +2753,19 @@ for line in sys.stdin:
         act("close_pane");
         key(Qt::Key_Return);
         QTRY_COMPARE(tabs(), 1);
+        // Without a shell the program itself is what would be lost, and it is not told to change folders either
+        js("newTab('', 'sleep 60')");
+        QTRY_COMPARE(term()->busyProcess(), QString("sleep"));
+        act("close_pane");
+        QCOMPARE(js("dialog.open").toBool(), true);
+        key(Qt::Key_Escape);
+        js("enter('/tmp')");
+        QCOMPARE(tabs(), 3);
+        act("close_tab");
+        act("close_tab");
+        if (js("dialog.open").toBool()) key(Qt::Key_Return);
         set("confirm-close", false);
+        while (tabs() > 1) { act("close_tab"); QTest::qWait(20); }
     }
 
     void sessionRoundTrip()

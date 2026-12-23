@@ -91,7 +91,7 @@ public:
     double fontPixels() const;
     QColor accent() const;
     bool dark() const { return background().lightnessF() < 0.5; }
-    QVariant value(const QString &key) const;
+    Q_INVOKABLE QVariant value(const QString &key) const;
     QStringList list(const QString &key) const { return m_lists.value(key); }
 
     const QList<Trigger> &triggers() const { static const QList<Trigger> none; return value("triggers").toBool() ? m_triggers : none; }

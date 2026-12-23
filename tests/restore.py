@@ -151,7 +151,8 @@ def quitting(w):
     a = w.start()
     one = a.first()
     a.send(f"cd {w.work}; echo first-text; printf '\\033[31mred\\033[0m'; echo; false\r", one)
-    a.shows("first-text", one)
+    a.shows("\nfirst-text\n", one)  # printed, not only typed
+    a.w.wait(lambda: a.text(one).rstrip().endswith("box$"), "the prompt")
     a.act("split_right")
     a.act("new_tab")
     a.act("group_tab:pair")
@@ -168,7 +169,7 @@ def quitting(w):
     assert {p["pane"] for p in b.panes()} == set(three), "other numbers"
     b.shows("first-text", one)
     b.shows("restored, last seen", one)
-    assert b.text(one).count("box$ cd ") == 1
+    assert b.text(one).count("box$ cd ") == 1, b.text(one)
     folder = [p for p in b.panes() if p["pane"] == one][0]["folder"]
     assert os.path.realpath(folder) == os.path.realpath(w.work), folder
     b.shows("restored", last)

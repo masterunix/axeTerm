@@ -45,6 +45,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(bool mouseReporting MEMBER m_mouseReporting NOTIFY flagsChanged)
     Q_PROPERTY(bool copyMode MEMBER m_copyMode NOTIFY flagsChanged)
     Q_PROPERTY(QString stickyCommand READ stickyCommand NOTIFY stickyChanged) // whose output the top of the view is in
+    Q_PROPERTY(double zoomedTo READ zoomedTo NOTIFY fontSizeChanged) // by the user; 0 if it is the size of its profile
     Q_PROPERTY(QString suggestion MEMBER m_suggestion NOTIFY suggestionChanged) // Right or End types it
     Q_PROPERTY(int commandUnderMouse MEMBER m_commandRow NOTIFY commandUnderMouseChanged) // its row in view, or -1
     Q_PROPERTY(bool logging READ logging NOTIFY flagsChanged)
@@ -58,6 +59,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(QString hoveredLink READ hoveredLink NOTIFY hoveredLinkChanged)
     Q_PROPERTY(int searchTotal READ searchTotal NOTIFY searchChanged)
     Q_PROPERTY(int searchIndex READ searchIndex NOTIFY searchChanged)
+    Q_PROPERTY(int matchesShown READ matchesShown) // in view
     Q_PROPERTY(int progress READ progress NOTIFY progressChanged)
     Q_PROPERTY(bool progressError READ progressError NOTIFY progressChanged)
     Q_PROPERTY(double fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
@@ -143,9 +145,11 @@ public:
     QString hoveredLink() const { return m_link; }
     int searchTotal() const { return m_searchTotal; }
     int searchIndex() const { return m_searchIndex; }
+    int matchesShown() const { return int(m_matchSpans.size()); }
     int progress() const { return m_progress; }
     bool progressError() const { return m_progressError; }
     double fontSize() const;
+    double zoomedTo() const { return m_fontOverride; }
     void setFontSize(double s);
     double pixelZoom() const { return m_zoom; }
     bool soft() const { return m_soft; }
@@ -193,7 +197,8 @@ public:
     Q_INVOKABLE void pasteEscaped(); // quoted, so that a shell takes it as one word
     Q_INVOKABLE QString saveOutput(); // screen and scrollback to a file; its path, or nothing
     Q_INVOKABLE QString toggleLog();  // everything printed from now on; the path, or nothing when it ends
-    Q_INVOKABLE QString busyProcess() const; // empty while the shell is idle
+    Q_INVOKABLE QString busyProcess() const; // what would be lost if this ended now; empty while the shell is idle
+    QString shellJob() const;                // the same, but of a shell only
     Q_INVOKABLE QString currentDirectory() const;
     Q_INVOKABLE QString screenText() const;
     // Marks somebody set, the latest first: note, text, row
@@ -344,10 +349,14 @@ private:
     void stampTime();
     void lookForSticky();
     void writeLog(const char *data, size_t len);
+    void closeLog();
+    QByteArray plainLine(QByteArray line) const;
     void archive() const;
     QStringList scpOptions() const;
     void copyFiles(const QStringList &args, const QString &before, const QString &after, const QString &failed);
     void watchOutput(const char *data, size_t len);
+    void answerQuestion();
+    static QString plainText(const QByteArray &raw); // without codes, trimmed
     QString openLog(const QString &dir);
     QString rowText(int y) const; // one unit per cell
     void moveCursorTo(QPoint cell);
@@ -356,6 +365,8 @@ private:
     bool lastOutput(GhosttySelection &s) const;
     bool outputOf(const Mark &m, GhosttySelection &s) const;
     QString typedCommand(bool toCursor = false) const;
+    Mark *lastPrompt();
+    static QString cluster(const GhosttyGridRef &r);
     void changeAgent(const Agent &to);
     void watchAgent();
     void showReports();
@@ -375,6 +386,7 @@ private:
     QPoint cellAt(QPointF pos, bool clamp = true) const;
     bool gestureEvent(GhosttySelectionGestureEventType type, QPointF pos, Qt::KeyboardModifiers mods);
     void setSelection(const GhosttySelection *s);
+    void selected(); // with the mouse, and done
     QString selectionText(const GhosttySelection *s) const;
     void updateLink(QPointF pos, Qt::KeyboardModifiers mods);
     QString linkAt(QPoint cell, QList<Span> *spans) const;
@@ -405,6 +417,8 @@ private:
     QSocketNotifier *m_readable = nullptr, *m_writable = nullptr;
     QByteArray m_later;              // typed once the shell is ready
     bool m_replaying = false;        // what is written now is old: prompts in it are no news
+    bool m_byLine = false, m_answered = false; // a question at the end of m_line has been dealt with
+    QTimer m_asking;
     bool m_leaving = false, m_unsaved = false;
     struct { bool direct = false; QString title; QVariantList reports; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
@@ -434,7 +448,7 @@ private:
     quint64 m_imageGeneration = 0;
     QHash<int, int> m_rowMarks; // viewport row -> exit code of the command there
 
-    bool m_hasSelection = false, m_selecting = false;
+    bool m_smart = false, m_hasSelection = false, m_selecting = false;
     QPointF m_lastMouse;
     QPoint m_pressCell{-1, -1};
     bool m_copyMode = false, m_copyAnchored = false, m_textBlinkOn = true;
@@ -473,6 +487,7 @@ private:
     qint64 m_stickyRow = -1;
     bool m_secret = false;
     QByteArray m_logLine;
+    QString m_logFormat;
     QStringDecoder m_logText{QStringDecoder::Utf8};
     QElapsedTimer m_logClock;
     int m_run = 0;                   // counts restarts
@@ -502,6 +517,7 @@ private:
     double m_wheel = 0;
     QString m_link, m_preedit;
     QList<Span> m_linkSpans, m_matchSpans;
+    bool m_searchNew = false; // nothing chosen yet
     int m_searchTotal = 0, m_searchIndex = 0;
     int m_progress = -1;
     QTimer m_progressTimer;          // without news for so long, whoever reported it is gone

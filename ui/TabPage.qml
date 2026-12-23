@@ -143,7 +143,7 @@ Item {
         if (tmux) { tmux.run("split-window " + (across ? "-h" : "-v") + (before ? " -b" : "") + " -c '#{pane_current_path}' -t " + current.tmuxPane); return }
         const keep = zoomed !== null && Config.opts.splitPreserveZoom
         zoomed = null
-        const size = Config.opts.inheritFontSize ? current.term.fontSize : 0
+        const size = Config.opts.inheritFontSize ? current.term.zoomedTo : 0
         const there = Config.opts.sshSplits ? current.term.sshCommand() : ""
         const p = makePane(dir || (Config.opts.splitInheritDirectory ? current.term.currentDirectory() : ""), there, current.term.profile)
         const at = find(tree, current, null).node
@@ -170,6 +170,17 @@ Item {
         if (!hit) return
         if (zoomed) zoomed = null
         panes = panes.filter(p => p !== pane)
+        if (!hit.parent && floats.length) { // one that floats takes its place
+            const f = floats[floats.length - 1].pane
+            floats = floats.slice(0, -1)
+            f.z = 0
+            tree = { pane: f }
+            current = f
+            pane.destroy()
+            relayout()
+            if (visible) focusPane(f)
+            return
+        }
         if (!hit.parent) { if (!last) last = save(); tree = null; pane.destroy(); emptied(); return }
         const other = hit.parent.a === hit.node ? hit.parent.b : hit.parent.a
         const up = hit.parent
@@ -190,6 +201,7 @@ Item {
             floats = floats.filter(f => f.pane !== pane)
             panes = panes.filter(p => p !== pane)
             pane.z = 0
+            if (zoomed === pane) zoomed = null
             if (current === pane) current = order(tree)[0]
             relayout()
             return true
@@ -209,7 +221,7 @@ Item {
     }
     // And puts one in, beside the current one if there is any.
     function adopt(pane, across, before) {
-        const beside = current // moving also moves the focus, and with it "current"
+        const beside = current && floating(current) ? order(tree)[0] : current // moving also moves the focus, and with it "current"
         pane.page = page
         App.movePane(pane, page)
         panes = panes.concat([pane])
@@ -284,6 +296,7 @@ Item {
         if (!p) return
         if (tmux && p.tmuxPane && tmuxChosen !== p.tmuxPane) { tmuxChosen = p.tmuxPane; tmux.run("select-pane -t " + p.tmuxPane) }
         current = p
+        if (floating(p) && !floatsShown) { floatsShown = true; relayout() } // nobody types into what is not to be seen
         if (zoomed && zoomed !== p) { zoomed = null; relayout() }
         p.forceActiveFocus()
     }
@@ -458,7 +471,7 @@ Item {
                     anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                     text: "×"; color: frame.own ? frame.cfg.background : frame.cfg.foreground
                     font { family: frame.cfg.opts.fontFamily; pixelSize: 14 }
-                    MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: page.closePane(frame.p) }
+                    MouseArea { anchors.fill: parent; anchors.margins: -5; onClicked: page.host.closePane(page, frame.p) }
                 }
             }
             MouseArea {

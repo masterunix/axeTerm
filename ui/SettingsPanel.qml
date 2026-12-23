@@ -172,7 +172,7 @@ Rectangle {
         radius: 6
         color: now
         border { width: 1; color: Qt.alpha(panel.ink, area.containsMouse ? 0.9 : 0.3) }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: panel.win.pickOption(swatch.key, swatch.title, swatch.now, c => swatch.picked(c)) }
+        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: panel.win.pickOption(swatch.key, swatch.title, swatch.now, c => swatch.picked(c), panel.target) }
     }
     component Button: Rectangle {
         id: button
@@ -278,7 +278,7 @@ Rectangle {
                 id: wellArea
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: panel.win.pickOption(hue.key, hue.text, hue.now.valid ? hue.now : panel.win.cfg.foreground)
+                onClicked: panel.win.pickOption(hue.key, hue.text, hue.now.valid ? hue.now : panel.win.cfg.foreground, null, panel.target)
             }
         }
     }

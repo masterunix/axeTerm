@@ -209,8 +209,20 @@ private slots:
         QCOMPARE(is("state"), QString("waiting"));
         QCOMPARE(is("name"), QString("deploy"));
         QCOMPARE(is("message"), QString("needs you to log in"));
+        QSignalSpy turned(t, &TerminalView::agentTurned);
+        t->agentSeen();
+        say("state=blocked:id=us/db:kind=question:title=VVM="); // another one asks
+        QCOMPARE(turned.size(), 1);
+        QCOMPARE(t->agent()["unseen"].toBool(), true);
+        QCOMPARE(is("task"), QString("US"));
+        say("state=blocked:id=us/db:kind=question:title=VVM=");
+        QCOMPARE(turned.size(), 1); // the same again
+        say("state=clear:id=us");
         say("state=clear:id=eu");
         QCOMPARE(is("state"), QString("working"));
+        QCOMPARE(is("task"), QString()); // that belonged to those who asked
+        QCOMPARE(is("message"), QString());
+        QCOMPARE(is("detail"), QString("40%"));
     }
     void everyFontIsKnownByItsName()
     {
@@ -221,6 +233,166 @@ private slots:
             QVERIFY2(QFontDatabase::hasFamily(family), qPrintable(file + " is " + family));
         }
         QVERIFY(n > 20);
+    }
+    void silenceIsNoEndForWhoReports()
+    {
+        setOption("ai-agents", "cat");
+        auto *t = open("cat");
+        QTest::qWait(300);
+        t->sendBytes("before\r");
+        QTest::qWait(1500);
+        t->printForTest("after");
+        t->watchForTest();
+        t->printForTest("\x1b]7501;state=working:app=deploy:progress=40\x07");
+        QTest::qWait(4300);
+        QCOMPARE(t->agent()["state"].toString(), QString("working"));
+    }
+    void smartSelectionIsCopied()
+    {
+        setOption("double-click", "smart");
+        setOption("copy-on-select", true);
+        auto *t = show("https://example.org/path and more");
+        QTRY_VERIFY(t->screenText().contains("example.org"));
+        QGuiApplication::clipboard()->setText("BEFORE");
+        QTest::mouseDClick(m_win.get(), Qt::LeftButton, {}, cell(t, 10.5, .5));
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), QString("https://example.org/path"));
+        QCOMPARE(t->selectedText(), QString("https://example.org/path"));
+    }
+    void logsKeepTheirFormatAndTheirEnd()
+    {
+        auto *t = open("cat");
+        setOption("log-directory", m_dir.path());
+        auto read = [](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("?"); };
+        setOption("log-format", "plain");
+        QString path = t->toggleLog();
+        t->printForTest("first\r\nold\r\x1b[32mfi");
+        t->printForTest("nal\x1b[0m");
+        t->toggleLog();
+        QCOMPARE(read(path), QByteArray("first\nfinal\n"));
+        setOption("log-format", "raw");
+        path = t->toggleLog();
+        t->printForTest("one\r\n");
+        setOption("log-format", "asciinema"); // for the next one
+        t->printForTest("two\r\n");
+        t->toggleLog();
+        QCOMPARE(read(path), QByteArray("one\r\ntwo\r\n"));
+        path = t->toggleLog();
+        QVERIFY(path.endsWith(".cast"));
+        t->toggleLog();
+        QVERIFY(read(path).startsWith("{"));
+    }
+    void findingGoesOn()
+    {
+        auto *t = show("START\\r\\n"); // cat needs no more than that
+        QTRY_VERIFY(t->screenText().contains("START"));
+        t->search("keyword");
+        QTRY_COMPARE(t->searchTotal(), 0);
+        QTest::qWait(60);
+        t->printForTest("keyword is here\r\n");
+        QTRY_COMPARE(t->searchTotal(), 1);
+        QCOMPARE(t->searchIndex(), 1);
+        t->printForTest("\x1b[2J\x1b[3J\x1b[1;1Hgone");
+        QTRY_COMPARE(t->searchTotal(), 0);
+        // Far back, so that it takes several looks
+        QByteArray much = "needle TOP\r\n";
+        for (int i = 0; i < 60000; ++i) much += "0123456789012345678901234567890123456789\r\n";
+        t->printForTest(much + "BOTTOM");
+        t->search("needle");
+        QTRY_COMPARE_WITH_TIMEOUT(t->searchIndex(), 1, 8000);
+        QTRY_VERIFY(t->visibleRows().join('\n').contains("needle TOP"));
+        t->endSearch();
+    }
+    void manyMatchesAreAllShown()
+    {
+        auto *t = open("cat", {1200, 700});
+        QTest::qWait(100);
+        const int n = 1500;
+        QVERIFY(t->gridSize().width() * t->gridSize().height() > n);
+        t->printForTest("\x1b[2J\x1b[H" + QByteArray(n, 'x'));
+        t->search("x");
+        QTRY_COMPARE(t->searchTotal(), n);
+        QTRY_COMPARE(t->property("matchesShown").toInt() >= n, true);
+        t->endSearch();
+    }
+    void screensReadAsTheyAre()
+    {
+        auto *t = show("A\xf0\x9f\x98\x80" "B\nC e\xcc\x81 D\n\xe6\x96\xb0\xe5\xae\xb6\nEND");
+        QTRY_VERIFY(t->screenText().contains("END"));
+        QCOMPARE(t->visibleRows().mid(0, 4).join('\n'), t->screenText().trimmed());
+    }
+    void commandsKeepTheirAccents()
+    {
+        auto *t = show("ready\n");
+        QTRY_VERIFY(t->screenText().contains("ready"));
+        const QByteArray typed = "echo cafe\xcc\x81 \xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb";
+        t->printForTest("\x1b]133;A\x07$ \x1b]133;B\x07" + typed + "\r\n\x1b]133;C\x07" "end\r\n\x1b]133;D;3\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        QCOMPARE(t->lastRun()["command"].toString().toUtf8(), typed);
+        // A note at the prompt takes nothing away from the commands
+        t->addMark("note");
+        QCOMPARE(t->lastRun()["output"].toString(), QString("end"));
+        t->printForTest("again\r\n\x1b]133;C\x07three\r\n");
+        t->addMark("in between");
+        t->printForTest("\x1b]133;D;4\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        QCOMPARE(t->lastRun()["command"].toString(), QString("again"));
+        QCOMPARE(t->lastRun()["output"].toString(), QString("three"));
+        QCOMPARE(t->lastRun()["exit_code"].toInt(), 4);
+    }
+    void imagesInPiecesArriveWhole()
+    {
+        QImage image(10, 10, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        QByteArray png;
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly) && image.save(&buffer, "PNG"));
+        const QByteArray all = "\x1b]1337;MultipartFile=inline=1;width=4;height=2;preserveAspectRatio=0\x07\x1b]1337;FilePart=" + png.toBase64() + "\x07\x1b]1337;FileEnd\x1b\\below";
+        auto *t = open("cat");
+        QTest::qWait(60);
+        auto at = [&] { return t->inspect()["cursor"].toString(); };
+        t->printForTest("\x1b[2J\x1b[H" + all);
+        const QString whole = at();
+        QVERIFY(whole != "column 6, row 1");
+        for (qsizetype cut = all.indexOf("FileEnd") - 8; cut < all.size(); ++cut) {
+            t->printForTest("\x1b[2J\x1b[H" + all.left(cut));
+            t->printForTest(all.mid(cut));
+            QCOMPARE(at(), whole);
+        }
+    }
+    void slowPastesEndWithTheirProgram()
+    {
+        auto *t = open("sh -c \"stty raw -echo; echo READY; exec cat > " + m_dir.filePath("keys") + "\"");
+        auto keys = [&] { QFile f(m_dir.filePath("keys")); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("?"); };
+        QTRY_VERIFY(t->screenText().contains("READY"));
+        t->sendBytes("orig");
+        QTRY_COMPARE(keys(), QByteArray("orig"));
+        QGuiApplication::clipboard()->setText("slow payload");
+        t->pasteSlowly();
+        t->restart();
+        QTRY_COMPARE(t->screenText().count("READY"), 2);
+        QTest::qWait(150);
+        QCOMPARE(keys(), QByteArray());
+        t->pasteSlowly();
+        QTRY_COMPARE(keys(), QByteArray("slow payload"));
+    }
+    void questionsAreAnsweredInTime()
+    {
+        QFile f(m_dir.filePath("config"));
+        QVERIFY(f.open(QIODevice::ReadWrite));
+        const QByteArray before = f.readAll();
+        f.write("\ntrigger = send:y\\r ^Continue\\?\ntrigger = mark:\"tests\" ^== RUN\n");
+        f.close();
+        m_cfg->reload();
+        QCOMPARE(m_cfg->triggers().size(), 2);
+        auto *t = open("sh -c \"printf 'Conti'; sleep 0.05; printf 'nue? '; read -r a; echo GOT-$a; read -r b; echo THEN-$b; sleep 60\"");
+        QTRY_VERIFY(t->screenText().contains("GOT-y"));
+        QTest::qWait(400);
+        QVERIFY2(!t->screenText().contains("THEN"), qPrintable(t->screenText())); // one answer, not two
+        t->printForTest("\r\nnothing\r\n== RUN ok\r\nunrelated\r\nlast");
+        QCOMPARE(t->marks().size(), 1);
+        QCOMPARE(t->marks()[0].toMap()["text"].toString(), QString("== RUN ok"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(before);
+        f.close();
+        m_cfg->reload();
     }
     void programsLearnThatWeListen()
     {

@@ -5,7 +5,8 @@ import AxeTerm
 Rectangle {
     id: bar
     property var cfg: Config
-    property var term: null
+    property TerminalView term: null
+    onTermChanged: if (open && !term) hide() // its pane was closed
     property bool open: false
     signal closed()
     visible: open
@@ -14,7 +15,7 @@ Rectangle {
     border.color: Qt.alpha(bar.cfg.foreground, 0.25)
 
     function show(t) {
-        if (open && term !== t) term.endSearch()
+        if (open && term && term !== t) term.endSearch()
         term = t
         open = true
         input.forceActiveFocus()
@@ -31,11 +32,11 @@ Rectangle {
         color: bar.cfg.foreground
         selectionColor: bar.cfg.accent
         font { family: bar.cfg.opts.fontFamily; pixelSize: 13 }
-        onTextEdited: bar.term.search(text)
+        onTextEdited: if (bar.term) bar.term.search(text)
         Keys.onEscapePressed: bar.hide()
-        Keys.onReturnPressed: e => bar.term.searchNext(!(e.modifiers & Qt.ShiftModifier))
-        Keys.onUpPressed: bar.term.searchNext(true)
-        Keys.onDownPressed: bar.term.searchNext(false)
+        Keys.onReturnPressed: e => bar.term?.searchNext(!(e.modifiers & Qt.ShiftModifier))
+        Keys.onUpPressed: bar.term?.searchNext(true)
+        Keys.onDownPressed: bar.term?.searchNext(false)
         Text { visible: !input.text; text: "Find"; color: bar.cfg.foreground; opacity: 0.4; font: input.font }
     }
     Text {

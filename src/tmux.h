@@ -6,6 +6,7 @@
 #include <QSize>
 #include <QVariantMap>
 #include <functional>
+#include <utility>
 
 class TerminalView;
 
@@ -20,6 +21,7 @@ public:
     // Takes what the gateway prints. Returns what comes after the end, if it ended.
     QByteArray read(const QByteArray &data);
     bool ended() const { return m_ended; }
+    void abandon() { if (!std::exchange(m_ended, true)) emit finished({}); } // nothing more will come from there
 
     void adopt(const QString &pane, TerminalView *view);
     void type(const QString &pane, const QByteArray &bytes);
@@ -41,7 +43,7 @@ signals:
     void sessionChanged();
     void statusChanged();
     void copied(const QString &text);
-    void windowAdded(const QString &window, const QString &name, const QVariantMap &layout, bool active);
+    void windowAdded(const QString &window, const QString &name, const QVariantMap &layout, bool active, const QString &pane); // the one in use there
     void windowChanged(const QString &window, const QVariantMap &layout);
     void windowClosed(const QString &window);
     void windowRenamed(const QString &window, const QString &name);

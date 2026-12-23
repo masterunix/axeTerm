@@ -208,7 +208,7 @@ Item {
                 property point from
                 property bool out: false   // far enough from the bar to become a window
                 onOutChanged: if (out) strip.win.say("Let go, and it gets a window of its own")
-                onReleased: { const w = strip.win; if (dragging && out) Qt.callLater(() => w.perform("tab_to_new_window")); else if (dragging) w.gather(tab.page); else if (!picking && tab.active && pressedOne) w.chooseNone(); out = false }
+                onReleased: { const w = strip.win, p = tab.page; if (dragging && out) Qt.callLater(() => w.detach(p)); else if (dragging) w.gather(tab.page); else if (!picking && tab.active && pressedOne) w.chooseNone(); out = false }
                 onCanceled: out = false
                 onPressed: m => { from = Qt.point(m.x, m.y); dragging = out = false
                     pressedOne = false

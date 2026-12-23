@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QMimeData>
 #include <QProcess>
 #include <QPdfWriter>
@@ -161,6 +162,12 @@ void TerminalView::restart()
     delete std::exchange(m_writable, nullptr);
     if (auto *s = Session::instance()) s->letGo(m_id);
     m_pty.reset();
+    m_slowTimer.stop(); // what was meant for the old one
+    m_slow.clear();
+    m_line.clear();
+    m_answered = false;
+    m_asking.stop();
+    if (Tmux *gate = std::exchange(m_gate, nullptr)) { gate->abandon(); gate->deleteLater(); }
     m_out.clear();
     m_tail.clear();
     m_exited = m_waitKey = false;
@@ -316,14 +323,38 @@ QStringList App::history(const QString &kind) const
     return l;
 }
 
-void App::saveHistory(const QString &kind, const QStringList &l)
+QStringList App::recent(const QString &kind)
 {
+    if (!m_recent.contains(kind)) m_recent[kind] = Config::instance()->value("save-history").toBool() ? history(kind) : QStringList();
+    return m_recent[kind];
+}
+
+void App::clearRecent()
+{
+    for (const char *kind : {"clips", "commands"}) {
+        QFile::remove(QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json");
+        m_recent[kind] = QStringList();
+        emit recentChanged(kind);
+    }
+}
+
+void App::addRecent(const QString &kind, const QString &entry)
+{
+    const qsizetype most = kind == "clips" ? 30 : 500;
+    auto add = [&](QStringList l) { l.removeAll(entry); l.prepend(entry); return l.mid(0, most); };
+    m_recent[kind] = add(recent(kind));
+    emit recentChanged(kind);
+    if (!Config::instance()->value("save-history").toBool()) return;
+    // Other axeTerms write there as well: take what is there now, one after the other.
     const QString file = QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json";
     QDir().mkpath(QFileInfo(file).absolutePath());
+    QLockFile lock(file + ".lock");
+    if (!lock.tryLock(1000)) return;
+    const QStringList all = add(history(kind));
     QSaveFile f(file);
     if (!f.open(QIODevice::WriteOnly)) return;
     f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    f.write(QJsonDocument(QJsonArray::fromStringList(l)).toJson(QJsonDocument::Compact));
+    f.write(QJsonDocument(QJsonArray::fromStringList(all)).toJson(QJsonDocument::Compact));
     f.commit();
 }
 
@@ -354,21 +385,49 @@ void App::setAwake(bool on)
     if (!m_awake->waitForStarted(1000)) gone();
 }
 
-QString App::notes() const
+static QString notesFile() { return QFileInfo(App::sessionFile()).absolutePath() + "/notes.txt"; }
+static QString readNotes()
 {
-    QFile f(QFileInfo(sessionFile()).absolutePath() + "/notes.txt");
+    QFile f(notesFile());
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+
+QString App::notes()
+{
+    if (!m_notesTimer.isActive()) m_notes = m_notesOnDisk = readNotes();
+    return m_notes;
 }
 
 void App::setNotes(const QString &text)
 {
-    const QString file = QFileInfo(sessionFile()).absolutePath() + "/notes.txt";
-    QDir().mkpath(QFileInfo(file).absolutePath());
-    QSaveFile f(file);
-    if (!f.open(QIODevice::WriteOnly)) return;
-    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    f.write(text.toUtf8());
-    f.commit();
+    if (text == m_notes) return;
+    if (!m_notesTimer.isActive()) m_notesOnDisk = readNotes() == m_notes ? m_notes : m_notesOnDisk;
+    m_notes = text;
+    m_notesTimer.start(); // first: while it runs, notes() does not look at the file
+    emit notesChanged();
+}
+
+void App::writeNotes()
+{
+    m_notesTimer.stop();
+    // Another axeTerm may have written in the meantime. Its lines are kept.
+    const QString there = readNotes();
+    QStringList theirs;
+    if (there != m_notesOnDisk) {
+        const QStringList mine = m_notes.split('\n'), before = m_notesOnDisk.split('\n');
+        for (const QString &l : there.split('\n')) if (!l.trimmed().isEmpty() && !mine.contains(l) && !before.contains(l)) theirs << l;
+    }
+    if (!theirs.isEmpty()) m_notes += (m_notes.isEmpty() || m_notes.endsWith('\n') ? "" : "\n") + theirs.join('\n');
+    QDir().mkpath(QFileInfo(notesFile()).absolutePath());
+    QSaveFile f(notesFile());
+    bool ok = f.open(QIODevice::WriteOnly);
+    if (ok) {
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        f.write(m_notes.toUtf8());
+        ok = f.commit();
+    }
+    if (ok) m_notesOnDisk = m_notes;
+    if (ok && !theirs.isEmpty()) emit notesChanged(); // whoever hears this reads the file
 }
 
 static bool writeNames(const QStringList &l)
@@ -555,23 +614,34 @@ bool TerminalView::smartSelect(int column, int row)
 
 // ---- logs -----------------------------------------------------------------------------
 
+// Without codes, and without what was painted over
+QByteArray TerminalView::plainLine(QByteArray l) const
+{
+    static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]");
+    QString line = QString::fromUtf8(l).remove(codes);
+    while (line.endsWith('\r')) line.chop(1);
+    return line.section('\r', -1).toUtf8();
+}
+
 void TerminalView::writeLog(const char *data, size_t len)
 {
-    const QString how = m_log.fileName().endsWith(".cast") ? "asciinema" : config()->value("log-format").toString();
-    if (how == "asciinema") {
+    if (m_logFormat == "asciinema") {
         const QString text = m_logText(QByteArrayView(data, qsizetype(len)));
         if (!text.isEmpty()) m_log.write(QJsonDocument(QJsonArray{double(m_logClock.elapsed()) / 1000, "o", text}).toJson(QJsonDocument::Compact) + '\n');
-    } else if (how == "plain") {
-        static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]");
+    } else if (m_logFormat == "plain") {
         m_logLine.append(data, qsizetype(len));
-        for (qsizetype nl; (nl = m_logLine.indexOf('\n')) >= 0; m_logLine.remove(0, nl + 1)) {
-            QString line = QString::fromUtf8(m_logLine.first(nl)).remove(codes);
-            while (line.endsWith('\r')) line.chop(1);
-            m_log.write(line.section('\r', -1).toUtf8() + '\n'); // what was painted over is gone
-        }
+        for (qsizetype nl; (nl = m_logLine.indexOf('\n')) >= 0; m_logLine.remove(0, nl + 1)) m_log.write(plainLine(m_logLine.first(nl)) + '\n');
         if (m_logLine.size() > (1 << 20)) m_logLine.clear();
     } else m_log.write(data, qint64(len));
     m_log.flush(); // a log is for when things go wrong
+}
+
+void TerminalView::closeLog()
+{
+    if (!m_log.isOpen()) return;
+    // The last line may well have no end yet.
+    if (const QByteArray rest = m_logFormat == "plain" ? plainLine(std::exchange(m_logLine, {})) : QByteArray(); !rest.isEmpty()) m_log.write(rest + '\n');
+    m_log.close();
 }
 
 void TerminalView::archive() const
@@ -618,7 +688,13 @@ QString TerminalView::saveRecording(const QString &wanted) const
     if (path.isEmpty()) {
         const QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
         QDir().mkpath(dir);
-        path = dir + "/axeTerm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".cast";
+        // Its own name, whoever else saves one in this second
+        const QString base = dir + "/axeTerm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
+        for (int i = 1; i < 1000; ++i) {
+            path = base + (i > 1 ? '-' + QString::number(i) : QString()) + ".cast";
+            QFile mine(path);
+            if (mine.open(QIODevice::WriteOnly | QIODevice::NewOnly) || !mine.exists()) break;
+        }
     }
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly)) return {};
@@ -760,7 +836,7 @@ bool TerminalView::pull(const Trigger &t, const QRegularExpressionMatch &m, cons
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (now - last < (t.kind == "send" || t.kind == "password" ? 200 : 1000)) return true;
     last = now;
-    if (t.kind == "mark") { const QString s = filled(t.text, m); later([this, s] { addMark(s); }); }
+    if (t.kind == "mark") { addMark(filled(t.text, m)); } // the line is not finished yet, so this is it
     else if (t.kind == "bell") later([this] { emit bell(); });
     else if (t.kind == "notify") { const QString s = t.text.isEmpty() ? line.left(300) : filled(t.text, m); later([this, s] { emit notification(title(), s); }); }
     else if (t.kind == "send") { // what was printed is not to be trusted with control codes

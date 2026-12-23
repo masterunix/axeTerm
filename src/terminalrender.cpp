@@ -154,7 +154,7 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
     m_agentQuiet.setSingleShot(true);
     m_agentQuiet.setInterval(4000);
     connect(&m_agentQuiet, &QTimer::timeout, this, [this] { // silence is all that says it is done
-        if (m_agent.name.isEmpty() || m_agent.hooked || m_agentSigns || m_agent.state != "working") return;
+        if (m_agent.name.isEmpty() || m_agent.hooked || m_agent.reported || m_agentSigns || m_agent.state != "working") return;
         Agent a = m_agent;
         a.to("done");
         changeAgent(a);
@@ -191,6 +191,9 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
     m_progressTimer.setSingleShot(true);
     m_progressTimer.setInterval(15000);
     connect(&m_progressTimer, &QTimer::timeout, this, [this] { m_progress = -1; emit progressChanged(); });
+    m_asking.setSingleShot(true);
+    m_asking.setInterval(150);
+    connect(&m_asking, &QTimer::timeout, this, &TerminalView::answerQuestion);
     m_metaTimer.setSingleShot(true);
     m_metaTimer.setInterval(250); // the foreground process changes without telling us
     connect(&m_metaTimer, &QTimer::timeout, this, &TerminalView::updateMeta);
@@ -200,6 +203,7 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
 
 TerminalView::~TerminalView()
 {
+    closeLog();
     archive();
     stopCoprocess();
     if (panes().value(m_id) == this) panes().remove(m_id);
@@ -207,6 +211,8 @@ TerminalView::~TerminalView()
     m_pty.reset();
     if (m_search) ghostty_search_free(m_search);
     for (const Mark &m : m_marks) ghostty_tracked_grid_ref_free(m.ref);
+    for (const Stamp &s : m_times) ghostty_tracked_grid_ref_free(s.ref);
+    if (m_watched) ghostty_tracked_grid_ref_free(m_watched);
     for (auto e : m_gestureEv) ghostty_selection_gesture_event_free(e);
     ghostty_selection_gesture_free(m_gesture, m_term);
     ghostty_mouse_event_free(m_mouseEv);
@@ -226,7 +232,10 @@ void TerminalView::componentComplete()
     if (m_tmuxPane == "replay") panes().remove(m_id); // only shows the past of another one
     else if (auto *api = Api::instance()) api->adopt(this);
     applyConfig();
-    if (m_tmux && !m_tmuxPane.isEmpty()) m_tmux->adopt(m_tmuxPane, this);
+    if (m_tmux && !m_tmuxPane.isEmpty()) {
+        if (const QString d = config()->value("log-directory").toString(); !d.isEmpty()) openLog(d);
+        m_tmux->adopt(m_tmuxPane, this);
+    }
 }
 
 void TerminalView::itemChange(ItemChange change, const ItemChangeData &data)
@@ -809,7 +818,13 @@ void TerminalView::updatePolish()
         const bool has = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &current) == GHOSTTY_SUCCESS;
         const qsizetype before = m_matchSpans.size();
         m_matchSpans.clear();
-        if (ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &buf) == GHOSTTY_SUCCESS) {
+        GhosttyResult got = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &buf);
+        if (got == GHOSTTY_OUT_OF_SPACE && buf.len > buf.cap && buf.len < 4'000'000) { // it says how many there are
+            found.resize(qsizetype(buf.len));
+            buf = {found.data(), size_t(found.size()), 0};
+            got = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &buf);
+        }
+        if (got == GHOSTTY_SUCCESS) {
             for (size_t i = 0; i < qMin(buf.len, buf.cap); ++i) {
                 GhosttyPointCoordinate a{}, b{};
                 if (ghostty_terminal_point_from_grid_ref(m_term, &found[qsizetype(i)].start, GHOSTTY_POINT_TAG_VIEWPORT, &a) != GHOSTTY_SUCCESS

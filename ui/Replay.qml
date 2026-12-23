@@ -15,13 +15,15 @@ Rectangle {
     visible: open
     color: win.cfg.background
     property var events: null // of a recording from a file
+    property size began: Qt.size(80, 24)
     function play(file) {
         const r = App.readRecording(file)
         if (!r.events || !r.events.length) { win.say("That is no recording"); return }
         pane = win.page.current
         events = r.events; count = events.length; at = -1
         open = true
-        old.fixedGrid = r.grid
+        began = r.grid
+        old.fixedGrid = began
         old.term.showFrame("")
         go(0)
         playing.start()
@@ -44,7 +46,7 @@ Rectangle {
         if (!pane) return
         const to = Math.max(0, Math.min(count - 1, i))
         if (events) { // each goes on where the last one stopped
-            if (to < at) { old.term.showFrame(""); at = -1 }
+            if (to < at) { old.fixedGrid = began; old.term.showFrame(""); at = -1 }
             for (let k = at + 1; k <= to; ++k) {
                 const e = events[k]
                 if (e.kind === "r") { const [w, h] = e.text.split("x").map(Number); old.fixedGrid = Qt.size(w, h) }

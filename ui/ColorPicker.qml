@@ -13,6 +13,8 @@ Item {
     property var apply: null
     property var undo: null // when putting the old color back is not the same as never having picked one
     property color before
+    property bool touched: false // otherwise there is nothing to take back
+    signal closed()
     readonly property color value: Qt.hsva(h, s, v, 1)
     anchors.fill: parent
     visible: open
@@ -24,6 +26,7 @@ Item {
         before = color
         take(color)
         apply = then
+        touched = false
         hex.text = String(color)
         open = true
         hex.forceActiveFocus()
@@ -34,8 +37,8 @@ Item {
         s = c.hsvSaturation
         v = c.hsvValue
     }
-    function send() { hex.text = String(value); if (apply) apply(value) } // shown live on the screen behind
-    function close(keep) { if (!keep && undo) undo(); else if (!keep && apply) apply(before); open = false; apply = undo = null }
+    function send() { touched = true; hex.text = String(value); if (apply) apply(value) } // shown live on the screen behind
+    function close(keep) { if (!open) return; if (!keep && touched) { if (undo) undo(); else if (apply) apply(before) } open = false; apply = undo = null; closed() }
 
     MouseArea { anchors.fill: parent; onClicked: picker.close(true); onWheel: {} }
     Rectangle {
@@ -119,6 +122,7 @@ Item {
                     if (!m) return
                     const c = Qt.color("#" + m[1])
                     picker.take(c)
+                    picker.touched = true
                     if (picker.apply) picker.apply(c)
                 }
                 Keys.onReturnPressed: picker.close(true)
