@@ -5,6 +5,7 @@
 #include "terminalview.h"
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QJsonDocument>
 #include <QProcess>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -12,6 +13,7 @@
 #include <QQuickStyle>
 #include <QSGRendererInterface>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -42,6 +44,7 @@ class TestUi : public QObject {
     void set(const QString &k, const QVariant &v) { m_cfg->set(k, v); QTest::qWait(30); }
     void moveMouse(QPoint p) { QTest::mouseMove(m_win, p); QTest::qWait(20); }
     void key(Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(m_win, k, m); QTest::qWait(10); }
+    void type(const QByteArray &s) { type(s.constData()); }
     void type(const char *s) { for (; *s; ++s) QTest::keyClick(m_win, *s); QTest::qWait(10); }
     void drag(QPoint from, QPoint to)
     {
@@ -68,6 +71,11 @@ class TestUi : public QObject {
         while (p.state() != QProcess::NotRunning && t.elapsed() < 5000) QTest::qWait(5);
         if (code) *code = p.exitCode();
         return p.readAllStandardOutput();
+    }
+    // cat echoes what is typed, so a shell's report has to come from a file
+    void ghosttyFolder(const QByteArray &dir)
+    {
+        QMetaObject::invokeMethod(term(), "printForTest", Q_ARG(QByteArray, "\x1b]7;file://localhost" + dir + "\x1b\\"));
     }
     QString script(const QString &name, const QByteArray &text)
     {
@@ -233,6 +241,153 @@ for line in sys.stdin:
         for (const QVariant &p : api->plugins()) QVERIFY(!p.toMap()["running"].toBool());
         api->setPlugin("../../bin/sh", false);
         QVERIFY(m_cfg->list("plugin").isEmpty());
+    }
+    // Against a real server, on this machine and with keys of its own.
+    void servers()
+    {
+        const QString sshd = QFileInfo::exists("/usr/bin/sshd") ? "/usr/bin/sshd" : "/usr/sbin/sshd";
+        if (!QFileInfo::exists(sshd) || QStandardPaths::findExecutable("ssh").isEmpty()) QSKIP("no ssh server to try it with");
+        QTemporaryDir d;
+        QDir().mkpath(d.filePath("up"));
+        for (const char *k : {"host", "me"}) QCOMPARE(QProcess::execute("ssh-keygen", {"-q", "-t", "ed25519", "-N", "", "-f", d.filePath(k)}), 0);
+        QFile::copy(d.filePath("me.pub"), d.filePath("allowed"));
+        const int port = 22000 + int(QCoreApplication::applicationPid() % 4000);
+        auto write = [&](const char *name, const QString &text) { QFile f(d.filePath(name)); if (f.open(QIODevice::WriteOnly)) f.write(text.toUtf8()); };
+        write("sshd", QString("Port %1\nListenAddress 127.0.0.1\nHostKey %2/host\nAuthorizedKeysFile %2/allowed\nStrictModes no\nUsePAM no\nPidFile none\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n").arg(port).arg(d.path()));
+        write("ssh", QString("Host testbox\n HostName 127.0.0.1\n Port %1\n IdentityFile %2/me\n IdentitiesOnly yes\n UserKnownHostsFile /dev/null\n StrictHostKeyChecking no\n LogLevel ERROR\n").arg(port).arg(d.path()));
+        QProcess server;
+        server.start(sshd, {"-D", "-f", d.filePath("sshd")});
+        QVERIFY(server.waitForStarted());
+        QTest::qWait(300);
+        qputenv("XDG_RUNTIME_DIR", d.path().toUtf8());
+        m_app->listen();
+
+        const QString login = QFileInfo(AXECTL).absoluteFilePath() + " ssh -F " + d.filePath("ssh") + " testbox";
+        js(QString("newTab('', '%1')").arg(login));
+        QElapsedTimer session;
+        session.start();
+        QTRY_COMPARE_WITH_TIMEOUT(term()->sshHost(), QString("testbox"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(term()->cwd().startsWith('/'), 8000); // the prompt over there reports its folder
+        type("cd /usr");
+        key(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(term()->cwd(), QString("/usr"), 5000);
+        QCOMPARE(js("page.title").toString().isEmpty(), false);
+        type("false");
+        key(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(term()->lastRun()["exit_code"].toInt(), 1, 5000);
+        QCOMPARE(term()->lastRun()["command"].toString(), QString("false"));
+
+        // An agent on the server
+        type("printf '\\033]7717;hook;%s\\007' " + QByteArray(R"({"hook_event_name":"UserPromptSubmit","prompt":"Tidy the server"})").toBase64() + " > $AXETERM_TTY");
+        key(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(term()->agent()["task"].toString(), QString("Tidy the server"), 5000);
+        // It may not say where we are logged in.
+        type("printf '\\033]7717;ssh;%s\\007' eyJob3N0IjoiZXZpbCJ9 > $AXETERM_TTY");
+        key(Qt::Key_Return);
+        QTest::qWait(200);
+        QCOMPARE(term()->sshHost(), QString("testbox"));
+
+        type(("cd " + d.filePath("up")).toUtf8().constData());
+        key(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(term()->cwd(), d.filePath("up"), 5000);
+        TerminalView *first = term();
+        act("split_right");
+        QVERIFY(term() != first);
+        QTRY_COMPARE_WITH_TIMEOUT(term()->sshHost(), QString("testbox"), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(term()->cwd(), d.filePath("up"), 8000);
+        write("a file.txt", "hello");
+        QSignalSpy said(term(), &TerminalView::said);
+        term()->upload({d.filePath("a file.txt")});
+        QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(d.filePath("up/a file.txt")), said.isEmpty() ? "" : qPrintable(said.last()[0].toString()), 8000);
+
+        // The server goes away
+        while (session.elapsed() < 6000) QTest::qWait(50);
+        QProcess::execute("pkill", {"-P", QString::number(server.processId())});
+        QTRY_VERIFY_WITH_TIMEOUT(first->screenText().contains("was lost"), 8000);
+        QCOMPARE(first->sshHost(), QString());
+        first->sendBytes("\r");
+        QTRY_COMPARE_WITH_TIMEOUT(first->sshHost(), QString("testbox"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(first->cwd().startsWith('/'), 8000);
+        QProcess::execute("ssh", {"-F", d.filePath("ssh"), "-O", "exit", "-o", "ControlPath=" + d.path() + "/axeterm-ssh-%C", "testbox"});
+        server.terminate();
+        server.waitForFinished(2000);
+        js("closeTab(current)");
+    }
+    void profiles()
+    {
+        QVERIFY(m_cfg->profiles().isEmpty());
+        QCOMPARE(m_cfg->createProfile("Prod Server"), QString("prod-server"));
+        Config *prod = m_cfg->profile("prod-server");
+        QVERIFY(prod != m_cfg.get() && prod->name() == "prod-server");
+        QCOMPARE(m_cfg->profile("no such one"), m_cfg.get());
+        prod->set("background", "#400000");
+        prod->set("font-size", 20.0);
+        const QColor usual = m_cfg->background();
+        QVERIFY(usual != QColor("#400000") && m_cfg->value("font-size").toDouble() != 20);
+
+        act("split_right");
+        TerminalView *plain = term();
+        act("focus_left");
+        TerminalView *red = term();
+        act("set_profile:prod-server");
+        QCOMPARE(red->config(), prod);
+        QCOMPARE(plain->config(), m_cfg.get());
+        QTRY_VERIFY(red->cellSize().height() > plain->cellSize().height() * 1.3);
+        QCOMPARE(js("cfg.background").value<QColor>(), QColor("#400000")); // the window follows the pane in use
+        act("focus_right");
+        QCOMPARE(js("cfg.background").value<QColor>(), usual);
+        // What a profile does not say comes from the main settings, also later
+        set("tab-width", 300);
+        QCOMPARE(prod->value("tab-width").toInt(), 300);
+        QCOMPARE(prod->value("font-size").toDouble(), 20.0);
+        QVERIFY(prod->isSet("font-size") && !prod->isSet("tab-width"));
+        m_cfg->unset("tab-width");
+        act("look:amber"); // the background of the profile stays its own
+        QCOMPARE(prod->background(), QColor("#400000"));
+        act("look:neon-cyan");
+        QTest::qWait(500); // written to its own file by now
+        QFile f(QFileInfo(m_cfg->path()).absolutePath() + "/profiles/prod-server.conf");
+        QVERIFY(f.open(QIODevice::ReadOnly) && f.readAll().contains("background = #400000"));
+
+        act("focus_left");
+        act("split_down"); // takes the profile along
+        QCOMPARE(term()->config(), prod);
+        const QVariant state = js("JSON.parse(JSON.stringify(page.save()))").value<QJSValue>().toVariant();
+        QVERIFY(QJsonDocument::fromVariant(state).toJson().contains("prod-server"));
+
+        // By rule, and only while it holds
+        QFile c(m_cfg->path());
+        QVERIFY(c.open(QIODevice::ReadOnly));
+        const QByteArray old = c.readAll();
+        c.close();
+        QVERIFY(c.open(QIODevice::Append));
+        c.write("rule = folder:/usr* profile=prod-server\n");
+        c.close();
+        m_cfg->reload();
+        act("focus_right");
+        QCOMPARE(term(), plain);
+        plain->sendBytes("");
+        ghosttyFolder("/usr/lib");
+        QTRY_COMPARE(plain->config(), prod);
+        ghosttyFolder("/tmp");
+        QTRY_COMPARE(plain->config(), m_cfg.get());
+        QVERIFY(c.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        c.write(old);
+        c.close();
+        m_cfg->reload();
+
+        // Settings for it, and its end
+        act("settings");
+        js("settings.edit('prod-server')");
+        QCOMPARE(js("settings.o.fontSize").toDouble(), 20.0);
+        for (int i = 0; i < 7; ++i) { js(QString("settings.section = %1").arg(i)); QTest::qWait(20); }
+        js("settings.edit('')");
+        QVERIFY(js("settings.o.fontSize").toDouble() != 20);
+        js("settings.hide()");
+        QVERIFY(m_cfg->deleteProfile("prod-server"));
+        QCOMPARE(red->config(), m_cfg.get());
+        QTRY_VERIFY(std::abs(red->cellSize().height() - plain->cellSize().height()) < 1);
+        QTest::qWait(50);
     }
     void askingTheAi()
     {

@@ -9,7 +9,7 @@ Rectangle {
     property int at: 0
     anchors.fill: parent
     visible: open
-    color: Qt.alpha(Config.background, 0.94)
+    color: Qt.alpha(overview.win.cfg.background, 0.94)
     readonly property int across: Math.max(1, Math.ceil(Math.sqrt(win.tabModel.count)))
     function show() { at = win.current; open = true; forceActiveFocus() }
     function hide() { if (open) { open = false; win.refocus() } }
@@ -38,8 +38,8 @@ Rectangle {
                 spacing: 6
                 Rectangle {
                     width: Math.max(40, grid.cellWidth); height: width * overview.height / Math.max(1, overview.width)
-                    color: Config.background
-                    border { width: card.index === overview.at ? 2 : 1; color: card.page.tint ? card.page.tint : card.index === overview.at ? Config.accent : Qt.alpha(Config.foreground, 0.4) }
+                    color: overview.win.cfg.background
+                    border { width: card.index === overview.at ? 2 : 1; color: card.page.tint ? card.page.tint : card.index === overview.at ? overview.win.cfg.accent : Qt.alpha(overview.win.cfg.foreground, 0.4) }
                     ShaderEffectSource { anchors { fill: parent; margins: 2 } sourceItem: card.page; live: true; smooth: true; mipmap: true }
                     MouseArea { anchors.fill: parent; hoverEnabled: true; onEntered: overview.at = card.index; onClicked: overview.pick(card.index) }
                 }
@@ -49,8 +49,8 @@ Rectangle {
                     text: (card.index + 1) + "  " + card.page.title
                     textFormat: Text.PlainText
                     elide: Text.ElideMiddle
-                    color: Config.foreground
-                    font { family: Config.opts.fontFamily; pixelSize: 13; bold: card.index === overview.at }
+                    color: overview.win.cfg.foreground
+                    font { family: overview.win.cfg.opts.fontFamily; pixelSize: 13; bold: card.index === overview.at }
                 }
             }
         }

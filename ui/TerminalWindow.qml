@@ -13,19 +13,20 @@ Window {
     readonly property var page: current >= 0 && tabs.count > current ? tabs.get(current).page : null
     readonly property var term: page && page.current ? page.current.term : null
     readonly property alias tabModel: tabs
+    readonly property var cfg: term ? term.config : Config // the window looks like the pane in use
 
     width: Config.opts.windowWidth
     height: Config.opts.windowHeight
     minimumWidth: 200
     minimumHeight: 120
     visible: true
-    title: !page ? "axeTerm" : Config.opts.windowTitle && page.current ? page.current.fill(Config.opts.windowTitle) : page.title
-    color: Config.opts.backgroundOpacity < 1 ? "transparent" : Config.background
+    title: !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
+    color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
     flags: Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
-        ["New tab", "new_tab"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Last tab", "last_tab"],
+        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Last tab", "last_tab"],
         ["Rename tab", "rename_tab"], ["Color of tab…", "pick_tab_color"], ["Remove color of tab", "tab_color:"],
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
@@ -138,6 +139,8 @@ Window {
         t.contextMenuRequested.connect((x, y) => { const at = t.mapToItem(null, x, y); menu.popup(at.x, at.y) })
         t.copied.connect(text => { if (text.trim()) win.clips = [text].concat(win.clips.filter(c => c !== text)).slice(0, 30) })
         t.commandStarted.connect(c => win.commands = [c].concat(win.commands.filter(o => o !== c)).slice(0, 500))
+        t.said.connect(text => say(text))
+        t.uploadAsked.connect(files => ask("Upload to " + t.sshHost + "?", files.map(f => f.split("/").pop()).join("\n") + (t.cwd ? "\n\ninto " + t.cwd : ""), "Upload", () => t.upload(files)))
         t.agentTurned.connect((from, to) => {
             if (!Config.opts.aiNotify || !["waiting", "done", "failed"].includes(to) || (from === "" && to === "done")) return
             if (win.active && p === win.page) return
@@ -152,13 +155,14 @@ Window {
         if (win.active && p === win.page && !Config.opts.notifyFocused) return
         App.notify(title, body)
     }
-    function newTab(dir, cmd) {
+    function newTab(dir, cmd, profile) {
         const from = dir || (term && Config.opts.tabInheritDirectory ? term.currentDirectory() : "")
         const at = Config.opts.tabNewPosition === "current" && tabs.count ? current + 1 : tabs.count
         const size = term && Config.opts.inheritFontSize && term.fontSize !== Config.opts.fontSize ? term.fontSize : 0
+        const same = profile ?? (term ? term.profile : undefined)
         const p = addPage(at)
         selectTab(at)
-        p.open(from, cmd)
+        p.open(from, cmd, same)
         if (size) p.current.term.fontSize = size
         p.focusPane(p.current)
     }
@@ -274,6 +278,7 @@ Window {
         const had = Config.isSet(key)
         pickColor(title, color, then || (c => Config.set(key, String(c))), had ? null : () => Config.unset(key))
     }
+    function choose(text, entries, live) { palette.choose(text, entries, live) }
     function say(text) { toast.show(text) }
     function ask(title, body, verb, then) { dialog.show(title, body, verb, then) }
 
@@ -282,7 +287,12 @@ Window {
         const name = cut < 0 ? spec : spec.slice(0, cut), arg = cut < 0 ? "" : spec.slice(cut + 1)
         const t = term
         switch (name) {
-        case "new_tab": newTab(arg); break
+        case "new_tab": newTab(arg, !arg && t && Config.opts.sshSplits ? t.sshCommand() : ""); break
+        case "profile": newTab("", "", arg); break
+        case "set_profile": t.profile = arg; toast.show(arg ? "This pane uses the profile " + arg : "This pane uses the main settings"); break
+        case "profiles": palette.choose("Open a tab with a profile", [["Main settings", ""]].concat(Config.profiles().map(n => [n, n])).map(([title, n]) => ({ title: title, hint: "", run: () => newTab("", "", n) }))); break
+        case "new_local_tab": newTab("", ""); break
+        case "ssh": if (arg) newTab("", App.sshCommand(arg)); else palette.choose("Which server? A name, or user@server", [], q => (q.trim() && !App.sshHosts().includes(q.trim()) ? [q.trim()] : []).concat(App.sshHosts().filter(h => h.includes(q.trim()))).map(h => ({ title: h, hint: "", run: () => perform("ssh:" + h) }))); break
         case "new_window": App.newWindow(t && Config.opts.windowInheritDirectory ? t.currentDirectory() : ""); break
         case "close_pane": closePane(); break
         case "close_tab": closeTab(current); break
@@ -293,7 +303,7 @@ Window {
         case "goto_tab": selectTab(Number(arg) - 1); break
         case "last_tab": selectTab(tabs.count - 1); break
         case "rename_tab": if (strip.visible) strip.renaming = current; break
-        case "pick_tab_color": { const p = page; { const was = p.ownTint; pickColor("Color of tab", p.tint || Config.accent, c => p.ownTint = String(c), () => p.ownTint = was) } break }
+        case "pick_tab_color": { const p = page; { const was = p.ownTint; pickColor("Color of tab", p.tint || cfg.accent, c => p.ownTint = String(c), () => p.ownTint = was) } break }
         case "tab_color": page.ownTint = arg; break
         case "duplicate_tab": { const s = page.save(); addPage(current + 1).restore(s); selectTab(current + 1); break }
         case "reopen_tab": reopenTab(); break
@@ -473,7 +483,7 @@ Window {
         }
         StatusBar {
             id: status
-            visible: Config.opts.statusBar
+            visible: cfg.opts.statusBar
             glassy: effects.glassy
             pane: win.page ? win.page.current : null
             x: area.x; width: area.width
@@ -482,17 +492,18 @@ Window {
     }
     Component { id: pageComponent; TabPage { anchors.fill: parent; visible: false; opaque: effects.glassy; soft: effects.soft; res: effects.res; ratio: effects.ratio } }
 
-    Effects { id: effects; width: stage.width; height: stage.height; content: stage; still: strip; still2: status }
+    Effects { id: effects; width: stage.width; height: stage.height; content: stage; cfg: win.cfg; still: strip; still2: status }
     }
     Loader {
         anchors.fill: parent
-        active: Config.opts.customShader !== ""
+        active: cfg.opts.customShader !== ""
         sourceComponent: CustomShaders { picture: win.finished; host: win; pane: win.term; ratio: effects.ratio }
     }
-    Inspector { id: inspector; visible: false; term: win.term; anchors { left: parent.left; bottom: parent.bottom; margins: 16 } }
+    Inspector { id: inspector; cfg: win.cfg; visible: false; term: win.term; anchors { left: parent.left; bottom: parent.bottom; margins: 16 } }
 
     SearchBar {
         id: search
+        cfg: win.cfg
         anchors { top: parent.top; right: parent.right; topMargin: (strip.edge === "top" ? strip.reserved : 0) + 10; rightMargin: (strip.edge === "right" ? strip.reserved : 0) + 18 }
         onClosed: win.refocus()
     }
@@ -503,8 +514,8 @@ Window {
     SettingsPanel { id: settings; win: win }
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
-    ColorPicker { id: colors }
-    ConfirmDialog { id: dialog; onDone: win.refocus() }
+    ColorPicker { id: colors; cfg: win.cfg }
+    ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }
 
     Rectangle {
         id: toast
@@ -512,11 +523,11 @@ Window {
         function show(text) { toastText.text = text; opacity = 1; toastTimer.restart() }
         anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 28 }
         width: Math.min(parent.width - 40, toastText.implicitWidth + 28); height: 34; radius: 17
-        color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.16))
+        color: Qt.tint(cfg.background, Qt.alpha(cfg.foreground, 0.16))
         opacity: 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 160 } }
         Timer { id: toastTimer; interval: 1900; onTriggered: toast.opacity = 0 }
-        Text { id: toastText; anchors.centerIn: parent; width: Math.min(implicitWidth, win.width - 68); elide: Text.ElideRight; textFormat: Text.PlainText; color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 12 } }
+        Text { id: toastText; anchors.centerIn: parent; width: Math.min(implicitWidth, win.width - 68); elide: Text.ElideRight; textFormat: Text.PlainText; color: cfg.foreground; font { family: cfg.opts.fontFamily; pixelSize: 12 } }
     }
 }

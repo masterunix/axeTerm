@@ -11,7 +11,7 @@ Item {
     property var pane: null    // its TerminalView
     property real ratio: 1
     property var ready: []
-    readonly property string wanted: Config.opts.customShader
+    readonly property string wanted: all.host.cfg.opts.customShader
     onWantedChanged: compile()
     Component.onCompleted: compile()
     function compile() {
@@ -41,9 +41,9 @@ Item {
         cursorMoved = time
     }
     Timer {
-        interval: 1000 / Math.max(5, Math.min(120, Config.opts.effectsFps))
+        interval: 1000 / Math.max(5, Math.min(120, all.host.cfg.opts.effectsFps))
         repeat: true
-        running: all.ready.length > 0 && all.visible && Config.opts.customShaderAnimation && all.Window.active
+        running: all.ready.length > 0 && all.visible && all.host.cfg.opts.customShaderAnimation && all.Window.active
         onTriggered: {
             const t = (Date.now() - all.epoch) / 1000
             all.step = t - all.time
@@ -74,7 +74,7 @@ Item {
                 property var iChannel0: input
                 property real iTime: all.time
                 property real iTimeDelta: all.step
-                property real iFrameRate: Config.opts.effectsFps
+                property real iFrameRate: all.host.cfg.opts.effectsFps
                 property int iFrame: all.frame
                 property vector3d iResolution: Qt.vector3d(width * all.ratio, height * all.ratio, 1)
                 property vector4d iMouse: Qt.vector4d(0, 0, 0, 0)
@@ -83,16 +83,16 @@ Item {
                 property real iTimeFocus: 0
                 property int iFocus: all.Window.active ? 1 : 0
                 property int iCursorVisible: 1
-                property int iCurrentCursorStyle: ["block", "", "bar", "underline"].indexOf(Config.opts.cursorStyle)
+                property int iCurrentCursorStyle: ["block", "", "bar", "underline"].indexOf(all.host.cfg.opts.cursorStyle)
                 property int iPreviousCursorStyle: iCurrentCursorStyle
                 property vector4d iCurrentCursor: all.cursor
                 property vector4d iPreviousCursor: all.before
-                readonly property color cursorInk: { Config.background; const c = Config.colorOption("cursor-color"); return c.valid ? c : Config.foreground }
+                readonly property color cursorInk: { all.host.cfg.background; const c = all.host.cfg.colorOption("cursor-color"); return c.valid ? c : all.host.cfg.foreground }
                 property vector4d iCurrentCursorColor: Qt.vector4d(cursorInk.r, cursorInk.g, cursorInk.b, 1)
                 property vector4d iPreviousCursorColor: iCurrentCursorColor
                 property vector3d iCursorColor: Qt.vector3d(cursorInk.r, cursorInk.g, cursorInk.b)
-                property vector3d iBackgroundColor: Qt.vector3d(Config.background.r, Config.background.g, Config.background.b)
-                property vector3d iForegroundColor: Qt.vector3d(Config.foreground.r, Config.foreground.g, Config.foreground.b)
+                property vector3d iBackgroundColor: Qt.vector3d(all.host.cfg.background.r, all.host.cfg.background.g, all.host.cfg.background.b)
+                property vector3d iForegroundColor: Qt.vector3d(all.host.cfg.foreground.r, all.host.cfg.foreground.g, all.host.cfg.foreground.b)
                 fragmentShader: one.modelData
             }
         }

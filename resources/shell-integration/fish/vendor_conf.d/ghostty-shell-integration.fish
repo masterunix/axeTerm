@@ -121,16 +121,10 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
 
     # SSH Integration
     #
-    # Wrap `ssh` with `ghostty +ssh` and translate the shell-integration
-    # feature flags into command options.
-    set -l features (string split ',' -- "$GHOSTTY_SHELL_FEATURES")
-    if contains ssh-env $features; or contains ssh-terminfo $features
-        function ssh --wraps=ssh --description "SSH wrapper with Ghostty integration"
-            set -l features (string split ',' -- "$GHOSTTY_SHELL_FEATURES")
-            set -l flags
-            contains ssh-env $features; or set -a flags --forward-env=false
-            contains ssh-terminfo $features; or set -a flags --terminfo=false
-            "$GHOSTTY_BIN_DIR/ghostty" +ssh $flags -- $argv
+    # Wrap `ssh` so that prompts and folders on the server are known here, too.
+    if contains ssh-axe (string split ',' -- "$GHOSTTY_SHELL_FEATURES")
+        function ssh --wraps=ssh --description "ssh for axeTerm"
+            "$AXETERM_CTL" ssh $argv
         end
     end
 

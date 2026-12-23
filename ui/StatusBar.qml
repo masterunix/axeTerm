@@ -6,23 +6,24 @@ import AxeTerm
 Item {
     id: bar
     property var pane: null
+    readonly property var cfg: term ? term.config : Config
     property bool glassy: false // the effects see to the transparency
     readonly property var term: pane ? pane.term : null
-    readonly property var items: Config.opts.statusBarItems.split(/[\s,]+/).filter(s => s)
+    readonly property var items: bar.cfg.opts.statusBarItems.split(/[\s,]+/).filter(s => s)
     property var system: ({})
     property string branch: ""
     property string time: ""
     height: 24
-    readonly property color ownInk: { Config.opts.statusBarForeground; return Config.colorOption("status-bar-foreground") }
-    readonly property color ownBase: { Config.opts.statusBarBackground; return Config.colorOption("status-bar-background") }
-    readonly property color ink: ownInk.valid ? ownInk : Config.foreground
-    readonly property color base: ownBase.valid ? ownBase : Config.background
+    readonly property color ownInk: { bar.cfg.opts.statusBarForeground; return bar.cfg.colorOption("status-bar-foreground") }
+    readonly property color ownBase: { bar.cfg.opts.statusBarBackground; return bar.cfg.colorOption("status-bar-background") }
+    readonly property color ink: ownInk.valid ? ownInk : bar.cfg.foreground
+    readonly property color base: ownBase.valid ? ownBase : bar.cfg.background
 
     // What the machine is doing goes to the right, what the pane is doing to the left.
     readonly property var machineItems: ["plugins", "load", "memory", "battery", "clock", "host", "user"]
     function value(item) {
         switch (item) {
-        case "folder": return term ? term.cwd.replace(new RegExp("^" + App.homePath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=/|$)"), "~") : ""
+        case "folder": return term && term.sshHost ? term.sshHost + (term.cwd ? ":" + term.cwd : "") : term ? term.cwd.replace(new RegExp("^" + App.homePath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=/|$)"), "~") : ""
         case "git": return branch ? "\ue0a0 " + branch : ""
         case "process": return term ? term.process : ""
         case "size": return term ? term.gridSize.width + "×" + term.gridSize.height : ""
@@ -43,7 +44,7 @@ Item {
     function look() {
         time = Qt.formatTime(new Date(), "HH:mm")
         system = App.system()
-        branch = term && items.includes("git") ? App.gitBranch(term.cwd) : ""
+        branch = term && !term.sshHost && items.includes("git") ? App.gitBranch(term.cwd) : ""
     }
     onTermChanged: if (visible) look()
     onItemsChanged: if (visible) look()
@@ -51,7 +52,7 @@ Item {
     Connections { target: bar.visible ? bar.term : null; function onCwdChanged() { bar.look() } }
     Timer { interval: 3000; repeat: true; running: bar.visible && bar.Window.active; triggeredOnStart: true; onTriggered: bar.look() }
 
-    Rectangle { anchors.fill: parent; color: Qt.alpha(bar.base, bar.glassy ? 1 : Config.opts.backgroundOpacity) }
+    Rectangle { anchors.fill: parent; color: Qt.alpha(bar.base, bar.glassy ? 1 : bar.cfg.opts.backgroundOpacity) }
     Rectangle { width: parent.width; height: 1; color: Qt.tint(bar.base, Qt.alpha(bar.ink, 0.5)) }
 
     component Part: Text {
@@ -61,7 +62,7 @@ Item {
         textFormat: Text.PlainText
         color: bar.ink
         opacity: bar.ownInk.valid ? 1 : 0.75
-        font { family: Config.opts.fontFamily; pixelSize: 12 }
+        font { family: bar.cfg.opts.fontFamily; pixelSize: 12 }
     }
     Item { // the right half wins when it gets tight
         clip: true

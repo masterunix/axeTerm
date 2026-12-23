@@ -116,16 +116,9 @@ fi
 
 # SSH Integration
 #
-# Wrap `ssh` with `ghostty +ssh` and translate the shell-integration
-# feature flags into command options.
-if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-* ]]; then
-  function ssh() {
-    builtin local -a flags
-    flags=()
-    [[ "$GHOSTTY_SHELL_FEATURES" != *ssh-env* ]] && flags+=(--forward-env=false)
-    [[ "$GHOSTTY_SHELL_FEATURES" != *ssh-terminfo* ]] && flags+=(--terminfo=false)
-    "$GHOSTTY_BIN_DIR/ghostty" +ssh "${flags[@]}" -- "$@"
-  }
+# Wrap `ssh` so that prompts and folders on the server are known here, too.
+if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-axe* ]]; then
+  function ssh() { "$AXETERM_CTL" ssh "$@"; }
 fi
 
 # This is set to 1 when we're executing a command so that we don't

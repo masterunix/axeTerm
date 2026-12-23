@@ -9,6 +9,7 @@ FocusScope {
     property alias term: term
     property alias startDirectory: term.startDirectory
     property alias command: term.command
+    property alias profile: term.profile
     property bool current: false  // the pane its tab remembers
     property bool alone: true
     property bool broadcasting: false
@@ -17,17 +18,19 @@ FocusScope {
     property real res: 1
     property real ratio: 1
     signal activated()
+    readonly property var cfg: term.config || Config // that of its profile
+    onRulesChanged: term.ruleProfile = rules.profile ?? ""
     property bool alertWhenDone: false
-    readonly property bool lit: Config.opts.backgroundImage !== ""
+    readonly property bool lit: pane.cfg.opts.backgroundImage !== ""
 
     // {title} {folder} {path} {process} {host} {user} {size}
-    readonly property var rules: { Config.opts.look; pane.revision; return Config.rulesFor(term.cwd, term.process, term.title) }
+    readonly property var rules: { pane.revision; return Config.rulesFor(term.cwd, term.process, term.title, term.sshHost) }
     property int revision: 0
     Connections { target: Config; function onChanged() { ++pane.revision } }
-    readonly property string badgeText: term.givenBadge || (rules.badge ?? Config.opts.badge)
+    readonly property string badgeText: term.givenBadge || (rules.badge ?? pane.cfg.opts.badge)
     function fill(text) {
         const v = { title: term.title, folder: term.folder, path: term.cwd, process: term.process,
-                    host: App.hostName(), user: App.userName(), size: term.gridSize.width + "×" + term.gridSize.height,
+                    host: term.sshHost || App.hostName(), user: App.userName(), size: term.gridSize.width + "×" + term.gridSize.height,
                     agent: term.agent.state ?? "", task: term.agent.task ?? "" }
         return text.replace(/\{(\w+)\}/g, (all, k) => k in v ? v[k] : all)
     }
@@ -36,26 +39,26 @@ FocusScope {
         anchors.fill: parent
         active: pane.lit
         sourceComponent: Rectangle {
-            color: Qt.alpha(Config.background, pane.opaque ? 1 : Config.opts.backgroundOpacity)
+            color: Qt.alpha(pane.cfg.background, pane.opaque ? 1 : pane.cfg.opts.backgroundOpacity)
             clip: true
             Image {
                 id: picture
-                readonly property string fit: Config.opts.backgroundImageFit
-                readonly property string path: Config.opts.backgroundImage
+                readonly property string fit: pane.cfg.opts.backgroundImageFit
+                readonly property string path: pane.cfg.opts.backgroundImage
                 anchors.fill: parent
                 asynchronous: true
                 source: path === "" ? "" : "file://" + (path.startsWith("~/") ? App.homePath() + path.slice(1) : path).split("/").map(encodeURIComponent).join("/")
                 fillMode: fit === "cover" ? Image.PreserveAspectCrop : fit === "contain" ? Image.PreserveAspectFit
                     : fit === "tile" ? Image.Tile : fit === "center" ? Image.Pad : Image.Stretch
-                opacity: Config.opts.backgroundImageOpacity
+                opacity: pane.cfg.opts.backgroundImageOpacity
                 // On a single-color screen the picture has that color too.
-                layer.enabled: Config.tinted && Config.opts.phosphor > 0
-                layer.effect: MultiEffect { colorization: Config.opts.phosphor; colorizationColor: Config.foreground }
+                layer.enabled: pane.cfg.tinted && pane.cfg.opts.phosphor > 0
+                layer.effect: MultiEffect { colorization: pane.cfg.opts.phosphor; colorizationColor: pane.cfg.foreground }
             }
         }
     }
     HoverHandler {
-        enabled: Config.opts.focusFollowsMouse
+        enabled: pane.cfg.opts.focusFollowsMouse
         onHoveredChanged: if (hovered && pane.Window.active && !pane.current && pane.Window.activeFocusItem instanceof TerminalView) pane.forceActiveFocus()
     }
 
@@ -71,9 +74,9 @@ FocusScope {
         // A pixel font is drawn at its real size, multiplied without smoothing
         // and then fitted, which is how cool-retro-term gets its texture.
         // The original draws text at 100 % whatever the display says.
-        readonly property bool pixel: Config.opts.fontPixels > 0
+        readonly property bool pixel: pane.cfg.opts.fontPixels > 0
         readonly property bool enlarged: pixel || (pane.soft && pane.res !== 1)
-        readonly property real zx: pixelZoom * (pixel ? Config.opts.fontWidth : 1)
+        readonly property real zx: pixelZoom * (pixel ? pane.cfg.opts.fontWidth : 1)
         width: enlarged ? Math.max(1, Math.floor(pane.width / zx)) : pane.width
         height: enlarged ? Math.max(1, Math.floor(pane.height / pixelZoom)) : pane.height
         transform: Scale { xScale: term.width > 0 ? pane.width / term.width : 1; yScale: term.height > 0 ? pane.height / term.height : 1 }
@@ -81,14 +84,14 @@ FocusScope {
         layer.smooth: true
         layer.textureSize: Qt.size(term.width * Math.floor(term.pixelZoom), term.height * Math.floor(term.pixelZoom))
         onActiveFocusChanged: if (activeFocus) pane.activated()
-        onBell: if (Config.opts.visualBell) flash.restart()
+        onBell: if (pane.cfg.opts.visualBell) flash.restart()
     }
 
     Rectangle { // everything but the focused split steps back
         anchors.fill: parent
-        readonly property color own: { Config.opts.unfocusedSplitFill; return Config.colorOption("unfocused-split-fill") }
-        color: own.valid ? own : Config.background
-        opacity: pane.alone || pane.current || pane.broadcasting ? 0 : 1 - Config.opts.unfocusedSplitOpacity
+        readonly property color own: { pane.cfg.opts.unfocusedSplitFill; return pane.cfg.colorOption("unfocused-split-fill") }
+        color: own.valid ? own : pane.cfg.background
+        opacity: pane.alone || pane.current || pane.broadcasting ? 0 : 1 - pane.cfg.opts.unfocusedSplitOpacity
         Behavior on opacity { NumberAnimation { duration: 120 } }
     }
     Rectangle { // a rule colors the whole pane, so that production looks like production
@@ -98,10 +101,10 @@ FocusScope {
         opacity: 0.09
     }
     Rectangle { // which split has the keyboard
-        visible: Config.opts.activePaneBorder && !pane.alone && pane.current
+        visible: pane.cfg.opts.activePaneBorder && !pane.alone && pane.current
         anchors.fill: parent
         color: "transparent"
-        border { width: 1; color: Config.accent }
+        border { width: 1; color: pane.cfg.accent }
     }
     Text { // iTerm2's badge
         visible: text !== ""
@@ -111,15 +114,15 @@ FocusScope {
         elide: Text.ElideRight
         text: pane.badgeText === "" ? "" : pane.fill(pane.badgeText)
         textFormat: Text.PlainText
-        readonly property color own: { Config.opts.badgeColor; return Config.colorOption("badge-color") }
-        color: own.valid ? own : Config.foreground
-        opacity: Config.opts.badgeOpacity
-        font { family: Config.opts.fontFamily; pixelSize: Math.max(12, pane.height * Config.opts.badgeSize); bold: true }
+        readonly property color own: { pane.cfg.opts.badgeColor; return pane.cfg.colorOption("badge-color") }
+        color: own.valid ? own : pane.cfg.foreground
+        opacity: pane.cfg.opts.badgeOpacity
+        font { family: pane.cfg.opts.fontFamily; pixelSize: Math.max(12, pane.height * pane.cfg.opts.badgeSize); bold: true }
     }
     Rectangle {
         id: bellLight
         anchors.fill: parent
-        color: Config.foreground
+        color: pane.cfg.foreground
         opacity: 0
         SequentialAnimation {
             id: flash
@@ -131,7 +134,7 @@ FocusScope {
         visible: term.progress >= 0
         height: 2
         width: term.progress > 100 ? parent.width * 0.25 : parent.width * term.progress / 100
-        color: term.progressError ? "#ff5c5c" : Config.accent
+        color: term.progressError ? "#ff5c5c" : pane.cfg.accent
         Behavior on width { NumberAnimation { duration: 150 } }
         SequentialAnimation on x {
             running: term.progress > 100
@@ -147,8 +150,8 @@ FocusScope {
         readonly property bool scrolled: term.scrollPosition + term.scrollSize < 0.9999
         width: 12
         anchors { top: parent.top; bottom: parent.bottom; right: parent.right; margins: 2 }
-        visible: term.scrollSize < 1 && Config.opts.scrollbar !== "never"
-        opacity: Config.opts.scrollbar === "always" || scrolled || area.containsMouse || area.pressed ? 1 : 0
+        visible: term.scrollSize < 1 && pane.cfg.opts.scrollbar !== "never"
+        opacity: pane.cfg.opts.scrollbar === "always" || scrolled || area.containsMouse || area.pressed ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
         Rectangle {
             id: thumb
@@ -157,7 +160,7 @@ FocusScope {
             radius: width / 2
             height: Math.max(28, bar.height * term.scrollSize)
             y: (bar.height - height) * (term.scrollSize < 1 ? term.scrollPosition / (1 - term.scrollSize) : 0)
-            color: Config.foreground
+            color: pane.cfg.foreground
             opacity: area.pressed ? 0.7 : 0.4
             Behavior on width { NumberAnimation { duration: 100 } }
         }
@@ -180,12 +183,12 @@ FocusScope {
         visible: term.preedit !== ""
         x: term.cursorRect.x * term.zx; y: term.cursorRect.y * term.pixelZoom
         width: pre.implicitWidth; height: term.cursorRect.height * term.pixelZoom
-        color: Config.background
+        color: pane.cfg.background
         Text {
             id: pre
             text: term.preedit
-            color: Config.foreground
-            font.family: Config.opts.fontFamily
+            color: pane.cfg.foreground
+            font.family: pane.cfg.opts.fontFamily
             font.pixelSize: term.cursorRect.height * term.pixelZoom * 0.72
             font.underline: true
             anchors.verticalCenter: parent.verticalCenter
@@ -199,15 +202,15 @@ FocusScope {
         anchors.centerIn: parent
         visible: false
         width: sizeText.implicitWidth + 24; height: sizeText.implicitHeight + 12
-        color: Config.background
-        border { width: 1; color: Config.foreground }
-        Text { id: sizeText; anchors.centerIn: parent; text: term.gridSize.width + " × " + term.gridSize.height; color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 14 } }
+        color: pane.cfg.background
+        border { width: 1; color: pane.cfg.foreground }
+        Text { id: sizeText; anchors.centerIn: parent; text: term.gridSize.width + " × " + term.gridSize.height; color: pane.cfg.foreground; font { family: pane.cfg.opts.fontFamily; pixelSize: 14 } }
         Timer { id: sizeTimer; interval: 750; onTriggered: sizeNote.visible = false }
         Timer { interval: 800; running: true; onTriggered: sizeNote.settled = true }
         Connections {
             target: term
             function onGridChanged() {
-                const s = term.gridSize, how = Config.opts.resizeOverlay
+                const s = term.gridSize, how = pane.cfg.opts.resizeOverlay
                 if (s === sizeNote.seen) return
                 sizeNote.seen = s
                 if (how === "never" || (how === "after-first" && !sizeNote.settled) || !pane.visible) return
@@ -220,17 +223,17 @@ FocusScope {
         visible: text !== ""
         anchors { right: parent.right; bottom: parent.bottom; margins: 8 }
         text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
-        color: Config.accent
-        font { family: Config.opts.fontFamily; pixelSize: 12 }
+        color: pane.cfg.accent
+        font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
     }
 
     Rectangle { // where a link leads, before you follow it
-        visible: term.hoveredLink !== "" && Config.opts.linkPreviews
+        visible: term.hoveredLink !== "" && pane.cfg.opts.linkPreviews
         anchors { left: parent.left; bottom: parent.bottom; margins: 6 }
         width: Math.min(parent.width - 12, linkText.implicitWidth + 16)
         height: linkText.implicitHeight + 8
         radius: 4
-        color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.12))
+        color: Qt.tint(pane.cfg.background, Qt.alpha(pane.cfg.foreground, 0.12))
         Text {
             id: linkText
             anchors.centerIn: parent
@@ -238,8 +241,8 @@ FocusScope {
             text: term.hoveredLink
             textFormat: Text.PlainText
             elide: Text.ElideMiddle
-            color: Config.foreground
-            font { family: Config.opts.fontFamily; pixelSize: 12 }
+            color: pane.cfg.foreground
+            font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
         }
     }
 }

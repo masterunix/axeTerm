@@ -6,6 +6,7 @@
 #include "shellpty.h"
 #include <QElapsedTimer>
 #include <QFile>
+#include <QPointer>
 #include <QQuickItem>
 #include <QSocketNotifier>
 #include <QTimer>
@@ -22,6 +23,10 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(QString command MEMBER m_command)
     Q_PROPERTY(QString folder READ folder NOTIFY cwdChanged)       // its name, ~ for home
     Q_PROPERTY(QString process READ process NOTIFY processChanged)
+    Q_PROPERTY(QString sshHost READ sshHost NOTIFY sshChanged)    // while logged in somewhere
+    Q_PROPERTY(QString profile READ profile WRITE setProfile NOTIFY profileChanged)
+    Q_PROPERTY(QString ruleProfile READ ruleProfile WRITE setRuleProfile NOTIFY profileChanged) // goes before, while its rule holds
+    Q_PROPERTY(Config *config READ config NOTIFY profileChanged)
     Q_PROPERTY(QString paneId READ paneId CONSTANT)
     Q_PROPERTY(QVariantMap agent READ agent NOTIFY agentChanged)  // empty while there is none
     // Given by scripts and plugins
@@ -57,12 +62,23 @@ public:
     ~TerminalView() override;
 
     QString title() const;
+    QString profile() const { return m_profile; }
+    QString ruleProfile() const { return m_ruleProfile; }
+    void setProfile(const QString &name) { if (name != m_profile) { m_profile = name; followProfile(); } }
+    void setRuleProfile(const QString &name) { if (name != m_ruleProfile) { m_ruleProfile = name; followProfile(); } }
+    Config *config() const { return m_config ? m_config.data() : Config::instance(); }
+    QString sshHost() const { return m_sshHost; }
+    void setSsh(const QString &host, const QStringList &args);
+    Q_INVOKABLE QString sshCommand() const; // another login to the same server, in the same folder
+    Q_INVOKABLE void upload(const QStringList &files);
     static QHash<QString, TerminalView *> &panes();
     QString paneId() const { return m_id; }
     QVariantMap agent() const { return m_agent.map(); }
     static void installAccess();
     quint64 contentStamp() const { return m_stamp; }
     qint64 lastFocus() const { return m_lastFocus; }
+    // As if the program had printed it.
+    Q_INVOKABLE void printForTest(const QByteArray &b) { feed(b.constData(), size_t(b.size())); updateMeta(); damage(); }
     void agentHook(const QString &name, const QJsonObject &event);
     void agentStatus(const QString &name, const QString &state, const QString &text, const QString &task);
     Q_INVOKABLE void agentSeen();
@@ -73,7 +89,7 @@ public:
     bool logging() const { return m_log.isOpen(); }
     bool bare() const { return m_bare; }
     void setBare(bool on) { if (on == m_bare) return; m_bare = on; damage(true); emit flagsChanged(); }
-    QString cwd() const { return m_cwd; }
+    QString cwd() const { return m_sshHost.isEmpty() ? m_cwd : m_remoteDir; }
     QSizeF cellSize() const;
     QSize gridSize() const { return {m_cols, m_rows}; }
     bool hasSelection() const { return m_hasSelection; }
@@ -142,6 +158,10 @@ signals:
     void commandStarted(const QString &command);
     void copied(const QString &text);
     void agentChanged();
+    void sshChanged();
+    void profileChanged();
+    void uploadAsked(const QStringList &files);
+    void said(const QString &text);
     void agentTurned(const QString &from, const QString &to); // a new state
     void givenChanged();
     void cwdChanged();
@@ -295,7 +315,13 @@ private:
     QByteArray m_slow;
     QTimer m_slowTimer, m_textBlink, m_idle;
     QList<QByteArray> m_promptCommands;
-    QString m_lastKey, m_lastCommand;
+    QString m_lastKey, m_lastCommand, m_sshHost, m_remoteDir;
+    QStringList m_sshArgs;
+    bool m_pwdFresh = false, m_direct = false;
+    QString m_profile, m_ruleProfile;
+    QPointer<Config> m_config;
+    void followProfile();
+    QList<QByteArray> m_unknown;
     int m_lastExit = -1;
     QString m_id, m_givenTitle, m_givenBadge, m_givenColor;
     Agent m_agent;

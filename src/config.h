@@ -44,7 +44,7 @@ struct Trigger {
 
 // iTerm2 calls it automatic profile switching: how a pane looks while a condition holds.
 struct Rule {
-    QString what; // folder | process | title
+    QString what; // folder | process | title | host
     QRegularExpression pattern;
     QVariantMap then;
 };
@@ -55,6 +55,7 @@ class Config : public QObject {
     Q_OBJECT
     Q_PROPERTY(QQmlPropertyMap *opts READ opts CONSTANT)
     Q_PROPERTY(QString path READ path CONSTANT)
+    Q_PROPERTY(QString name READ name CONSTANT) // of the profile; empty for the main one
     Q_PROPERTY(QStringList errors READ errors NOTIFY changed)
     Q_PROPERTY(QColor background READ background NOTIFY changed)
     Q_PROPERTY(QColor foreground READ foreground NOTIFY changed)
@@ -65,6 +66,14 @@ class Config : public QObject {
 public:
     static Config *instance();
     explicit Config(const QString &path, QObject *parent = nullptr);
+    // A profile: its own file on top of everything the main one says.
+    Config(const QString &path, Config *base);
+    Q_INVOKABLE QStringList profiles() const;
+    // The main configuration for "" and for names that do not exist.
+    Q_INVOKABLE Config *profile(const QString &name);
+    Q_INVOKABLE QString createProfile(const QString &title);
+    Q_INVOKABLE bool deleteProfile(const QString &name);
+    QString name() const { return m_name; }
 
     QQmlPropertyMap *opts() const { return m_opts; }
     QString path() const { return m_path; }
@@ -103,7 +112,7 @@ public:
     Q_INVOKABLE QColor color(const QString &which) const; // "text", "screen" or a palette index
     Q_INVOKABLE QColor colorOption(const QString &key) const; // invalid while the option is empty
     Q_INVOKABLE QVariantList entries(const QString &key) const; // snippet and profile: name, value
-    Q_INVOKABLE QVariantMap rulesFor(const QString &folder, const QString &process, const QString &title) const;
+    Q_INVOKABLE QVariantMap rulesFor(const QString &folder, const QString &process, const QString &title, const QString &host = {}) const;
     Q_INVOKABLE void setPalette(int index, const QColor &color);
     Q_INVOKABLE QString saveLook(const QString &title);
     Q_INVOKABLE void deleteLook(const QString &name);
@@ -123,6 +132,7 @@ public:
 
 signals:
     void changed();
+    void profilesChanged();
 
 private:
     struct Sequence { QList<QKeyCombination> keys; QString action; };
@@ -141,7 +151,11 @@ private:
     void bind(const QString &spec);
     bool replaceBindings(const QString &action, const QStringList &added);
 
-    QString m_path;
+    void init();
+    static QString profileFile(const QString &name);
+    QString m_path, m_name;
+    Config *m_base = nullptr;
+    QHash<QString, Config *> m_profiles;
     QQmlPropertyMap *m_opts;
     QHash<QString, QVariant> m_values, m_user;
     QList<Look> m_looks;
@@ -149,7 +163,8 @@ private:
     QStringList m_errors;
     Theme m_theme;
     Tint m_tint;
-    QList<QPair<QString, QString>> m_themeLines, m_lookLines;
+    QList<QPair<QString, QString>> m_themeLines, m_lookLines, m_inherited;
+    QHash<QString, QVariant> effective() const { return m_user; } // what was asked for, without defaults and looks
     QSet<int> m_literal;
     QList<QPair<QKeyCombination, QString>> m_bindings;
     QList<Sequence> m_sequences;

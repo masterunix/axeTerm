@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonDocument>
 #include <QProcess>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -32,24 +33,24 @@ void TerminalView::installCallbacks()
         QMetaObject::invokeMethod(self(u), &TerminalView::bell, Qt::QueuedConnection);
     });
     set(GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, +[](GhosttyTerminal, void *u) { self(u)->m_metaDirty = true; });
-    set(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, +[](GhosttyTerminal, void *u) { self(u)->m_metaDirty = true; });
-    set(GHOSTTY_TERMINAL_OPT_XTVERSION, +[](GhosttyTerminal, void *) -> GhosttyString {
+    set(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, +[](GhosttyTerminal, void *u) { self(u)->m_metaDirty = self(u)->m_pwdFresh = true; });
+    set(GHOSTTY_TERMINAL_OPT_XTVERSION, +[](GhosttyTerminal, void *u) -> GhosttyString {
         static const char v[] = "axeTerm " AXETERM_VERSION;
         return {reinterpret_cast<const uint8_t *>(v), sizeof v - 1};
     });
-    set(GHOSTTY_TERMINAL_OPT_ENQUIRY, +[](GhosttyTerminal, void *) -> GhosttyString {
+    set(GHOSTTY_TERMINAL_OPT_ENQUIRY, +[](GhosttyTerminal, void *u) -> GhosttyString {
         static QByteArray answer;
-        answer = Config::instance()->value("enquiry-response").toString().toUtf8();
+        answer = self(u)->config()->value("enquiry-response").toString().toUtf8();
         return {reinterpret_cast<const uint8_t *>(answer.constData()), size_t(answer.size())};
     });
-    set(GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, +[](GhosttyTerminal, void *, const GhosttyClipboardRead *r) {
+    set(GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, +[](GhosttyTerminal, void *u, const GhosttyClipboardRead *r) {
         auto reply = GHOSTTY_INIT_SIZED(GhosttyClipboardReadReply);
         reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_DENIED;
         QByteArray text;
         static const char mime[] = "text/plain";
         const GhosttyString type{reinterpret_cast<const uint8_t *>(mime), sizeof mime - 1};
         GhosttyClipboardContent content{};
-        if (Config::instance()->value("clipboard-read").toBool()) {
+        if (self(u)->config()->value("clipboard-read").toBool()) {
             const auto where = r->location == GHOSTTY_CLIPBOARD_LOCATION_STANDARD ? QClipboard::Clipboard : QClipboard::Selection;
             text = QGuiApplication::clipboard()->text(where).toUtf8();
             content.mime = type;
@@ -70,9 +71,21 @@ void TerminalView::installCallbacks()
         s->cell_height = uint32_t(t->m_font->cellHeight());
         return true;
     });
-    set(GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, +[](GhosttyTerminal, void *, GhosttyColorScheme *s) {
-        *s = Config::instance()->dark() ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT;
+    set(GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, +[](GhosttyTerminal, void *u, GhosttyColorScheme *s) {
+        *s = self(u)->config()->dark() ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT;
         return true;
+    });
+    const size_t most = 256 * 1024;
+    ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, &most);
+    // Agents on a server have no other way to reach us. It is only believed about
+    // their own state: anything a pane prints could contain this.
+    set(GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, +[](GhosttyTerminal, void *u, const GhosttyTerminalUnknownSequence *s) {
+        if (s->tag != GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC || s->value.osc.truncated) return;
+        const QByteArray b = bytes(s->value.osc.content);
+        if (!b.startsWith("7717;hook;")) return;
+        QMetaObject::invokeMethod(self(u), [t = self(u), b] {
+            t->agentHook("claude", QJsonDocument::fromJson(QByteArray::fromBase64(b.mid(10))).object());
+        }, Qt::QueuedConnection);
     });
     set(GHOSTTY_TERMINAL_OPT_RENDER_HOLD, +[](GhosttyTerminal, void *u, bool held) {
         self(u)->m_held = held;
@@ -85,8 +98,8 @@ void TerminalView::installCallbacks()
         self(u)->m_prompts.append(copy);
     });
     set(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, +[](GhosttyTerminal, void *u, const GhosttyTerminalDesktopNotification *n) {
-        if (!Config::instance()->value("desktop-notifications").toBool()) return;
-        if (self(u)->m_agent.hooked && Config::instance()->value("ai-notify").toBool()) return; // we tell that ourselves
+        if (!self(u)->config()->value("desktop-notifications").toBool()) return;
+        if (self(u)->m_agent.hooked && self(u)->config()->value("ai-notify").toBool()) return; // we tell that ourselves
         const QString title = QString::fromUtf8(bytes(n->title)), body = QString::fromUtf8(bytes(n->body));
         QMetaObject::invokeMethod(self(u), [t = self(u), title, body] { emit t->notification(title, body); }, Qt::QueuedConnection);
     });
@@ -98,10 +111,10 @@ void TerminalView::installCallbacks()
                                                                            : qBound(0, int(r->progress), 100);
         QMetaObject::invokeMethod(t, &TerminalView::progressChanged, Qt::QueuedConnection);
     });
-    set(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, +[](GhosttyTerminal, void *, const GhosttyClipboardWrite *w) {
+    set(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, +[](GhosttyTerminal, void *u, const GhosttyClipboardWrite *w) {
         auto reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
         reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED;
-        if (Config::instance()->value("clipboard-write").toBool()) {
+        if (self(u)->config()->value("clipboard-write").toBool()) {
             reply.result = GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED;
             for (size_t i = 0; i < w->contents_len; ++i) {
                 if (!bytes(w->contents[i].mime).startsWith("text/plain")) continue;
@@ -123,7 +136,7 @@ static QString findProgram(const QString &name)
 
 void TerminalView::start()
 {
-    auto *cfg = Config::instance();
+    auto *cfg = config();
     QString command = m_command.isEmpty() ? cfg->value("command").toString() : m_command;
     const bool custom = !command.isEmpty();
     QStringList args = custom ? QProcess::splitCommand(command) : QStringList{Platform::loginShell()};
@@ -147,6 +160,10 @@ void TerminalView::start()
     for (const QString &e : cfg->list("env")) env.insert(e.section('=', 0, 0).trimmed(), e.section('=', 1).trimmed());
 
     const QString shell = QFileInfo(args.value(0)).fileName();
+    // Without a shell the program of this pane is all there will ever be in it.
+    static const QStringList shells = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "elvish", "tcsh", "csh", "xonsh"};
+    m_direct = custom && (!shells.contains(shell) || args.contains("-c"));
+    env["AXETERM_SSH_WRAP"] = cfg->value("ssh-integration").toBool() ? "1" : "0";
     if (cfg->value("shell-integration").toBool()) Platform::injectShellIntegration(shell, args, env);
 
     for (const QString &a : std::as_const(args)) o.argv.push_back(a.toStdString());
@@ -204,7 +221,7 @@ void TerminalView::readPty()
     if (m_metaDirty) updateMeta();
     else if (!m_agent.name.isEmpty()) watchAgent();
     if (!m_metaTimer.isActive()) m_metaTimer.start();
-    if (Config::instance()->value("scroll-on-output").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
+    if (config()->value("scroll-on-output").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
     damage();
 }
 
@@ -311,7 +328,7 @@ void TerminalView::vt(const char *data, size_t len)
 {
     const auto *p = reinterpret_cast<const uint8_t *>(data);
     if (m_log.isOpen()) m_log.write(data, qint64(len));
-    if (!Config::instance()->triggers().isEmpty()) watchOutput(data, len);
+    if (!config()->triggers().isEmpty()) watchOutput(data, len);
     // Prompt marks have to be handled with the cursor exactly where the shell
     // put it, so only chunks that contain one are fed step by step.
     if (!QByteArrayView(data, qsizetype(len)).contains("\x1b]133;") && m_prompts.isEmpty()) {
@@ -344,7 +361,7 @@ void TerminalView::watchOutput(const char *data, size_t len)
     for (qsizetype nl; (nl = m_line.indexOf('\n', from)) >= 0; from = nl + 1) {
         if (nl - from > 4096) continue; // no message for a person is this long
         QString line;
-        for (const Trigger &t : Config::instance()->triggers()) {
+        for (const Trigger &t : config()->triggers()) {
             if (t.kind == "highlight") continue;
             if (line.isNull()) line = QString::fromUtf8(m_line.constData() + from, nl - from).remove(codes).trimmed();
             if (line.isEmpty() || !t.pattern.match(line).hasMatch()) continue;
@@ -381,7 +398,7 @@ QString TerminalView::toggleLog()
         emit flagsChanged();
         return {};
     }
-    const QString dir = Config::instance()->value("log-directory").toString();
+    const QString dir = config()->value("log-directory").toString();
     return openLog(dir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/axeTerm logs" : dir);
 }
 
@@ -419,6 +436,7 @@ QVariantMap TerminalView::inspect() const
 
 QString TerminalView::folder() const
 {
+    if (!m_sshHost.isEmpty()) return m_sshHost.section('@', -1) + (m_remoteDir.isEmpty() ? QString() : ':' + QFileInfo(m_remoteDir).fileName());
     if (m_cwd == QDir::homePath()) return QStringLiteral("~");
     const QString name = QFileInfo(m_cwd).fileName();
     return name.isEmpty() ? m_cwd : name;
@@ -493,7 +511,7 @@ void TerminalView::childExited(int code)
         damage();
         return;
     }
-    if (Config::instance()->value("wait-after-command").toBool()) {
+    if (config()->value("wait-after-command").toBool()) {
         const QByteArray msg = "\r\n\x1b[0;2m[finished with code " + QByteArray::number(code) + " - press any key to close]\x1b[0m";
         vt(msg.constData(), size_t(msg.size()));
         m_waitKey = true;
@@ -551,7 +569,11 @@ void TerminalView::updateMeta()
         const QUrl url(raw);
         QString dir = raw.startsWith('/') ? raw : QString();
         const QString host = url.host();
-        if (!url.scheme().isEmpty() && (host.isEmpty() || host == "localhost" || host.compare(QSysInfo::machineHostName(), Qt::CaseInsensitive) == 0))
+        if (!m_sshHost.isEmpty()) { // whatever the server is called: it is not this computer
+            const QString there = url.scheme().isEmpty() ? dir : url.path(QUrl::FullyDecoded);
+            dir.clear();
+            if (m_pwdFresh && !there.isEmpty() && there != m_remoteDir) { m_remoteDir = there; emit cwdChanged(); }
+        } else if (!url.scheme().isEmpty() && (host.isEmpty() || host == "localhost" || host.compare(QSysInfo::machineHostName(), Qt::CaseInsensitive) == 0))
             dir = url.path(QUrl::FullyDecoded);
         if (!dir.isEmpty() && dir != m_cwd) {
             m_cwd = dir;
@@ -560,6 +582,59 @@ void TerminalView::updateMeta()
     }
     watchAgent();
     if (title() != oldTitle) emit titleChanged();
+}
+
+// ---- servers -----------------------------------------------------------------------
+
+void TerminalView::setSsh(const QString &host, const QStringList &args)
+{
+    if (host == m_sshHost && args == m_sshArgs) return;
+    m_sshHost = host;
+    m_sshArgs = args;
+    m_remoteDir.clear();
+    m_pwdFresh = false; // the last folder known is still one of the other side
+    emit sshChanged();
+    emit cwdChanged();
+}
+
+QString TerminalView::sshCommand() const
+{
+    if (m_sshHost.isEmpty()) return {};
+    QStringList l{QCoreApplication::applicationDirPath() + "/axectl", "ssh"};
+    if (!m_remoteDir.isEmpty()) l << "--axe-dir" << m_remoteDir;
+    l << m_sshArgs;
+    for (QString &a : l) a = '"' + a.replace('"', "\"\"\"") + '"'; // undone by QProcess::splitCommand
+    return l.join(' ');
+}
+
+void TerminalView::upload(const QStringList &files)
+{
+    if (m_sshHost.isEmpty() || files.isEmpty()) return;
+    // scp spells two of ssh's options differently, and cannot ask for a password here.
+    QStringList args{"-r", "-o", "BatchMode=yes"};
+    const QString run = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    if (!run.isEmpty()) args << "-o" << "ControlPath=" + run + "/axeterm-ssh-%C";
+    for (qsizetype i = 0; i + 1 < m_sshArgs.size(); ++i) {
+        const QString a = m_sshArgs[i];
+        if (a.size() < 2 || !QStringLiteral("FiJlop").contains(a[1]) || !a.startsWith('-')) continue;
+        const QString value = a.size() > 2 ? a.mid(2) : m_sshArgs[++i];
+        if (a[1] == 'l') args << "-o" << "User=" + value;
+        else if (a[1] == 'p') args << "-o" << "Port=" + value;
+        else args << a.left(2) << value;
+    }
+    args << "--" << files;
+    args << m_sshHost + ':' + (m_remoteDir.isEmpty() ? QString() : m_remoteDir + '/');
+    auto *p = new QProcess(this);
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    p->setStandardInputFile(QProcess::nullDevice());
+    const QString what = files.size() == 1 ? QFileInfo(files[0]).fileName() : tr("%1 files").arg(files.size());
+    emit said(tr("Uploading %1").arg(what));
+    connect(p, &QProcess::finished, this, [this, p, what](int code) {
+        emit said(code == 0 ? tr("Uploaded %1 to %2").arg(what, m_sshHost) : tr("The upload failed: %1").arg(QString::fromUtf8(p->readAll()).simplified().right(160)));
+        p->deleteLater();
+    });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { emit said(tr("scp is not installed")); p->deleteLater(); } });
+    p->start("scp", args);
 }
 
 // ---- agents ------------------------------------------------------------------------
@@ -613,13 +688,13 @@ void TerminalView::watchAgent()
 {
     Agent a = m_agent;
     const QString known = m_process.section('/', -1);
-    const bool agent = !known.isEmpty() && Config::instance()->value("ai-agents").toString().split(' ', Qt::SkipEmptyParts).contains(known);
+    const bool agent = !known.isEmpty() && config()->value("ai-agents").toString().split(' ', Qt::SkipEmptyParts).contains(known);
     if (a.name.isEmpty()) {
         if (!agent) return;
         a.name = known;
         a.to("idle");
         a.unseen = false;
-    } else if (!agent && busyProcess().isEmpty()) { // back at the shell, however it ended
+    } else if (!agent && !m_direct && busyProcess().isEmpty()) { // back at the shell, however it ended
         changeAgent(Agent());
         return;
     }

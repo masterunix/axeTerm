@@ -13,15 +13,15 @@ Rectangle {
     property var turns: []        // { mine, text, note, sent }
     property string answer: ""    // still arriving
     property string trouble: ""
-    readonly property color ink: Config.foreground
+    readonly property color ink: panel.win.cfg.foreground
     readonly property bool chosen: Config.opts.aiCommand !== ""
     width: Math.min(480, parent.width - 40); height: parent.height
     property real shown: open ? 1 : 0
     Behavior on shown { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
     x: parent.width - width * shown
     visible: shown > 0
-    color: Config.background
-    Rectangle { width: 1; height: parent.height; color: Qt.tint(Config.background, Qt.alpha(panel.ink, 0.5)) }
+    color: panel.win.cfg.background
+    Rectangle { width: 1; height: parent.height; color: Qt.tint(panel.win.cfg.background, Qt.alpha(panel.ink, 0.5)) }
     MouseArea { anchors.fill: parent; onWheel: {} }
 
     readonly property string manner: "You help somebody who works in a terminal. Text between <terminal> tags is a copy of what their terminal shows. "
@@ -103,7 +103,7 @@ Rectangle {
         return ""
     }
 
-    component Words: Text { color: panel.ink; textFormat: Text.PlainText; wrapMode: Text.Wrap; font { family: Config.opts.fontFamily; pixelSize: 13 } }
+    component Words: Text { color: panel.ink; textFormat: Text.PlainText; wrapMode: Text.Wrap; font { family: panel.win.cfg.opts.fontFamily; pixelSize: 13 } }
     component Push: Rectangle {
         id: push
         property alias text: pushText.text
@@ -111,7 +111,7 @@ Rectangle {
         width: pushText.implicitWidth + 16; height: 24
         color: pushArea.containsMouse ? panel.ink : "transparent"
         border.color: Qt.alpha(panel.ink, 0.5)
-        Words { id: pushText; anchors.centerIn: parent; color: pushArea.containsMouse ? Config.background : panel.ink; font.pixelSize: 12 }
+        Words { id: pushText; anchors.centerIn: parent; color: pushArea.containsMouse ? panel.win.cfg.background : panel.ink; font.pixelSize: 12 }
         MouseArea { id: pushArea; anchors.fill: parent; hoverEnabled: true; onClicked: push.clicked() }
     }
     component Turn: Column {
@@ -197,7 +197,7 @@ Rectangle {
                 }
                 Words { width: parent.width; opacity: 0.55; font.pixelSize: 11; text: "Any other goes too: put a command that reads the question from its standard input into ai-command, like \"ollama run llama3.2\"." }
             }
-            Words { visible: panel.trouble !== ""; width: parent.width; color: Config.ink(1); text: panel.trouble }
+            Words { visible: panel.trouble !== ""; width: parent.width; color: panel.win.cfg.ink(1); text: panel.trouble }
         }
     }
     Rectangle {
@@ -211,12 +211,12 @@ Rectangle {
             anchors { fill: parent; margins: 10 }
             clip: true
             color: panel.ink
-            selectionColor: Config.accent
-            selectedTextColor: Config.background
+            selectionColor: panel.win.cfg.accent
+            selectedTextColor: panel.win.cfg.background
             selectByMouse: true
             wrapMode: TextEdit.Wrap
             textFormat: TextEdit.PlainText
-            font { family: Config.opts.fontFamily; pixelSize: 13 }
+            font { family: panel.win.cfg.opts.fontFamily; pixelSize: 13 }
             Keys.onPressed: e => {
                 if (e.key === Qt.Key_Escape) { ai.busy ? ai.stop() : panel.hide(); e.accepted = true }
                 else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {

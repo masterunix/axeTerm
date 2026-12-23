@@ -133,10 +133,10 @@ bool App::eventFilter(QObject *o, QEvent *e)
     if (terminal && !held.contains(k->key())) {
         const bool begun = !m_typed.isEmpty();
         bool pending = false;
-        spec = Config::instance()->sequenceFor(m_typed, k, &pending);
+        spec = terminal->config()->sequenceFor(m_typed, k, &pending);
         if (pending || (begun && spec.isEmpty())) return true; // wait for the rest, or give up on it
     }
-    if (spec.isEmpty()) spec = Config::instance()->actionFor(k);
+    if (spec.isEmpty()) spec = (terminal ? terminal->config() : Config::instance())->actionFor(k);
     if (spec.isEmpty()) return false;
     // "performable:copy" leaves the key to the program when there is nothing to copy.
     if (spec.startsWith("performable:")) {
@@ -343,6 +343,45 @@ void App::restoreOrOpen(const QString &dir, const QString &command)
 
 void App::openConfig() { QDesktopServices::openUrl(QUrl::fromLocalFile(Config::instance()->path())); }
 void App::openFolder(const QString &path) { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); }
+static void readHosts(const QString &file, int depth, QStringList &out)
+{
+    QFile f(file);
+    if (depth > 8 || !f.open(QIODevice::ReadOnly)) return;
+    static const QRegularExpression words("[\\s=]+");
+    while (!f.atEnd()) {
+        QStringList w = QString::fromUtf8(f.readLine()).trimmed().split(words, Qt::SkipEmptyParts);
+        if (w.size() < 2) continue;
+        const QString key = w.takeFirst().toLower();
+        if (key == "host") {
+            for (const QString &h : std::as_const(w)) {
+                if (h.startsWith('#')) break;
+                if (!h.contains('*') && !h.contains('?') && !h.startsWith('!') && !out.contains(h)) out << h;
+            }
+        } else if (key == "include") {
+            for (QString p : std::as_const(w)) {
+                p.remove('"');
+                if (p.startsWith("~/")) p.replace(0, 1, QDir::homePath());
+                else if (!p.startsWith('/')) p = QDir::homePath() + "/.ssh/" + p;
+                const QFileInfo i(p);
+                for (const QFileInfo &one : i.dir().entryInfoList({i.fileName()}, QDir::Files, QDir::Name)) readHosts(one.filePath(), depth + 1, out);
+            }
+        }
+    }
+}
+
+QStringList App::sshHosts() const
+{
+    QStringList l;
+    readHosts(QDir::homePath() + "/.ssh/config", 0, l);
+    return l;
+}
+
+QString App::sshCommand(const QString &host) const
+{
+    if (host.isEmpty() || host.startsWith('-')) return {};
+    return '"' + QCoreApplication::applicationDirPath() + "/axectl\" ssh \"" + QString(host).remove('"') + '"';
+}
+
 void App::copyText(const QString &text) { QGuiApplication::clipboard()->setText(text); }
 
 void App::playBell(const QString &sound)

@@ -150,6 +150,9 @@ const QList<Def> &defs()
         {"ai-status", true},
         {"ai-notify", true},
         {"api", false},                   // scripts may read and control panes
+        {"default-profile", QString()},
+        {"ssh-integration", true},
+        {"ssh-splits", true},             // splits and tabs open on the same server
         {"term", QStringLiteral("xterm-256color")},  // known to every host you may ssh into
         {"wait-after-command", false},
         {"enquiry-response", QString()},
@@ -510,7 +513,7 @@ void Config::buildColors()
         }
     }
     m_literal.clear();
-    for (const auto *lines : {&m_lookLines, &m_themeLines})
+    for (const auto *lines : {&m_lookLines, &m_inherited, &m_themeLines})
         for (const auto &l : *lines) {
             if (!applyThemeLine(m_theme, l.first, l.second)) {
                 m_errors << tr("\"%1\" is not a valid value for %2").arg(l.second, l.first);
@@ -537,15 +540,32 @@ void Config::buildColors()
 
 Config *Config::instance() { return g_instance; }
 
-Config::Config(const QString &path, QObject *parent)
-    : QObject(parent), m_path(path),
+// A property map needs its owner, and each kind of Config has the same.
+static QQmlPropertyMap *newOptions(QObject *owner)
+{
 #if QT_VERSION >= QT_VERSION_CHECK(6, 11, 0)
-      m_opts(QQmlPropertyMap::create(this))
+    return QQmlPropertyMap::create(owner);
 #else
-      m_opts(new QQmlPropertyMap(this))
+    return new QQmlPropertyMap(owner);
 #endif
+}
+
+Config::Config(const QString &path, QObject *parent) : QObject(parent), m_path(path), m_opts(newOptions(this))
 {
     g_instance = this;
+    ensureFile();
+    init();
+}
+
+Config::Config(const QString &path, Config *base)
+    : QObject(base), m_path(path), m_name(QFileInfo(path).completeBaseName()), m_base(base), m_opts(newOptions(this))
+{
+    init();
+    connect(base, &Config::changed, this, [this] { flush(); load(); });
+}
+
+void Config::init()
+{
     for (const Def &d : defs()) m_opts->insert(camel(d.key), d.value);
     m_reloadTimer.setSingleShot(true);
     m_reloadTimer.setInterval(60);
@@ -568,9 +588,58 @@ Config::Config(const QString &path, QObject *parent)
         m_errors.clear();
         load();
     });
-    ensureFile();
     m_watcher.addPath(QFileInfo(m_path).absolutePath());
     load();
+}
+
+QString Config::profileFile(const QString &name)
+{
+    if (name.isEmpty() || name.contains('/') || name.startsWith('.')) return {};
+    return QFileInfo(g_instance->m_path).absolutePath() + "/profiles/" + name + ".conf";
+}
+
+QStringList Config::profiles() const
+{
+    QStringList l;
+    for (const QFileInfo &i : QDir(QFileInfo(g_instance->m_path).absolutePath() + "/profiles").entryInfoList({"*.conf"}, QDir::Files, QDir::Name)) l << i.completeBaseName();
+    return l;
+}
+
+Config *Config::profile(const QString &name)
+{
+    if (m_base) return m_base->profile(name);
+    if (Config *c = m_profiles.value(name)) return c;
+    const QString file = profileFile(name);
+    if (file.isEmpty() || !QFileInfo(file).isFile()) return this;
+    return m_profiles[name] = new Config(file, this);
+}
+
+static QString slug(const QString &title);
+QString Config::createProfile(const QString &title)
+{
+    const QString name = slug(title), file = profileFile(name);
+    if (file.isEmpty()) return {};
+    if (QFile::exists(file)) return name;
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    QFile f(file);
+    if (!f.open(QIODevice::WriteOnly)) return {};
+    f.write("# Profile. Everything that is not here is as in the main configuration.\n");
+    f.close();
+    emit g_instance->profilesChanged();
+    return name;
+}
+
+bool Config::deleteProfile(const QString &name)
+{
+    const QString file = profileFile(name);
+    if (file.isEmpty() || !QFile::moveToTrash(file)) return false;
+    if (Config *c = g_instance->m_profiles.take(name)) {
+        c->disconnect();
+        c->m_pending.clear();
+        emit g_instance->profilesChanged(); // whoever uses it lets go of it now
+        c->deleteLater();
+    } else emit g_instance->profilesChanged();
+    return true;
 }
 
 void Config::ensureFile()
@@ -889,15 +958,15 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
             const QString test = words.isEmpty() ? QString() : words.takeFirst();
             Rule r{test.section(':', 0, 0), QRegularExpression(QRegularExpression::wildcardToRegularExpression(
                        test.section(':', 1).replace(QRegularExpression("^~(?=/|$)"), QDir::homePath()), QRegularExpression::NonPathWildcardConversion)), {}};
-            bool ok = QStringList{"folder", "process", "title"}.contains(r.what) && !words.isEmpty();
+            bool ok = QStringList{"folder", "process", "title", "host"}.contains(r.what) && !words.isEmpty();
             for (const QString &w : std::as_const(words)) {
                 const QString k = w.section('=', 0, 0), v = w.section('=', 1);
                 if (k == "tab-color" || k == "tint") ok &= parseColor(v).isValid();
-                else ok &= (k == "badge" || k == "title") && w.contains('=');
+                else ok &= (k == "badge" || k == "title" || k == "profile") && w.contains('=');
                 r.then.insert(k == "tab-color" ? "tabColor" : k, v);
             }
             if (ok) m_rules.append(r);
-            else m_errors << in + tr("line %1: a rule is folder:, process: or title:, then tab-color=, tint=, badge= or title=").arg(n);
+            else m_errors << in + tr("line %1: a rule is folder:, process:, title: or host:, then tab-color=, tint=, badge=, title= or profile=").arg(n);
         }
         else if (lists.contains(key)) {
             if (val.indexOf('=') > 0) m_lists[key] << val;
@@ -936,7 +1005,14 @@ void Config::load()
     m_sequences.clear();
     m_triggers.clear();
     m_rules.clear();
-    for (const QString &b : defaultBindings()) bind(b);
+    if (!m_base) for (const QString &b : defaultBindings()) bind(b);
+    else {
+        m_bindings = m_base->m_bindings;
+        m_sequences = m_base->m_sequences;
+        m_triggers = m_base->m_triggers;
+        m_rules = m_base->m_rules;
+        m_lists = m_base->m_lists;
+    }
 
     QHash<QString, QVariant> kinds;
     for (const Def &d : defs()) kinds.insert(d.key, d.value);
@@ -948,8 +1024,19 @@ void Config::load()
 
     // Defaults, then the preset, then whatever the file says explicitly.
     m_values = kinds;
-    const QString look = user.value("look", kinds["look"]).toString();
     m_user = user;
+    if (m_base) {
+        QHash<QString, QVariant> all = m_base->effective();
+        auto lines = m_base->m_themeLines;
+        if (user.contains("look")) { // another look is another look, not the old one's colors
+            for (const QString &k : lookKeys()) all.remove(k);
+            lines.clear();
+        }
+        all.insert(user);
+        user = all;
+        m_inherited = lines;
+    }
+    const QString look = user.value("look", kinds["look"]).toString();
     if (const Look *l = this->look(look)) {
         m_lookLines = l->colors;
         const bool ownColors = !user.contains("theme") || user["theme"].toString() == "auto";
@@ -1079,7 +1166,7 @@ const Look *Config::look(const QString &name) const
     return nullptr;
 }
 
-QString Config::looksDir() const { return QFileInfo(m_path).absolutePath() + "/looks"; }
+QString Config::looksDir() const { return QFileInfo(g_instance->m_path).absolutePath() + "/looks"; }
 
 void Config::loadLooks()
 {
@@ -1140,7 +1227,7 @@ QString Config::saveLook(const QString &wanted)
 {
     const QString title = wanted.simplified(), name = slug(title);
     if (name.isEmpty()) return {};
-    if (!writeLook(looksDir() + '/' + name + ".look", title, m_values, m_lookLines + m_themeLines)) return {};
+    if (!writeLook(looksDir() + '/' + name + ".look", title, m_values, m_lookLines + m_inherited + m_themeLines)) return {};
     load();
     applyLook(name);
     return name;
@@ -1412,7 +1499,7 @@ QColor Config::colorOption(const QString &key) const
 {
     if (kThemeKeys.contains(key)) {
         QString v;
-        for (const auto *lines : {&m_lookLines, &m_themeLines})
+        for (const auto *lines : {&m_lookLines, &m_inherited, &m_themeLines})
             for (const auto &l : *lines)
                 if (l.first == key) v = l.second;
         return v.isEmpty() ? QColor() : parseColor(v);
@@ -1421,11 +1508,11 @@ QColor Config::colorOption(const QString &key) const
     return v.isEmpty() ? QColor() : parseColor(v);
 }
 
-QVariantMap Config::rulesFor(const QString &folder, const QString &process, const QString &title) const
+QVariantMap Config::rulesFor(const QString &folder, const QString &process, const QString &title, const QString &host) const
 {
     QVariantMap m;
     for (const Rule &r : m_rules)
-        if (r.pattern.match(r.what == "folder" ? folder : r.what == "process" ? process : title).hasMatch()) m.insert(r.then);
+        if (r.pattern.match(r.what == "folder" ? folder : r.what == "process" ? process : r.what == "host" ? host : title).hasMatch()) m.insert(r.then);
     return m;
 }
 

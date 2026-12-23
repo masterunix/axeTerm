@@ -30,6 +30,8 @@ Item {
         for (const t of ["auto"].concat(Config.themes())) l.push({ title: "Colors: " + t, action: "set:theme=" + t, hint: "" })
         for (const p of Config.entries("profile")) l.push({ title: "Open: " + p.name, action: "run:" + p.value, hint: "" })
         for (const p of Config.entries("snippet")) l.push({ title: "Snippet: " + p.name, action: "text:" + p.value, hint: "" })
+        for (const p of Config.profiles()) l.push({ title: "Profile: " + p, action: "profile:" + p, hint: "new tab" }, { title: "Use profile here: " + p, action: "set_profile:" + p, hint: "" })
+        for (const h of App.sshHosts()) l.push({ title: "SSH: " + h, action: "ssh:" + h, hint: "" })
         for (const c of Api.commands) l.push({ title: c.title, action: "plugin:" + c.plugin + ":" + c.id, hint: c.plugin })
         return l
     }
@@ -69,31 +71,31 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: Math.min(80, parent.height * 0.1)
         radius: 12
-        color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.07))
-        border.color: Qt.alpha(Config.foreground, 0.22)
+        color: Qt.tint(win.cfg.background, Qt.alpha(win.cfg.foreground, 0.07))
+        border.color: Qt.alpha(win.cfg.foreground, 0.22)
         MouseArea { anchors.fill: parent }
 
         TextInput {
             id: input
             x: 20; y: 18; width: parent.width - 40
-            color: Config.foreground
-            selectionColor: Config.accent
-            font { family: Config.opts.fontFamily; pixelSize: 15 }
+            color: win.cfg.foreground
+            selectionColor: win.cfg.accent
+            font { family: win.cfg.opts.fontFamily; pixelSize: 15 }
             onTextEdited: palette.filter()
             Keys.onEscapePressed: palette.hide()
             Keys.onReturnPressed: palette.run(list.currentIndex)
             Keys.onUpPressed: list.decrementCurrentIndex()
             Keys.onDownPressed: list.incrementCurrentIndex()
-            Text { visible: !input.text; text: palette.prompt; color: Config.foreground; opacity: 0.4; font: input.font }
+            Text { visible: !input.text; text: palette.prompt; color: win.cfg.foreground; opacity: 0.4; font: input.font }
         }
-        Rectangle { x: 1; y: 52; width: parent.width - 2; height: 1; color: Qt.alpha(Config.foreground, 0.14) }
+        Rectangle { x: 1; y: 52; width: parent.width - 2; height: 1; color: Qt.alpha(win.cfg.foreground, 0.14) }
         ListView {
             id: list
             anchors { fill: parent; topMargin: 57; margins: 6 }
             clip: true
             model: palette.hits
             highlightMoveDuration: 0
-            highlight: Rectangle { radius: 7; color: Qt.alpha(Config.accent, 0.2) }
+            highlight: Rectangle { radius: 7; color: Qt.alpha(win.cfg.accent, 0.2) }
             delegate: Item {
                 id: entry
                 required property var modelData
@@ -105,15 +107,15 @@ Item {
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                     text: entry.modelData.title
-                    color: Config.foreground
-                    font { family: Config.opts.fontFamily; pixelSize: 13 }
+                    color: win.cfg.foreground
+                    font { family: win.cfg.opts.fontFamily; pixelSize: 13 }
                 }
                 Text {
                     anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
                     text: entry.modelData.hint
-                    color: Config.foreground
+                    color: win.cfg.foreground
                     opacity: 0.5
-                    font { family: Config.opts.fontFamily; pixelSize: 12 }
+                    font { family: win.cfg.opts.fontFamily; pixelSize: 12 }
                 }
                 MouseArea {
                     anchors.fill: parent

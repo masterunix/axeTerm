@@ -144,7 +144,7 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
     QString text = e->text();
     const bool alt = mods & GHOSTTY_MODS_ALT;
     const bool control = !text.isEmpty() && (text.at(0) < QChar(0x20) || text.at(0) == QChar(0x7f));
-    if (control || (kMac && alt && Config::instance()->value("option-as-alt").toBool())) {
+    if (control || (kMac && alt && config()->value("option-as-alt").toBool())) {
         text = base ? QString(QChar(ushort(base))) : QString();
         if (mods & GHOSTTY_MODS_SHIFT) text = text.toUpper();
         if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Tab || e->key() == Qt::Key_Backtab
@@ -187,7 +187,7 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
         return;
     }
     if (action != GHOSTTY_KEY_ACTION_RELEASE && !modifier) {
-        const auto *cfg = Config::instance();
+        const auto *cfg = config();
         if (m_hasSelection && cfg->value("selection-clear-on-typing").toBool()) setSelection(nullptr);
         if (cfg->value("scroll-on-keystroke").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
         m_blinkOn = true;
@@ -255,10 +255,10 @@ bool TerminalView::mouseTracked(Qt::KeyboardModifiers mods) const
 {
     if (mods & Qt::ShiftModifier) { // shift means "select", unless a program may ask for it
         bool wants = false;
-        if (!Config::instance()->value("mouse-shift-capture").toBool()
+        if (!config()->value("mouse-shift-capture").toBool()
             || ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE, &wants) != GHOSTTY_SUCCESS || !wants) return false;
     }
-    if (!m_mouseReporting || m_readOnly || !Config::instance()->value("mouse-reporting").toBool()) return false;
+    if (!m_mouseReporting || m_readOnly || !config()->value("mouse-reporting").toBool()) return false;
     bool on = false;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &on);
     return on;
@@ -311,7 +311,7 @@ bool TerminalView::gestureEvent(GhosttySelectionGestureEventType type, QPointF p
     ghostty_selection_gesture_event_set(ev, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_POSITION, &p);
     if (type == GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS) {
         // GHOSTTY copies these; an empty list would mean "nothing ends a word".
-        if (const QString stops = Config::instance()->value("selection-word-chars").toString(); !stops.isEmpty()) {
+        if (const QString stops = config()->value("selection-word-chars").toString(); !stops.isEmpty()) {
             QList<uint> cps = QString(stops).replace("\\t", "\t").toUcs4();
             cps << 0;
             const GhosttyCodepoints c{reinterpret_cast<const uint32_t *>(cps.constData()), size_t(cps.size())};
@@ -319,7 +319,7 @@ bool TerminalView::gestureEvent(GhosttySelectionGestureEventType type, QPointF p
                 ghostty_selection_gesture_event_set(m_gestureEv[kind], GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS, &c);
         }
         const uint64_t now = uint64_t(m_age.nsecsElapsed());
-        const uint64_t gap = uint64_t(Config::instance()->value("click-repeat-interval").toInt() > 0 ? Config::instance()->value("click-repeat-interval").toInt() : QGuiApplication::styleHints()->mouseDoubleClickInterval()) * 1'000'000;
+        const uint64_t gap = uint64_t(config()->value("click-repeat-interval").toInt() > 0 ? config()->value("click-repeat-interval").toInt() : QGuiApplication::styleHints()->mouseDoubleClickInterval()) * 1'000'000;
         const double dist = m_font->cellWidth();
         ghostty_selection_gesture_event_set(ev, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_TIME_NS, &now);
         ghostty_selection_gesture_event_set(ev, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REPEAT_INTERVAL_NS, &gap);
@@ -365,11 +365,11 @@ void TerminalView::mousePressEvent(QMouseEvent *e)
         m_pressCell = e->modifiers() || e->type() == QEvent::MouseButtonDblClick || m_hasSelection ? QPoint(-1, -1) : cellAt(e->position());
         gestureEvent(GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, e->position(), e->modifiers());
     } else if (e->button() == Qt::MiddleButton) {
-        const QString what = Config::instance()->value("middle-click").toString();
+        const QString what = config()->value("middle-click").toString();
         if (what == "selection") pasteSelection();
         else if (what == "clipboard") paste();
     } else if (e->button() == Qt::RightButton) {
-        const QString what = Config::instance()->value("right-click").toString();
+        const QString what = config()->value("right-click").toString();
         const bool take = what == "copy" || (what == "copy-or-paste" && m_hasSelection);
         if (what == "menu") emit contextMenuRequested(e->position().x(), e->position().y());
         else if (take) { copy(); if (what == "copy-or-paste") setSelection(nullptr); }
@@ -401,7 +401,7 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *e)
             const QString t = selectionText(nullptr);
             auto *cb = QGuiApplication::clipboard();
             if (cb->supportsSelection()) cb->setText(t, QClipboard::Selection);
-            if (Config::instance()->value("copy-on-select").toBool()) put(t);
+            if (config()->value("copy-on-select").toBool()) put(t);
         } else if (m_pressCell.x() >= 0 && m_pressCell == cellAt(e->position())) {
             moveCursorTo(m_pressCell);
         }
@@ -414,7 +414,7 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *e)
 // Clicking into the command line moves the cursor there, by arrow keys.
 void TerminalView::moveCursorTo(QPoint to)
 {
-    if (!Config::instance()->value("cursor-click-to-move").toBool() || !m_cursor.viewport_has_value || m_commandRunning) return;
+    if (!config()->value("cursor-click-to-move").toBool() || !m_cursor.viewport_has_value || m_commandRunning) return;
     bool prompt = false;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_AT_PROMPT, &prompt);
     if (!prompt) return;
@@ -461,7 +461,7 @@ void TerminalView::openLink(const QString &link)
     const QString file = url.isLocalFile() ? url.toLocalFile() : QString();
     if (file.isEmpty() || QFileInfo(file).isDir()) { QDesktopServices::openUrl(url); return; }
     // Files go to the chosen editor, or are shown in their folder; never run.
-    QStringList args = QProcess::splitCommand(Config::instance()->value("open-with").toString());
+    QStringList args = QProcess::splitCommand(config()->value("open-with").toString());
     if (args.isEmpty()) { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath())); return; }
     if (args.filter("{file}").isEmpty()) args << "{file}";
     const QString line = url.fragment().startsWith('L') ? url.fragment().mid(1) : QStringLiteral("1");
@@ -492,13 +492,13 @@ void TerminalView::hoverLeaveEvent(QHoverEvent *)
 void TerminalView::wheelEvent(QWheelEvent *e)
 {
     e->accept();
-    if ((e->modifiers() & Qt::ControlModifier) && Config::instance()->value("wheel-zoom").toBool()) {
+    if ((e->modifiers() & Qt::ControlModifier) && config()->value("wheel-zoom").toBool()) {
         m_wheel += e->angleDelta().y() / 120.0;
         if (std::abs(m_wheel) >= 1) { zoomFont(m_wheel > 0 ? 1 : -1); m_wheel = 0; }
         return;
     }
     const double lines = e->pixelDelta().isNull()
-        ? e->angleDelta().y() / 120.0 * Config::instance()->value("scroll-multiplier").toDouble()
+        ? e->angleDelta().y() / 120.0 * config()->value("scroll-multiplier").toDouble()
         : e->pixelDelta().y() * m_dpr / m_font->cellHeight();
     if ((lines > 0) != (m_wheel > 0)) m_wheel = 0;
     m_wheel += lines;
@@ -529,6 +529,13 @@ void TerminalView::dragEnterEvent(QDragEnterEvent *e)
 
 void TerminalView::dropEvent(QDropEvent *e)
 {
+    QStringList local;
+    for (const QUrl &u : e->mimeData()->urls()) if (u.isLocalFile()) local << u.toLocalFile();
+    if (!m_sshHost.isEmpty() && !local.isEmpty()) { // the path means nothing over there
+        emit uploadAsked(local);
+        e->acceptProposedAction();
+        return;
+    }
     QStringList parts;
     for (const QUrl &u : e->mimeData()->urls()) {
         if (!u.isLocalFile()) { parts << u.toString(); continue; }
@@ -559,7 +566,7 @@ QString TerminalView::selectionText(const GhosttySelection *s) const
     GhosttyFormatter f = nullptr;
     if (ghostty_formatter_terminal_new(nullptr, &f, m_term) != GHOSTTY_SUCCESS) return {};
     const GhosttyFormatterFormat plain = GHOSTTY_FORMATTER_FORMAT_PLAIN;
-    const bool yes = true, trim = Config::instance()->value("copy-trim").toBool();
+    const bool yes = true, trim = config()->value("copy-trim").toBool();
     ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EMIT, &plain);
     ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_UNWRAP, &yes);
     ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
@@ -579,7 +586,7 @@ void TerminalView::copy()
 {
     if (!m_hasSelection) return;
     put(selectionText(nullptr));
-    if (Config::instance()->value("selection-clear-on-copy").toBool()) setSelection(nullptr);
+    if (config()->value("selection-clear-on-copy").toBool()) setSelection(nullptr);
 }
 
 void TerminalView::put(const QString &text)
@@ -754,7 +761,7 @@ void TerminalView::pasteText(const QString &text, bool confirmed)
     if (m_readOnly) { emit inputBlocked(); return; }
     QByteArray in = text.toUtf8();
     const bool bracketed = mode(GHOSTTY_MODE_BRACKETED_PASTE);
-    if (!confirmed && !bracketed && Config::instance()->value("paste-protection").toBool()
+    if (!confirmed && !bracketed && config()->value("paste-protection").toBool()
         && !ghostty_paste_is_safe(in.constData(), size_t(in.size()))) {
         emit pasteNeedsConfirmation(text);
         return;
@@ -902,7 +909,7 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
         return QString::fromUtf8(uri);
     }
 
-    if (!Config::instance()->value("link-url").toBool()) return {};
+    if (!config()->value("link-url").toBool()) return {};
     // Plain text: join soft-wrapped rows, then look for something URL-shaped.
     auto wraps = [&](int y) {
         GhosttyGridRef r{};

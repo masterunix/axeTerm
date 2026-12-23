@@ -37,7 +37,7 @@ QJsonObject Api::describe(TerminalView *t) const
 {
     return {{"pane", t->paneId()}, {"title", t->title()}, {"folder", t->currentDirectory()}, {"process", t->process()},
             {"focused", t->hasActiveFocus()}, {"last_focus", t->lastFocus()}, {"columns", t->gridSize().width()}, {"rows", t->gridSize().height()},
-            {"running", t->running()}, {"agent", QJsonObject::fromVariantMap(t->agent())}};
+            {"running", t->running()}, {"host", t->sshHost()}, {"agent", QJsonObject::fromVariantMap(t->agent())}};
 }
 
 QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, const QString &plugin, QString *error)
@@ -47,7 +47,7 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
     const QString id = p.value("pane").toString(), text = p.value("text").toString();
     TerminalView *t = TerminalView::panes().value(id);
 
-    static const QStringList forPanes = {"hook", "status", "title", "badge", "tab_color", "notify"};
+    static const QStringList forPanes = {"hook", "status", "title", "badge", "tab_color", "notify", "ssh"};
     if (forPanes.contains(method)) {
         if (!t) return fail("no such pane");
         if (method == "hook") t->agentHook(p.value("agent").toString(), p.value("event").toObject());
@@ -56,6 +56,11 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
             const QString s = p.value("state").toString();
             if (!states.contains(s)) return fail("state is one of " + states.join(", "));
             t->agentStatus(p.value("agent").toString("agent").left(30), s, text.left(200), p.value("task").toString().left(80));
+        }
+        else if (method == "ssh") {
+            QStringList args;
+            for (const QJsonValue &a : p.value("args").toArray()) args << a.toString();
+            t->setSsh(p.value("host").toString(), args);
         }
         else if (method == "title") t->setProperty("givenTitle", text.simplified().left(200));
         else if (method == "badge") t->setProperty("givenBadge", text.simplified().left(100));

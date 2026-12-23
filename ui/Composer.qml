@@ -9,8 +9,8 @@ Rectangle {
     visible: open
     width: Math.min(760, parent.width - 40); height: Math.min(Math.max(120, edit.contentHeight + 62), parent.height * 0.6)
     anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 34 }
-    color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.07))
-    border.color: Qt.alpha(Config.foreground, 0.4)
+    color: Qt.tint(composer.win.cfg.background, Qt.alpha(composer.win.cfg.foreground, 0.07))
+    border.color: Qt.alpha(composer.win.cfg.foreground, 0.4)
     function show() { open = true; edit.forceActiveFocus() }
     function hide() { if (open) { open = false; win.refocus() } }
     function send() {
@@ -29,13 +29,13 @@ Rectangle {
             id: edit
             width: flick.width
             height: Math.max(flick.height, contentHeight)
-            color: Config.foreground
-            selectionColor: Config.accent
-            selectedTextColor: Config.background
+            color: composer.win.cfg.foreground
+            selectionColor: composer.win.cfg.accent
+            selectedTextColor: composer.win.cfg.background
             selectByMouse: true
             wrapMode: TextEdit.Wrap
             textFormat: TextEdit.PlainText
-            font { family: Config.opts.fontFamily; pixelSize: Math.max(12, Math.min(20, Config.fontPixels)) }
+            font { family: composer.win.cfg.opts.fontFamily; pixelSize: Math.max(12, Math.min(20, composer.win.cfg.fontPixels)) }
             onCursorRectangleChanged: flick.contentY = Math.max(0, Math.min(cursorRectangle.y, Math.max(flick.contentY, cursorRectangle.y + cursorRectangle.height - flick.height)))
             Keys.onPressed: e => {
                 if (e.key === Qt.Key_Escape) { composer.hide(); e.accepted = true }
@@ -46,7 +46,7 @@ Rectangle {
     Text {
         anchors { left: parent.left; bottom: parent.bottom; margins: 12 }
         text: "Ctrl+Enter sends it, Esc keeps it for later"
-        color: Config.foreground; opacity: 0.5
-        font { family: Config.opts.fontFamily; pixelSize: 11 }
+        color: composer.win.cfg.foreground; opacity: 0.5
+        font { family: composer.win.cfg.opts.fontFamily; pixelSize: 11 }
     }
 }

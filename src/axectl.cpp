@@ -9,7 +9,14 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <cerrno>
+#include <csignal>
+#include <ctime>
+#include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
+#include <vector>
+#include "remote.h" // kRemote: resources/remote.sh
 
 static std::string quote(const std::string &s)
 {
@@ -30,7 +37,8 @@ static int usage()
           "  axectl badge [text]        large faint text in the corner\n"
           "  axectl color [#rrggbb]     color of the tab\n"
           "  axectl notify title [body]\n"
-          "  axectl hook claude         for Claude Code: takes an event from the standard input\n\n"
+          "  axectl hook claude         for Claude Code: takes an event from the standard input\n"
+          "  axectl ssh ...             ssh with prompt marks, folders and reconnecting\n\n"
           "With \"api = true\" in the configuration:\n"
           "  axectl list                every pane, as JSON\n"
           "  axectl text [pane]         what is in a pane\n"
@@ -41,8 +49,137 @@ static int usage()
     return 2;
 }
 
+// Sends one request; hooks and ssh do not care about the answer beyond its arrival.
+static bool tell(const std::string &method, const std::string &params)
+{
+    const char *sock = getenv("AXETERM_SOCKET");
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    if (!sock || strlen(sock) >= sizeof a.sun_path) return false;
+    memcpy(a.sun_path, sock, strlen(sock) + 1);
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    const timeval limit{0, 400000};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    bool ok = fd >= 0 && connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0;
+    const std::string m = "{\"id\":1,\"method\":" + quote(method) + ",\"params\":{" + params + "}}\n";
+    char b[256];
+    ok = ok && write(fd, m.data(), m.size()) == ssize_t(m.size()) && read(fd, b, sizeof b) > 0;
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+static std::string shellQuote(const std::string &s)
+{
+    std::string o = "'";
+    for (const char c : s) { if (c == '\'') o += "'\\''"; else o += c; }
+    return o + "'";
+}
+
+static std::string output(const std::vector<std::string> &args)
+{
+    int p[2];
+    if (pipe(p) != 0) return {};
+    const pid_t pid = fork();
+    if (pid == 0) {
+        dup2(p[1], 1);
+        close(p[0]);
+        close(p[1]);
+        std::vector<char *> v;
+        for (auto &a : args) v.push_back(const_cast<char *>(a.c_str()));
+        v.push_back(nullptr);
+        execvp(v[0], v.data());
+        _exit(127);
+    }
+    close(p[1]);
+    std::string out;
+    char b[4096];
+    for (ssize_t n; (n = read(p[0], b, sizeof b)) > 0;) out.append(b, size_t(n));
+    close(p[0]);
+    waitpid(pid, nullptr, 0);
+    return out;
+}
+
+// ssh as always, except that an interactive login brings along what axeTerm needs
+// to know about prompts and folders. Nothing stays behind on the server.
+static int ssh(std::vector<std::string> args)
+{
+    std::string dir;
+    if (args.size() > 1 && args[0] == "--axe-dir") { dir = args[1]; args.erase(args.begin(), args.begin() + 2); }
+    static const std::string takesValue = "BbcDEeFIiJLlmOoPpQRSWw", notALogin = "GNOQTVWfns";
+    size_t host = args.size();
+    bool login = isatty(0) && isatty(1) && getenv("AXETERM_PANE");
+    for (size_t i = 0; i < args.size(); ++i) {
+        const std::string &a = args[i];
+        if (a.size() < 2 || a[0] != '-') { host = i; break; }
+        for (size_t k = 1; k < a.size(); ++k) {
+            if (notALogin.find(a[k]) != std::string::npos) login = false;
+            if (takesValue.find(a[k]) == std::string::npos) continue;
+            if (k + 1 == a.size()) ++i; // its value is the next word
+            break;
+        }
+    }
+    std::vector<std::string> run{"ssh"};
+    if (!login || host + 1 != args.size()) { // a command, a tunnel, a file copy: none of our business
+        run.insert(run.end(), args.begin(), args.end());
+        std::vector<char *> v;
+        for (auto &a : run) v.push_back(const_cast<char *>(a.c_str()));
+        v.push_back(nullptr);
+        execvp("ssh", v.data());
+        perror("ssh");
+        return 127;
+    }
+    // One connection for everything to this server, unless the user has their own way of sharing.
+    std::vector<std::string> query{"ssh", "-G"};
+    query.insert(query.end(), args.begin(), args.end());
+    const std::string conf = output(query);
+    const char *runDir = getenv("XDG_RUNTIME_DIR");
+    const bool shared = conf.find("\ncontrolpath ") != std::string::npos && conf.find("\ncontrolpath none") == std::string::npos;
+    // ssh gives up altogether when the path of the socket gets too long.
+    if (!shared && runDir && strlen(runDir) + strlen("/axeterm-ssh-") + 40 + 17 < sizeof(sockaddr_un::sun_path)) for (const std::string &o : {std::string("ControlMaster=auto"), std::string("ControlPath=") + runDir + "/axeterm-ssh-%C", std::string("ControlPersist=60")}) { run.push_back("-o"); run.push_back(o); }
+    if (conf.find("\nrequesttty ") == std::string::npos || conf.find("\nrequesttty auto") != std::string::npos) run.push_back("-t");
+    run.insert(run.end(), args.begin(), args.end());
+    const bool own = conf.find("\nremotecommand ") != std::string::npos && conf.find("\nremotecommand none") == std::string::npos;
+    if (!own) run.push_back("exec sh -c " + shellQuote(kRemote) + " axeterm " + shellQuote(dir));
+
+    std::string list;
+    for (const auto &a : args) list += (list.empty() ? "" : ",") + quote(a);
+    const std::string pane = "\"pane\":" + quote(getenv("AXETERM_PANE"));
+    for (;;) {
+        tell("ssh", pane + ",\"host\":" + quote(args[host]) + ",\"args\":[" + list + "]");
+        const time_t began = time(nullptr);
+        const pid_t pid = fork();
+        if (pid == 0) {
+            std::vector<char *> v;
+            for (auto &a : run) v.push_back(const_cast<char *>(a.c_str()));
+            v.push_back(nullptr);
+            execvp("ssh", v.data());
+            perror("ssh");
+            _exit(127);
+        }
+        for (int s : {SIGINT, SIGQUIT}) signal(s, SIG_IGN); // for ssh, not for us
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        tell("ssh", pane + ",\"host\":\"\"");
+        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        if (code != 255 || time(nullptr) - began < 5) return code; // ended, or never got there
+        printf("\r\n\033[0;1mThe connection to %s was lost.\033[0m Enter connects again, q ends.\r\n", args[host].c_str());
+        fflush(stdout);
+        termios was{}, raw{};
+        tcgetattr(0, &was);
+        raw = was;
+        raw.c_lflag &= tcflag_t(~(ICANON | ECHO));
+        tcsetattr(0, TCSANOW, &raw);
+        char c = 0;
+        while (read(0, &c, 1) == 1 && c != '\n' && c != '\r' && c != 'q' && c != 3) {}
+        tcsetattr(0, TCSANOW, &was);
+        if (c != '\n' && c != '\r') return code;
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 1 && std::string(argv[1]) == "ssh") return ssh(std::vector<std::string>(argv + 2, argv + argc));
     const std::string what = argc > 1 ? argv[1] : "";
     const auto arg = [&](int i) { return argc > i ? std::string(argv[i]) : std::string(); };
     const char *env = getenv("AXETERM_PANE"), *sock = getenv("AXETERM_SOCKET"), *run = getenv("XDG_RUNTIME_DIR");

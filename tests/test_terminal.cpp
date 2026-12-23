@@ -148,6 +148,15 @@ private slots:
         QCOMPARE(Agent::fromTitle("~/work", &rest), QString());
         QCOMPARE(rest, QString("~/work"));
     }
+    void agentAsTheProgramOfAPane()
+    {
+        auto *t = show("ready"); // no shell to go back to
+        QTRY_VERIFY(t->screenText().contains("ready"));
+        t->agentHook("claude", {{"hook_event_name", "UserPromptSubmit"}, {"prompt", "Stay"}});
+        t->printForTest("more output");
+        QTest::qWait(400);
+        QCOMPARE(t->agent()["task"].toString(), QString("Stay"));
+    }
     void secretsStayHere()
     {
         const QString t = Ai::redact("export AWS=AKIAIOSFODNN7EXAMPLE\npassword: hunter22\nhttps://me:s3cret@host/x\n"

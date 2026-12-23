@@ -12,6 +12,7 @@ Item {
     id: strip
     required property var win          // TerminalWindow
     required property ListModel tabs
+    readonly property var cfg: win.cfg
     property int current: 0
     readonly property string edge: Config.opts.tabPosition
     readonly property bool vertical: edge === "left" || edge === "right"
@@ -24,20 +25,20 @@ Item {
     property int renaming: -1
 
     property bool glassy: false // the effects see to the transparency
-    readonly property color ownInk: { Config.opts.tabBarForeground; return Config.colorOption("tab-bar-foreground") }
-    readonly property color ownBase: { Config.opts.tabBarBackground; return Config.colorOption("tab-bar-background") }
-    readonly property color ink: ownInk.valid ? ownInk : Config.foreground
-    readonly property color base: ownBase.valid ? ownBase : Config.background
+    readonly property color ownInk: { strip.cfg.opts.tabBarForeground; return strip.cfg.colorOption("tab-bar-foreground") }
+    readonly property color ownBase: { strip.cfg.opts.tabBarBackground; return strip.cfg.colorOption("tab-bar-background") }
+    readonly property color ink: ownInk.valid ? ownInk : strip.cfg.foreground
+    readonly property color base: ownBase.valid ? ownBase : strip.cfg.background
     readonly property color line: Qt.tint(base, Qt.alpha(ink, 0.5))
     // The terminal's letters, at their size as long as the strip has room.
     readonly property int letters: {
-        const px = Config.opts.fontPixels
-        return px > 0 ? px * Math.max(1, Math.round(14 / px)) : Math.max(11, Math.min(15, Math.round(Config.fontPixels)))
+        const px = strip.cfg.opts.fontPixels
+        return px > 0 ? px * Math.max(1, Math.round(14 / px)) : Math.max(11, Math.min(15, Math.round(strip.cfg.fontPixels)))
     }
     component Letters: Text {
         color: strip.ink
         textFormat: Text.PlainText
-        font { family: Config.opts.fontFamily; pixelSize: strip.letters }
+        font { family: strip.cfg.opts.fontFamily; pixelSize: strip.letters }
     }
 
     implicitWidth: vertical ? (open ? full : rail) : 100
@@ -50,7 +51,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: Qt.alpha(strip.base, strip.vertical || strip.glassy ? 1 : Config.opts.backgroundOpacity)
+        color: Qt.alpha(strip.base, strip.vertical || strip.glassy ? 1 : strip.cfg.opts.backgroundOpacity)
     }
     Repeater { // the line towards the terminal, in two parts around the active tab
         model: 2
@@ -105,18 +106,18 @@ Item {
             width: strip.vertical ? list.width : list.tabWidth
             height: strip.vertical ? (told && strip.expand !== "never" ? 50 : 34) : list.height
             // What an AI agent in here is up to takes the place of the number.
-            readonly property var agent: Config.opts.aiStatus ? page.agent : ({})
+            readonly property var agent: strip.cfg.opts.aiStatus ? page.agent : ({})
             readonly property bool told: agent.state !== undefined
             readonly property string sign: agent.state === "waiting" ? "?" : !agent.unseen ? "" : agent.state === "done" ? "✓" : agent.state === "failed" ? "!" : ""
-            readonly property color tone: agent.state === "waiting" ? Config.ink(3) : agent.state === "failed" ? Config.ink(1) : Config.ink(2)
+            readonly property color tone: agent.state === "waiting" ? strip.cfg.ink(3) : agent.state === "failed" ? strip.cfg.ink(1) : strip.cfg.ink(2)
             readonly property string tip: !told ? "" : agent.name + " " + ({ working: agent.detail || "works", waiting: "waits for you" + (agent.message ? ": " + agent.message : ""),
                 done: "is done" + (agent.message ? ": " + agent.message : ""), failed: "failed: " + agent.message }[agent.state] ?? "is ready")
             onHotChanged: if (hot && told) strip.hint(tab); else strip.unhint(tab)
             Component.onDestruction: if (strip.hinted === tab) strip.hinted = null
 
-            readonly property color mark: page.tint ? page.tint : Config.opts.accentColor ? Config.accent : strip.ink
-            readonly property bool numbered: Config.opts.tabNumbers || !roomy
-            readonly property bool busy: told ? agent.state === "working" : Config.opts.tabActivity && page.running
+            readonly property color mark: page.tint ? page.tint : strip.cfg.opts.accentColor ? strip.cfg.accent : strip.ink
+            readonly property bool numbered: strip.cfg.opts.tabNumbers || !roomy
+            readonly property bool busy: told ? agent.state === "working" : strip.cfg.opts.tabActivity && page.running
 
             Item { // the box around the active tab, open towards the terminal
                 visible: tab.active
@@ -191,7 +192,7 @@ Item {
                         Timer { interval: 110; repeat: true; running: spinner.visible && strip.visible && strip.Window.active; onTriggered: spinner.step = (spinner.step + 1) % 10 }
                     }
                     Rectangle { // new output while you were elsewhere
-                        visible: Config.opts.tabActivity && tab.page.attention && !tab.active && !tab.told
+                        visible: strip.cfg.opts.tabActivity && tab.page.attention && !tab.active && !tab.told
                         width: 4; height: 4
                         color: tab.mark
                         anchors { left: number.right; top: number.top; leftMargin: -3 }
@@ -228,10 +229,10 @@ Item {
                     sourceComponent: TextInput {
                         text: tab.page.title
                         color: strip.ink
-                        selectionColor: Config.accent
+                        selectionColor: strip.cfg.accent
                         clip: true
                         selectedTextColor: strip.base
-                        font { family: Config.opts.fontFamily; pixelSize: strip.letters }
+                        font { family: strip.cfg.opts.fontFamily; pixelSize: strip.letters }
                         function done(keep) {
                             if (strip.renaming < 0) return
                             if (keep) tab.page.customTitle = text.trim() // empty: automatic again
@@ -318,7 +319,7 @@ Item {
             anchors.centerIn: parent
             width: Math.min(implicitWidth, 520)
             elide: Text.ElideRight
-            readonly property string keys: strip.hinted && strip.hinted.action ? Config.shortcutFor(strip.hinted.action) : ""
+            readonly property string keys: strip.hinted && strip.hinted.action ? strip.cfg.shortcutFor(strip.hinted.action) : ""
             text: !strip.hinted ? "" : strip.hinted.tip ? strip.hinted.tip : (strip.hinted.title ?? "") + (keys ? "   " + keys : "")
         }
     }

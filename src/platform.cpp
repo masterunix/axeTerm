@@ -44,7 +44,7 @@ void Platform::injectShellIntegration(const QString &shell, QStringList &args, Q
 {
     const QString root = resourcesDir(), base = root + "/shell-integration";
     env["GHOSTTY_RESOURCES_DIR"] = root; // the name the bundled scripts look for
-    env["GHOSTTY_SHELL_FEATURES"] = "title";
+    env["GHOSTTY_SHELL_FEATURES"] = env.value("AXETERM_SSH_WRAP") == "1" ? "title,ssh-axe" : "title";
     if (shell == "zsh") {
         if (env.contains("ZDOTDIR")) env["GHOSTTY_ZSH_ZDOTDIR"] = env["ZDOTDIR"];
         env["ZDOTDIR"] = base + "/zsh";

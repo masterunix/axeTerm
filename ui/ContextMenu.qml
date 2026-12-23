@@ -25,8 +25,8 @@ Item {
     Rectangle {
         id: box
         width: 250; height: col.height + 12; radius: 10
-        color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.09))
-        border.color: Qt.alpha(Config.foreground, 0.22)
+        color: Qt.tint(menu.win.cfg.background, Qt.alpha(menu.win.cfg.foreground, 0.09))
+        border.color: Qt.alpha(menu.win.cfg.foreground, 0.22)
         Column {
             id: col
             x: 6; y: 6; width: parent.width - 12
@@ -38,19 +38,19 @@ Item {
                     width: col.width
                     height: modelData ? 28 : 9
                     radius: 6
-                    color: Qt.alpha(Config.accent, modelData && modelData[2] && ma.containsMouse ? 0.22 : 0)
-                    Rectangle { visible: !item.modelData; anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: Qt.alpha(Config.foreground, 0.14) }
+                    color: Qt.alpha(menu.win.cfg.accent, modelData && modelData[2] && ma.containsMouse ? 0.22 : 0)
+                    Rectangle { visible: !item.modelData; anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: Qt.alpha(menu.win.cfg.foreground, 0.14) }
                     Text {
                         x: 10; anchors.verticalCenter: parent.verticalCenter
                         text: item.modelData ? item.modelData[0] : ""
                         opacity: item.modelData && item.modelData[2] ? 1 : 0.4
-                        color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 12 }
+                        color: menu.win.cfg.foreground; font { family: menu.win.cfg.opts.fontFamily; pixelSize: 12 }
                     }
                     Text {
                         anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                         text: item.modelData ? Config.shortcutFor(item.modelData[1]) : ""
                         opacity: 0.45
-                        color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 11 }
+                        color: menu.win.cfg.foreground; font { family: menu.win.cfg.opts.fontFamily; pixelSize: 11 }
                     }
                     MouseArea {
                         id: ma

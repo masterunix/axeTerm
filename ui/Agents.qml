@@ -16,7 +16,7 @@ Item {
     function go(i) { const a = list[i]; open = false; if (a) Api.reveal(a.pane); else win.refocus() }
     function sign(state) { return ({ working: "…", waiting: "?", done: "✓", failed: "!" })[state] ?? "·" }
     function words(state) { return ({ working: "working", waiting: "waits for you", done: "done", failed: "failed" })[state] ?? "ready" }
-    function tone(state) { return state === "waiting" ? Config.ink(3) : state === "done" ? Config.ink(2) : state === "failed" ? Config.ink(1) : Config.foreground }
+    function tone(state) { return state === "waiting" ? agents.win.cfg.ink(3) : state === "done" ? agents.win.cfg.ink(2) : state === "failed" ? agents.win.cfg.ink(1) : agents.win.cfg.foreground }
     function age(since) {
         const s = Math.max(0, Math.round((now - since) / 1000))
         return s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + " min" : Math.floor(s / 3600) + " h " + Math.floor(s % 3600 / 60) + " min"
@@ -33,16 +33,16 @@ Item {
         height: Math.min(parent.height - 80, 52 + Math.max(60, rows.contentHeight + 12))
         anchors.horizontalCenter: parent.horizontalCenter
         y: Math.min(80, parent.height * 0.1)
-        color: Config.background
-        border.color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.5))
+        color: agents.win.cfg.background
+        border.color: Qt.tint(agents.win.cfg.background, Qt.alpha(agents.win.cfg.foreground, 0.5))
         MouseArea { anchors.fill: parent }
-        Text { x: 18; y: 16; text: "Agents"; color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 15; bold: true } }
+        Text { x: 18; y: 16; text: "Agents"; color: agents.win.cfg.foreground; font { family: agents.win.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
         Text {
             visible: !agents.list.length
             x: 18; y: 52
             text: "No agent is running. Start claude or codex in any tab."
-            color: Config.foreground; opacity: 0.6
-            font { family: Config.opts.fontFamily; pixelSize: 13 }
+            color: agents.win.cfg.foreground; opacity: 0.6
+            font { family: agents.win.cfg.opts.fontFamily; pixelSize: 13 }
         }
         ListView {
             id: rows
@@ -54,18 +54,18 @@ Item {
                 required property var modelData
                 required property int index
                 width: rows.width; height: 50
-                color: index === agents.at ? Qt.alpha(Config.foreground, 0.1) : "transparent"
+                color: index === agents.at ? Qt.alpha(agents.win.cfg.foreground, 0.1) : "transparent"
                 Rectangle {
                     x: 12; y: 9; width: 18; height: 20
                     color: row.modelData.state === "waiting" ? agents.tone("waiting") : "transparent"
-                    Text { anchors.centerIn: parent; text: agents.sign(row.modelData.state); color: row.modelData.state === "waiting" ? Config.background : agents.tone(row.modelData.state); font { family: Config.opts.fontFamily; pixelSize: 14; bold: true } }
+                    Text { anchors.centerIn: parent; text: agents.sign(row.modelData.state); color: row.modelData.state === "waiting" ? agents.win.cfg.background : agents.tone(row.modelData.state); font { family: agents.win.cfg.opts.fontFamily; pixelSize: 14; bold: true } }
                 }
                 Text {
                     x: 42; y: 8; width: parent.width - x - state.width - 26
                     text: row.modelData.task || row.modelData.title || row.modelData.name
                     textFormat: Text.PlainText; elide: Text.ElideRight
-                    color: Config.foreground
-                    font { family: Config.opts.fontFamily; pixelSize: 13; bold: row.modelData.unseen }
+                    color: agents.win.cfg.foreground
+                    font { family: agents.win.cfg.opts.fontFamily; pixelSize: 13; bold: row.modelData.unseen }
                 }
                 Text {
                     id: state
@@ -73,15 +73,15 @@ Item {
                     y: 8
                     text: agents.words(row.modelData.state) + "  " + agents.age(row.modelData.since)
                     color: agents.tone(row.modelData.state)
-                    font { family: Config.opts.fontFamily; pixelSize: 12 }
+                    font { family: agents.win.cfg.opts.fontFamily; pixelSize: 12 }
                 }
                 Text {
                     x: 42; y: 27; width: parent.width - x - 14
                     text: [row.modelData.name + " in " + row.modelData.folder, row.modelData.helpers ? row.modelData.helpers + " helpers" : "",
                            row.modelData.state === "working" ? row.modelData.detail : row.modelData.message].filter(s => s).join("   ")
                     textFormat: Text.PlainText; elide: Text.ElideRight
-                    color: Config.foreground; opacity: 0.6
-                    font { family: Config.opts.fontFamily; pixelSize: 12 }
+                    color: agents.win.cfg.foreground; opacity: 0.6
+                    font { family: agents.win.cfg.opts.fontFamily; pixelSize: 12 }
                 }
                 MouseArea { anchors.fill: parent; hoverEnabled: true; onEntered: agents.at = row.index; onClicked: agents.go(row.index) }
             }

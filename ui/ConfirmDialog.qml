@@ -4,6 +4,7 @@ import AxeTerm
 
 Item {
     id: dialog
+    property var cfg: Config
     property bool open: false
     property string heading
     property string body
@@ -23,15 +24,15 @@ Item {
     Rectangle {
         anchors.centerIn: parent
         width: Math.min(440, parent.width - 40); height: col.height + 40; radius: 12
-        color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.08))
-        border.color: Qt.alpha(Config.foreground, 0.25)
+        color: Qt.tint(dialog.cfg.background, Qt.alpha(dialog.cfg.foreground, 0.08))
+        border.color: Qt.alpha(dialog.cfg.foreground, 0.25)
         Column {
             id: col
             x: 20; y: 20; width: parent.width - 40; spacing: 12
-            Text { text: dialog.heading; color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 15; bold: true } }
+            Text { text: dialog.heading; color: dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
             Text {
                 width: parent.width; text: dialog.body; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; maximumLineCount: 10; elide: Text.ElideRight
-                color: Config.foreground; opacity: 0.75; font { family: Config.opts.fontFamily; pixelSize: 12 }
+                color: dialog.cfg.foreground; opacity: 0.75; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12 }
             }
             Row {
                 anchors.right: parent.right; spacing: 8
@@ -42,8 +43,8 @@ Item {
                         required property int index
                         required property string modelData
                         width: t.implicitWidth + 28; height: 30; radius: 7
-                        color: index ? Config.accent : Qt.alpha(Config.foreground, 0.12)
-                        Text { id: t; anchors.centerIn: parent; text: b.modelData; color: b.index ? Config.background : Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 12; bold: true } }
+                        color: index ? dialog.cfg.accent : Qt.alpha(dialog.cfg.foreground, 0.12)
+                        Text { id: t; anchors.centerIn: parent; text: b.modelData; color: b.index ? dialog.cfg.background : dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12; bold: true } }
                         MouseArea { anchors.fill: parent; onClicked: dialog.finish(b.index === 1) }
                     }
                 }

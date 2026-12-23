@@ -8,30 +8,31 @@ Rectangle {
     id: panel
     required property var win
     property bool open: false
-    readonly property var o: Config.opts
+    property var target: Config // or the profile being edited
+    readonly property var o: target.opts
     property int revision: 0 // bumped whenever the configuration changed
-    Connections { target: Config; function onChanged() { ++panel.revision } }
-    readonly property color ink: Config.foreground
-    readonly property color accent: Config.accent
+    Connections { target: panel.target; function onChanged() { ++panel.revision } }
+    readonly property color ink: panel.win.cfg.foreground
+    readonly property color accent: panel.win.cfg.accent
     width: Math.min(490, parent.width - 40)
     height: parent.height
     property real shown: open ? 1 : 0 // animate this, so that resizing the window does not
     Behavior on shown { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     x: parent.width - width * shown
     visible: shown > 0
-    color: Qt.tint(Config.background, Qt.alpha(ink, 0.05))
+    color: Qt.tint(panel.win.cfg.background, Qt.alpha(ink, 0.05))
     Rectangle { width: 1; height: parent.height; color: Qt.alpha(panel.ink, 0.2) }
     MouseArea { anchors.fill: parent; onWheel: {} }
     Keys.onEscapePressed: hide()
     function show() { open = true; forceActiveFocus() }
     function find(text) { finder.text = text; finder.forceActiveFocus() }
     // A chosen theme brings its own colors, so picking one here ends it.
-    function colorize(key, c) { if (panel.o.theme !== "auto") Config.set("theme", "auto"); Config.set(key, String(c)) }
+    function colorize(key, c) { if (panel.o.theme !== "auto") panel.target.set("theme", "auto"); panel.target.set(key, String(c)) }
     FileDialog {
         id: importDialog
         title: "Import a look or a cool-retro-term profile"
         nameFilters: ["Looks and profiles (*.look *.json)", "All files (*)"]
-        onAccepted: if (!Config.importLook(selectedFile)) panel.win.say("That file is not a look or a cool-retro-term profile")
+        onAccepted: if (!panel.target.importLook(selectedFile)) panel.win.say("That file is not a look or a cool-retro-term profile")
     }
     function hide() { if (open) { record(""); finder.text = ""; open = false; win.refocus() } }
 
@@ -62,7 +63,7 @@ Rectangle {
             if (plain && key === Qt.Key_Escape) { panel.record(""); return }
             if (plain && (key === Qt.Key_Backspace || key === Qt.Key_Delete)) {
                 panel.record("")
-                Config.setShortcut(action, 0, 0)
+                panel.target.setShortcut(action, 0, 0)
                 return
             }
             const special = key >= 0x01000000 // not a character
@@ -71,9 +72,9 @@ Rectangle {
                 panel.win.say("Add Ctrl, Alt or Super, or typing would trigger it")
                 return
             }
-            const other = Config.actionForChord(key, modifiers)
+            const other = panel.target.actionForChord(key, modifiers)
             panel.record("")
-            if (!Config.setShortcut(action, key, modifiers)) panel.win.say("That key cannot be used")
+            if (!panel.target.setShortcut(action, key, modifiers)) panel.win.say("That key cannot be used")
             else if (other && other !== action) panel.win.say("Taken from \"" + panel.titleOf(other) + "\"")
         }
     }
@@ -81,7 +82,7 @@ Rectangle {
     component Label: Text {
         color: panel.ink
         textFormat: Text.PlainText
-        font { family: panel.o.fontFamily; pixelSize: 13 }
+        font { family: panel.win.cfg.opts.fontFamily; pixelSize: 13 }
     }
     component Heading: Label {
         visible: !panel.query
@@ -107,7 +108,7 @@ Rectangle {
         property real from: 0
         property real to: 1
         property int digits: 2
-        readonly property bool changed: { panel.revision; return Config.isSet(key) }
+        readonly property bool changed: { panel.revision; return panel.target.isSet(key) }
         TextInput { // type an exact value
             id: number
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
@@ -124,7 +125,7 @@ Rectangle {
             function done() {
                 const n = Number(text.replace(",", "."))
                 if (text.trim() !== "" && !isNaN(n) && n !== Number(shown))
-                    Config.set(amount.key, Math.max(amount.from, Math.min(amount.to, amount.digits ? n : Math.round(n))))
+                    panel.target.set(amount.key, Math.max(amount.from, Math.min(amount.to, amount.digits ? n : Math.round(n))))
                 text = Qt.binding(() => shown)
             }
             onActiveFocusChanged: activeFocus ? selectAll() : done()
@@ -136,7 +137,7 @@ Rectangle {
             anchors { right: number.left; rightMargin: 2; verticalCenter: parent.verticalCenter }
             text: "↺"
             opacity: back.containsMouse ? 1 : 0.5
-            MouseArea { id: back; anchors { fill: parent; margins: -4 } hoverEnabled: true; onClicked: Config.unset(amount.key) }
+            MouseArea { id: back; anchors { fill: parent; margins: -4 } hoverEnabled: true; onClicked: panel.target.unset(amount.key) }
         }
         Slider {
             id: slider
@@ -146,7 +147,7 @@ Rectangle {
             stepSize: amount.digits === 0 ? 1 : amount.digits === 1 ? 0.5 : 0.01
             snapMode: Slider.SnapAlways
             value: panel.o[amount.prop]
-            onMoved: Config.set(amount.key, amount.digits === 0 ? Math.round(value) : value)
+            onMoved: panel.target.set(amount.key, amount.digits === 0 ? Math.round(value) : value)
             background: Rectangle {
                 x: slider.leftPadding; y: slider.topPadding + slider.availableHeight / 2 - 1
                 width: slider.availableWidth; height: 2; radius: 1
@@ -167,7 +168,7 @@ Rectangle {
         readonly property string key: which === "text" || which === "screen" ? which + "-color" : "palette#" + which
         property string title
         signal picked(color c)
-        readonly property color now: { panel.revision; return Config.color(which) }
+        readonly property color now: { panel.revision; return panel.target.color(which) }
         radius: 6
         color: now
         border { width: 1; color: Qt.alpha(panel.ink, area.containsMouse ? 0.9 : 0.3) }
@@ -194,11 +195,11 @@ Rectangle {
             Rectangle {
                 width: 14; height: 14; radius: 7; y: 3
                 x: toggle.on ? 19 : 3
-                color: Config.background
+                color: panel.win.cfg.background
                 Behavior on x { NumberAnimation { duration: 90 } }
             }
         }
-        MouseArea { anchors.fill: parent; onClicked: Config.set(toggle.key, !toggle.on) }
+        MouseArea { anchors.fill: parent; onClicked: panel.target.set(toggle.key, !toggle.on) }
     }
     component Choice: Row2 {
         id: choice
@@ -218,7 +219,7 @@ Rectangle {
                     width: optionText.implicitWidth + 16; height: 24; radius: 6
                     color: on ? Qt.alpha(panel.accent, 0.25) : Qt.alpha(panel.ink, optionArea.containsMouse ? 0.1 : 0)
                     Label { id: optionText; anchors.centerIn: parent; text: option.modelData; font.pixelSize: 12; opacity: option.on ? 1 : 0.65 }
-                    MouseArea { id: optionArea; anchors.fill: parent; hoverEnabled: true; onClicked: Config.set(choice.key, option.modelData) }
+                    MouseArea { id: optionArea; anchors.fill: parent; hoverEnabled: true; onClicked: panel.target.set(choice.key, option.modelData) }
                 }
             }
         }
@@ -246,7 +247,7 @@ Rectangle {
                 text: field.now
                 function done() {
                     const t = text.trim()
-                    if (t !== field.now && (!field.number || /^\d{1,9}$/.test(t))) Config.set(field.key, field.number ? Number(t) : t)
+                    if (t !== field.now && (!field.number || /^\d{1,9}$/.test(t))) panel.target.set(field.key, field.number ? Number(t) : t)
                     text = Qt.binding(() => field.now)
                 }
                 onActiveFocusChanged: activeFocus ? selectAll() : done()
@@ -258,13 +259,13 @@ Rectangle {
     }
     component Hue: Row2 { // a color that may be left to the look
         id: hue
-        readonly property color now: { panel.revision; return Config.colorOption(key) }
+        readonly property color now: { panel.revision; return panel.target.colorOption(key) }
         Label {
             visible: hue.now.valid
             anchors { right: well.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
             text: "↺"
             opacity: clear.containsMouse ? 1 : 0.5
-            MouseArea { id: clear; anchors { fill: parent; margins: -4 } hoverEnabled: true; onClicked: Config.unset(hue.key) }
+            MouseArea { id: clear; anchors { fill: parent; margins: -4 } hoverEnabled: true; onClicked: panel.target.unset(hue.key) }
         }
         Rectangle {
             id: well
@@ -277,7 +278,7 @@ Rectangle {
                 id: wellArea
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: panel.win.pickOption(hue.key, hue.text, hue.now.valid ? hue.now : Config.foreground)
+                onClicked: panel.win.pickOption(hue.key, hue.text, hue.now.valid ? hue.now : panel.win.cfg.foreground)
             }
         }
     }
@@ -286,14 +287,14 @@ Rectangle {
         id: shortcut
         property string action
         readonly property bool waiting: panel.recording === action
-        readonly property bool changed: { panel.revision; return Config.shortcutChanged(action) }
-        readonly property string keys: { panel.revision; return Config.shortcutFor(action) }
+        readonly property bool changed: { panel.revision; return panel.target.shortcutChanged(action) }
+        readonly property string keys: { panel.revision; return panel.target.shortcutFor(action) }
         Label {
             visible: shortcut.changed && !shortcut.waiting
             anchors { right: chord.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
             text: "↺"
             opacity: undo.containsMouse ? 1 : 0.5
-            MouseArea { id: undo; anchors { fill: parent; margins: -4 } hoverEnabled: true; onClicked: { panel.record(""); Config.resetShortcut(shortcut.action) } }
+            MouseArea { id: undo; anchors { fill: parent; margins: -4 } hoverEnabled: true; onClicked: { panel.record(""); panel.target.resetShortcut(shortcut.action) } }
         }
         Rectangle {
             id: chord
@@ -340,6 +341,13 @@ Rectangle {
     }
 
     Label { x: 20; y: 16; text: "Settings"; font { pixelSize: 17; bold: true } }
+    function edit(name) { record(""); target = Config.profile(name); ++revision }
+    function chooseProfile() {
+        const l = [["Main settings", ""]].concat(Config.profiles().map(n => [n, n])).map(([title, n]) => ({ title: title, hint: panel.target.name === n ? "shown" : "", run: () => { edit(n); show() } }))
+        if (target.name) l.push({ title: "Delete the profile " + target.name, hint: "", run: () => { const n = target.name; win.ask("Delete the profile " + n + "?", "It goes to the trash.", "Delete", () => { edit(""); Config.deleteProfile(n) }) } })
+        win.choose("Settings of which profile? Type a new name to make one", l, q => l.filter(e => e.title.toLowerCase().includes(q.toLowerCase())).concat(
+            q.trim() && !Config.profiles().includes(q.trim()) ? [{ title: "New profile: " + q.trim(), hint: "", run: () => { const n = Config.createProfile(q); if (n) edit(n); show() } }] : []))
+    }
     Rectangle {
         x: 116; y: 13; width: parent.width - x - 48; height: 26; radius: 6
         color: Qt.alpha(panel.ink, 0.07)
@@ -362,6 +370,11 @@ Rectangle {
         MouseArea { anchors { fill: parent; margins: -8 } onClicked: panel.hide() }
     }
 
+    Button {
+        x: 20; y: 80; width: panel.width - 40; height: 26
+        text: panel.target.name ? "Profile: " + panel.target.name + "  (everything else is as in the main settings)" : "Main settings  (choose or make a profile)"
+        onClicked: panel.chooseProfile()
+    }
     Row {
         x: 16; y: 46
         spacing: 2
@@ -382,7 +395,7 @@ Rectangle {
 
     Flickable {
         id: flick
-        anchors { fill: parent; topMargin: 84 }
+        anchors { fill: parent; topMargin: 114 }
         contentHeight: column.height + 30
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -392,7 +405,7 @@ Rectangle {
             x: 20; width: flick.width - 40
 
             Repeater { // mistakes in the file, where they will be seen
-                model: Config.errors
+                model: panel.target.errors
                 Label { required property string modelData; width: column.width; wrapMode: Text.Wrap; text: "⚠ " + modelData; color: "#ff7b72"; font.pixelSize: 12 }
             }
 
@@ -404,11 +417,11 @@ Rectangle {
                     visible: !panel.query
                     columns: 3; spacing: 8
                     Repeater {
-                        model: { panel.revision; return Config.looks() }
+                        model: { panel.revision; return panel.target.looks() }
                         Rectangle {
                             id: card
                             required property var modelData
-                            readonly property var swatch: { panel.revision; return Config.themeSwatch(modelData.name) }
+                            readonly property var swatch: { panel.revision; return panel.target.themeSwatch(modelData.name) }
                             readonly property bool on: panel.o.look === modelData.name
                             width: (column.width - 16) / 3; height: 62; radius: 8
                             color: swatch[0]
@@ -425,13 +438,13 @@ Rectangle {
                                 spacing: 3
                                 Repeater { model: card.swatch.slice(2); Rectangle { required property color modelData; width: 9; height: 4; radius: 2; color: modelData } }
                             }
-                            MouseArea { id: cardArea; anchors.fill: parent; hoverEnabled: true; onClicked: Config.applyLook(card.modelData.name) }
+                            MouseArea { id: cardArea; anchors.fill: parent; hoverEnabled: true; onClicked: panel.target.applyLook(card.modelData.name) }
                             Text { // your own can go (to the trash)
                                 visible: card.modelData.own && (cardArea.containsMouse || gone.containsMouse)
                                 anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
                                 text: "✕"; color: card.swatch[1]; font.pixelSize: 11
                                 MouseArea { id: gone; anchors { fill: parent; margins: -5 } hoverEnabled: true
-                                    onClicked: { const n = card.modelData.name; panel.win.ask("Delete the look \"" + card.modelData.title + "\"?", "It goes to the trash.", "Delete", () => Config.deleteLook(n)) } }
+                                    onClicked: { const n = card.modelData.name; panel.win.ask("Delete the look \"" + card.modelData.title + "\"?", "It goes to the trash.", "Delete", () => panel.target.deleteLook(n)) } }
                             }
                         }
                     }
@@ -461,14 +474,14 @@ Rectangle {
                         text: "Save"
                         onClicked: {
                             if (!lookName.text.trim()) { lookName.forceActiveFocus(); return }
-                            if (Config.saveLook(lookName.text)) { lookName.text = ""; panel.forceActiveFocus() }
+                            if (panel.target.saveLook(lookName.text)) { lookName.text = ""; panel.forceActiveFocus() }
                         }
                     }
                     Button { id: load; text: "Import"; onClicked: importDialog.open() }
                 }
 
                 Item { visible: !panel.query; width: 1; height: 8 }
-                Button { visible: !panel.query; width: column.width; text: "Copy everything from my cool-retro-term"; onClicked: panel.win.say(Config.importCrt()) }
+                Button { visible: !panel.query; width: column.width; text: "Copy everything from my cool-retro-term"; onClicked: panel.win.say(panel.target.importCrt()) }
 
                 Heading { text: "Colors" }
                 Row2 {
@@ -490,7 +503,7 @@ Rectangle {
                             width: (column.width - 35) / 8; height: 24
                             which: String(index)
                             title: (index > 7 ? "Bright " : "") + ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"][index % 8]
-                            onPicked: c => Config.setPalette(index, c)
+                            onPicked: c => panel.target.setPalette(index, c)
                         }
                     }
                 }
@@ -569,8 +582,8 @@ Rectangle {
 
                 Heading { text: "Color theme" }
                 Picker {
-                    entries: ["auto"].concat(Config.themes()); value: panel.o.theme
-                    onPicked: name => Config.set("theme", name)
+                    entries: ["auto"].concat(panel.target.themes()); value: panel.o.theme
+                    onPicked: name => panel.target.set("theme", name)
                 }
             }
             Column {
@@ -578,8 +591,8 @@ Rectangle {
                 visible: panel.query !== "" || panel.section === 1
                 Heading { text: "Font"; topPadding: 4 }
                 Picker {
-                    entries: Config.monospaceFonts(); value: panel.o.fontFamily
-                    onPicked: name => Config.set("font-family", name)
+                    entries: panel.target.monospaceFonts(); value: panel.o.fontFamily
+                    onPicked: name => panel.target.set("font-family", name)
                 }
                 Amount { text: "Size"; key: "font-size"; prop: "fontSize"; from: 7; to: 32; digits: 1 }
                 Amount { text: "Width"; key: "font-width"; prop: "fontWidth"; from: 0.5; to: 2 }
@@ -680,6 +693,11 @@ Rectangle {
                 Toggle { text: "Marks beside prompts"; key: "command-marks"; prop: "commandMarks" }
                 Toggle { text: "Time and duration of commands"; key: "command-times"; prop: "commandTimes" }
 
+                Heading { text: "Servers" }
+                Toggle { text: "Follow prompts and folders over ssh"; key: "ssh-integration"; prop: "sshIntegration" }
+                Toggle { text: "Splits and tabs open on the same server"; key: "ssh-splits"; prop: "sshSplits" }
+                Note { text: "Servers from ~/.ssh/config are in the command palette. Drop a file on a pane to upload it." }
+
                 Heading { text: "Scrolling" }
                 Field { text: "Lines to keep"; key: "scrollback-lines"; prop: "scrollbackLines"; number: true }
                 Amount { text: "Wheel speed"; key: "scroll-multiplier"; prop: "scrollMultiplier"; from: 0.5; to: 10; digits: 1 }
@@ -766,7 +784,7 @@ Rectangle {
                             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                             width: 36; height: 20; radius: 10
                             color: plug.modelData.on ? panel.accent : Qt.alpha(panel.ink, 0.2)
-                            Rectangle { width: 14; height: 14; radius: 7; y: 3; x: plug.modelData.on ? 19 : 3; color: Config.background }
+                            Rectangle { width: 14; height: 14; radius: 7; y: 3; x: plug.modelData.on ? 19 : 3; color: panel.win.cfg.background }
                         }
                         MouseArea { anchors.fill: parent; onClicked: Api.setPlugin(plug.modelData.name, !plug.modelData.on) }
                     }

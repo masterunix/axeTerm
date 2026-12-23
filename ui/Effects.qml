@@ -10,13 +10,14 @@ Item {
     PixelRatio { id: scale100 }
     readonly property alias ratio: scale100.ratio
     required property Item content
+    property var cfg: Config
     property Item still: null  // controls inside the picture. They leave no afterglow: a button that
     property Item still2: null // flashes once more after you left it only looks broken.
     function part(item) {
         if (!item || !item.visible || width <= 0 || height <= 0) return Qt.vector4d(-1, -1, -1, -1)
         return Qt.vector4d(item.x / width, item.y / height, (item.x + item.width) / width, (item.y + item.height) / height)
     }
-    readonly property var o: Config.opts
+    readonly property var o: fx.cfg.opts
     readonly property bool on: o.effects && (o.bloom > 0 || o.persistence > 0 || o.scanlines > 0 || o.noise > 0
         || o.glowLine > 0 || o.flicker > 0 || o.jitter > 0 || o.horizontalSync > 0 || o.rgbShift > 0
         || o.ambient > 0 || o.vignette > 0 || o.brightness !== 0.5 || o.textBlur > 0 || o.softText)
@@ -25,7 +26,7 @@ Item {
         && (o.noise > 0 || o.glowLine > 0 || o.flicker > 0 || o.jitter > 0 || o.horizontalSync > 0)
     // A look on a see-through window: the picture keeps its full light and the
     // desktop shines through behind it, instead of only the background fading.
-    readonly property bool glassy: on && Config.tinted && o.backgroundOpacity < 1
+    readonly property bool glassy: on && fx.cfg.tinted && o.backgroundOpacity < 1
     // cool-retro-term draws text at 100 %, enlarges it to a whole display scale,
     // and leaves the rest to the desktop: at 125 % that is 1 -> 2 -> 1.25. The
     // softness of its text, glow and grain comes from there. Wayland rounds such
@@ -114,8 +115,8 @@ Item {
                 property real burnInTime: 1 / fx.fadeSeconds
                 property real burnInLastUpdate: fx.lastUpdate
                 property real prevLastUpdate: fx.prevLastUpdate
-                property color ground: Config.background
-                property color beam: Config.foreground
+                property color ground: fx.cfg.background
+                property color beam: fx.cfg.foreground
                 property vector4d still: fx.part(fx.still)
                 property vector4d still2: fx.part(fx.still2)
                 vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"
@@ -145,8 +146,8 @@ Item {
                 layer.enabled: fx.soft && fx.res !== scale100.ratio
                 layer.smooth: true
                 layer.textureSize: Qt.size(root.width * fx.res, root.height * fx.res)
-                blending: Config.opts.backgroundOpacity < 1
-                readonly property real fontScale: Config.fontPixels / 24 // the original's idea of 100 %
+                blending: fx.cfg.opts.backgroundOpacity < 1
+                readonly property real fontScale: fx.cfg.fontPixels / 24 // the original's idea of 100 %
                 property var source: raw
                 property var glow: glowSource
                 property var trail: trailSource
@@ -177,8 +178,8 @@ Item {
                 property vector2d logicalSize: Qt.vector2d(width, height)
                 property vector2d pixels: Qt.vector2d(width * fx.res, height * fx.res)
                 property vector2d noiseScale: Qt.vector2d(width / 512 / fontScale, height / 512 / fontScale)
-                property color ground: Config.background
-                property color beam: Config.foreground
+                property color ground: fx.cfg.background
+                property color beam: fx.cfg.foreground
                 property vector4d still: fx.part(fx.still)
                 property vector4d still2: fx.part(fx.still2)
                 vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"

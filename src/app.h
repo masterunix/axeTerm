@@ -58,6 +58,8 @@ public:
     Q_INVOKABLE void openConfig();
     Q_INVOKABLE QQuickWindow *frontWindow() const { return front(); }
     Q_INVOKABLE void openFolder(const QString &path);
+    Q_INVOKABLE QStringList sshHosts() const; // from ~/.ssh/config
+    Q_INVOKABLE QString sshCommand(const QString &host) const;
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void playBell(const QString &sound); // "system" or a file
     // Shadertoy-style GLSL to something the GPU takes. The path, or "" with the reason in shaderError().

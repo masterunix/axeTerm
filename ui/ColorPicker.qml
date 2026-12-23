@@ -4,6 +4,7 @@ import AxeTerm
 
 Item {
     id: picker
+    property var cfg: Config
     property bool open: false
     property string heading
     property real h: 0
@@ -41,10 +42,10 @@ Item {
         id: box
         anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
         width: Math.min(320, parent.width - 24); height: 330; radius: 12
-        color: Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.1))
-        border.color: Qt.alpha(Config.foreground, 0.3)
+        color: Qt.tint(picker.cfg.background, Qt.alpha(picker.cfg.foreground, 0.1))
+        border.color: Qt.alpha(picker.cfg.foreground, 0.3)
         MouseArea { anchors.fill: parent }
-        Text { x: 16; y: 14; text: picker.heading; color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 13; bold: true } }
+        Text { x: 16; y: 14; text: picker.heading; color: picker.cfg.foreground; font { family: picker.cfg.opts.fontFamily; pixelSize: 13; bold: true } }
 
         Rectangle { // saturation across, value down
             id: field
@@ -100,19 +101,19 @@ Item {
         }
         Rectangle {
             x: 16; y: 256; width: 34; height: 34; radius: 7; color: picker.value
-            border.color: Qt.alpha(Config.foreground, 0.3)
+            border.color: Qt.alpha(picker.cfg.foreground, 0.3)
         }
         Rectangle {
             x: 58; y: 256; width: 120; height: 34; radius: 7
-            color: Qt.alpha(Config.foreground, 0.08)
+            color: Qt.alpha(picker.cfg.foreground, 0.08)
             TextInput {
                 id: hex
                 objectName: "hex"
                 anchors { fill: parent; leftMargin: 10 }
                 verticalAlignment: TextInput.AlignVCenter
-                color: Config.foreground
-                selectionColor: Config.accent
-                font { family: Config.opts.fontFamily; pixelSize: 13 }
+                color: picker.cfg.foreground
+                selectionColor: picker.cfg.accent
+                font { family: picker.cfg.opts.fontFamily; pixelSize: 13 }
                 onTextEdited: {
                     const m = text.trim().match(/^#?([0-9a-fA-F]{6})$/)
                     if (!m) return
@@ -131,11 +132,11 @@ Item {
                 required property int index
                 required property string modelData
                 x: box.width - 16 - (2 - index) * 56 + 4; y: 256; width: 52; height: 34; radius: 7
-                color: index ? Config.accent : Qt.alpha(Config.foreground, 0.12)
-                Text { anchors.centerIn: parent; text: b.modelData; color: b.index ? Config.background : Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 12 } }
+                color: index ? picker.cfg.accent : Qt.alpha(picker.cfg.foreground, 0.12)
+                Text { anchors.centerIn: parent; text: b.modelData; color: b.index ? picker.cfg.background : picker.cfg.foreground; font { family: picker.cfg.opts.fontFamily; pixelSize: 12 } }
                 MouseArea { anchors.fill: parent; onClicked: picker.close(b.index === 1) }
             }
         }
-        Text { x: 16; y: 303; text: "Esc puts the old color back"; color: Config.foreground; opacity: 0.5; font { family: Config.opts.fontFamily; pixelSize: 11 } }
+        Text { x: 16; y: 303; text: "Esc puts the old color back"; color: picker.cfg.foreground; opacity: 0.5; font { family: picker.cfg.opts.fontFamily; pixelSize: 11 } }
     }
 }

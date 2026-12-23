@@ -22,9 +22,9 @@ Item {
     property string ownTint: ""    // the tab's own color, as #rrggbb
     property var last: null        // what it looked like, for "Reopen closed tab"
     readonly property var rules: { // what the configuration says about panes like this one
-        Config.opts.look; page.revision
+        page.revision
         const t = current ? current.term : null
-        return t ? Config.rulesFor(t.cwd, t.process, t.title) : {}
+        return t ? Config.rulesFor(t.cwd, t.process, t.title, t.sshHost) : {}
     }
     // The agent that needs you most, if any pane has one
     readonly property var agent: {
@@ -55,14 +55,14 @@ Item {
     readonly property int gap: Math.max(1, Math.min(12, Config.opts.splitDividerWidth))
     onGapChanged: relayout()
 
-    function makePane(dir, command) {
-        const p = paneComponent.createObject(page, { startDirectory: dir || "", command: command || "" })
+    function makePane(dir, command, profile) {
+        const p = paneComponent.createObject(page, { startDirectory: dir || "", command: command || "", profile: profile ?? Config.opts.defaultProfile })
         panes = panes.concat([p])
         paneCreated(p)
         return p
     }
-    function open(dir, command) {
-        const p = makePane(dir, command)
+    function open(dir, command, profile) {
+        const p = makePane(dir, command, profile)
         tree = { pane: p }
         current = p
         relayout()
@@ -77,7 +77,8 @@ Item {
         const keep = zoomed !== null && Config.opts.splitPreserveZoom
         zoomed = null
         const size = Config.opts.inheritFontSize ? current.term.fontSize : 0
-        const p = makePane(dir || (Config.opts.splitInheritDirectory ? current.term.currentDirectory() : ""))
+        const there = Config.opts.sshSplits ? current.term.sshCommand() : ""
+        const p = makePane(dir || (Config.opts.splitInheritDirectory ? current.term.currentDirectory() : ""), there, current.term.profile)
         const at = find(tree, current, null).node
         const old = at.pane
         delete at.pane
@@ -181,12 +182,12 @@ Item {
         dividers = zoomed ? [] : lines
     }
     function save() {
-        const walk = n => n.pane ? { cwd: n.pane.term.currentDirectory() }
+        const walk = n => n.pane ? { cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
                                  : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
         return tree ? { title: customTitle, tint: ownTint, tree: walk(tree) } : null
     }
     function restore(s) {
-        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : { pane: makePane(n.cwd) }
+        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : { pane: makePane(n.cwd, n.ssh || "", n.profile || "") }
         customTitle = s.title || ""
         ownTint = s.tint || ""
         tree = walk(s.tree)
