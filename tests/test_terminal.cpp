@@ -754,7 +754,7 @@ private slots:
         setOption("working-directory", m_dir.path());
         t = show("sub/deep/util.c:3:1: warning\r\nmain.c:4: note\r\nnope/none.c:5: gone\r\n");
         QTRY_VERIFY(t->screenText().contains("gone"));
-        for (const auto &[row, want] : {std::pair(0.5, m_dir.filePath("sub/deep/util.c") + " 3"), std::pair(1.5, src + " 4")}) {
+        for (const auto &[row, want] : {std::pair(0.5, QFileInfo(m_dir.filePath("sub/deep/util.c")).canonicalFilePath() + " 3"), std::pair(1.5, QFileInfo(src).canonicalFilePath() + " 4")}) {
             QFile::remove(out);
             QTest::mouseClick(m_win.get(), Qt::LeftButton, Qt::ControlModifier, cell(t, 4.5, row));
             QTRY_VERIFY(f.exists() && f.size() > 0);
@@ -1037,7 +1037,13 @@ private slots:
     void missingProgram()
     {
         auto *t = open("/no/such/program");
-        QTRY_VERIFY(t->screenText().contains("could not start"));
+        QTRY_VERIFY(t->screenText().contains("could not start /no/such/program: No such file"));
+        QSignalSpy over(t, &TerminalView::finished);
+        QTest::keyClick(m_win.get(), Qt::Key_Space);
+        QCOMPARE(over.size(), 1);
+        // One that is there, and cannot be run
+        t = open(file("plain.txt", "x"));
+        QTRY_VERIFY(t->screenText().contains("Permission denied"));
     }
 
     void resizeStorm()

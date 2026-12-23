@@ -64,6 +64,10 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
             // Fall through: starting in the wrong folder beats not starting.
         }
         execve(o.program.c_str(), argv.data(), envp.data());
+        // Said through the pipe: what is printed right before the end may get lost, as on macOS.
+        const int why = errno;
+        signal(SIGPIPE, SIG_IGN);
+        if (begun[1] >= 0 && ::write(begun[1], &why, sizeof why) == ssize_t(sizeof why)) _exit(127);
         const char *msg = "axeTerm: could not start ";
         (void)!::write(2, msg, strlen(msg));
         (void)!::write(2, o.program.c_str(), o.program.size());
@@ -74,8 +78,16 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
     if (begun[0] >= 0) {
         close(begun[1]);
         pollfd p{begun[0], POLLIN, 0};
-        poll(&p, 1, 500); // a millisecond, usually; a disk that hangs does not hold us up for long
+        int why = 0;
+        // a millisecond, usually; a disk that hangs does not hold us up for long
+        const bool failed = poll(&p, 1, 500) > 0 && ::read(begun[0], &why, sizeof why) == ssize_t(sizeof why);
         close(begun[0]);
+        if (failed) {
+            error = "axeTerm: could not start " + o.program + ": " + std::strerror(why);
+            close(master);
+            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+            return nullptr;
+        }
     }
     fcntl(master, F_SETFD, FD_CLOEXEC);
     fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);

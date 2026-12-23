@@ -2102,8 +2102,7 @@ for line in sys.stdin:
         qunsetenv("HISTFILE");
         const QByteArray data = qgetenv("XDG_DATA_HOME");
         qputenv("XDG_DATA_HOME", m_dir.filePath("data").toUtf8());
-        const QString fish = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/fish";
-        QVERIFY(fish.startsWith(m_dir.path())); // not that of whoever runs this
+        const QString fish = m_dir.filePath("data/fish");
         QDir().mkpath(fish);
         QFile y(fish + "/fish_history");
         QVERIFY(y.open(QIODevice::WriteOnly));
@@ -2111,8 +2110,8 @@ for line in sys.stdin:
         y.close();
         qputenv("SHELL", "/usr/bin/fish");
         QCOMPARE(m_app->shellHistory(), QStringList({"begin\nls\nend", "printf 'a\\nb'"}));
-        qputenv("SHELL", shell);
         data.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", data);
+        qputenv("SHELL", shell);
         set("suggest-commands", true);
         QSignalSpy sent(term(), &TerminalView::typed);
         print("\x1b]133;A\x07$ \x1b]133;B\x07git p");

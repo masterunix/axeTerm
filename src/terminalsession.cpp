@@ -237,9 +237,10 @@ void TerminalView::start()
     }, error);
     m_age.start();
     if (!m_pty) {
-        const std::string msg = "\x1b[31m" + error + "\x1b[0m\r\n";
+        const std::string msg = "\x1b[31m" + error + "\x1b[0m\r\n\r\n\x1b[0;2m[press any key to close]\x1b[0m";
         vt(msg.data(), msg.size());
         m_waitKey = m_exited = true;
+        damage();
         return;
     }
     if (session) { session->hold(m_id, m_pty->fd(), m_pty->pid()); session->touch(); }

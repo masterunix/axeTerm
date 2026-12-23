@@ -301,7 +301,7 @@ QStringList App::shellHistory() const
         if (f.size() > (2 << 20)) f.seek(f.size() - (2 << 20)); // the end of it is enough
         return f.readAll().split('\n');
     };
-    const QString home = QDir::homePath(), data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString home = QDir::homePath(), own = qEnvironmentVariable("XDG_DATA_HOME"), data = own.isEmpty() ? home + "/.local/share" : own; // fish does so on a Mac as well
     const QString shell = qEnvironmentVariable("SHELL").section('/', -1);
     if (shell == "fish") { for (const QByteArray &b : lines(data + "/fish/fish_history")) if (b.startsWith("- cmd: ")) {
         QString c; // a line break is \\n there, and a backslash two
