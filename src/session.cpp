@@ -28,6 +28,8 @@
 
 Session *Session::s_self = nullptr;
 
+static constexpr int kGoneTogether = 200;
+
 static constexpr qint64 kTogether = 10'000;               // closed within these ms: one goodbye, not several
 static constexpr qint64 kForget = 2LL * 24 * 3600 * 1000; // windows closed on purpose
 static constexpr int kSaveEvery = 2000, kTextEvery = 10'000, kQuiet = 700, kGone = 10;
@@ -198,16 +200,16 @@ void Session::touch()
 
 void Session::tick()
 {
-    if (!m_lastSave.isValid() || m_lastSave.elapsed() >= (m_changed ? 400 : kSaveEvery)) save();
+    if (!m_lastSave.isValid() || m_lastSave.elapsed() >= (m_changed && !m_trouble ? 400 : kSaveEvery)) save();
     TerminalView *next = nullptr; // one at a time, the one that has waited longest
     bool more = m_changed;
     for (TerminalView *t : std::as_const(TerminalView::panes())) {
         if (!t->unsaved()) continue;
         more = true;
-        if ((t->savedAgo() >= kTextEvery || (t->quietFor() >= kQuiet && t->savedAgo() >= kQuiet)) && (!next || t->savedAgo() > next->savedAgo())) next = t;
+        if ((t->savedAgo() >= (m_trouble ? kSaveEvery : kTextEvery) || (!m_trouble && t->quietFor() >= kQuiet && t->savedAgo() >= kQuiet)) && (!next || t->savedAgo() > next->savedAgo())) next = t;
     }
     if (next) saveText(next);
-    if (!more) { save(); m_tick.stop(); }
+    if (!more) { save(); if (!m_changed) m_tick.stop(); }
 }
 
 void Session::save()
@@ -230,7 +232,8 @@ void Session::save()
     const QByteArray now_ = QJsonDocument(o).toJson(QJsonDocument::Compact);
     if (now_ == m_written) return;
     o["saved"] = double(now());
-    if (writeState(m_dir, o)) { m_written = now_; takeOverAll(); }
+    if (writeState(m_dir, o)) { m_written = now_; m_trouble = false; takeOverAll(); }
+    else m_trouble = m_changed = true; // the next tick tries again
     // Texts of panes that are gone
     for (const QString &f : QDir(m_dir).entryList(QDir::Files))
         if (f != "lock" && f != "state.json" && !known.contains(f.section('.', 0, 0)) && !TerminalView::panes().contains(f.section('.', 0, 0))) QFile::remove(file(f));
@@ -244,12 +247,22 @@ void Session::saveText(TerminalView *t)
     bool alternate = false;
     const QByteArray text = t->contents(&alternate);
     const QString to = file(t->paneId()) + (alternate ? ".alt" : "");
-    m_writer.start([text, to] {
+    m_writer.start([this, text, to, id = t->paneId()] {
         QSaveFile f(to);
-        if (!f.open(QIODevice::WriteOnly)) return;
-        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-        f.write(qCompress(text, 3));
-        if (f.commit() && !to.endsWith(".alt")) QFile::remove(to + ".alt"); // that program is gone
+        bool ok = f.open(QIODevice::WriteOnly);
+        if (ok) {
+            f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+            f.write(qCompress(text, 3));
+            ok = f.commit();
+        }
+        if (ok && !to.endsWith(".alt")) QFile::remove(to + ".alt"); // that program is gone
+        // It counts as saved since it was asked for. If that was wrong, it is due again, also when nothing more is printed.
+        QMetaObject::invokeMethod(this, [this, ok, id] {
+            m_trouble = !ok;
+            if (ok) return;
+            if (auto *t = TerminalView::panes().value(id)) t->touchSaved();
+            stir();
+        }, Qt::QueuedConnection);
     });
 }
 
@@ -269,6 +282,16 @@ void Session::flush(bool texts)
     m_writer.waitForDone();
 }
 
+// The last ten that were closed, and all that said goodbye together, however many: those come back by themselves.
+void Session::trimGone()
+{
+    const auto at = [&](qsizetype i) { return qint64(m_gone[i].value("closed").toDouble()); };
+    qsizetype first = m_gone.size() - 1;
+    while (first > 0 && at(first) - at(first - 1) <= kTogether) --first;
+    first = qMin(first, qMax<qsizetype>(0, m_gone.size() - kGone));
+    m_gone.remove(0, qBound<qsizetype>(0, qMax(first, m_gone.size() - kGoneTogether), m_gone.size()));
+}
+
 void Session::closed(QQuickWindow *w, bool ended, bool killed)
 {
     if (!on()) return;
@@ -286,7 +309,7 @@ void Session::closed(QQuickWindow *w, bool ended, bool killed)
         for (const QString &p : std::as_const(mine)) if (auto *t = TerminalView::panes().value(p); t && t->unsaved()) saveText(t);
         o["closed"] = double(now());
         m_gone << o;
-        while (m_gone.size() > kGone) m_gone.removeFirst();
+        trimGone();
     }
     save();
 }
@@ -461,7 +484,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
         if (const QString s = r.state.value("socket").toString(); !s.isEmpty()) found.sockets << s; // written before 2026-12-24
     }
     std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
-    while (m_gone.size() > kGone) m_gone.removeFirst();
+    trimGone();
     // Programs in panes that were too new to be written down get a tab each.
     QSet<QString> known;
     for (const QJsonObject &w : std::as_const(m_open)) eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); });

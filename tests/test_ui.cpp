@@ -1928,12 +1928,16 @@ for line in sys.stdin:
         term()->scrollTo(1);
         // A jump, but not a step
         QSignalSpy jumps(term(), &TerminalView::cursorJumped);
-        print("\x1b[2J\x1b[5;5H");
-        QTest::qWait(60);
+        const double cell = term()->cellSize().width();
+        print("\x1b[2J\x1b[5;1H");
+        QTRY_VERIFY(term()->cursorRect().y() > 3 * term()->cellSize().height() && term()->cursorRect().y() < 6 * term()->cellSize().height());
+        const double edge = term()->cursorRect().x();
+        print("\x1b[5;5H");
+        QTRY_COMPARE(term()->cursorRect().x(), edge + 4 * cell); // seen, and not only asked for
         QCOMPARE(jumps.size(), 0);
         set("cursor-trail", true);
         print("\x1b[5;6H");
-        QTest::qWait(60);
+        QTRY_COMPARE(term()->cursorRect().x(), edge + 5 * cell);
         QCOMPARE(jumps.size(), 0);
         print("\x1b[9;40H");
         QTRY_COMPARE(jumps.size(), 1);
@@ -2359,6 +2363,64 @@ for line in sys.stdin:
         QVERIFY(js("effects.lastUpdate").toDouble() > was);
         QTRY_COMPARE_WITH_TIMEOUT(js("effects.fading").toBool(), false, 4000); // and it comes to rest
         m_cfg->unset("persistence");
+    }
+    void whatEndsBehindAPanel()
+    {
+        // A hidden tab that has ended is still in the list that is open
+        js("newTab('', 'sleep 0.6')");
+        act("bury_tab");
+        QCOMPARE(tabs(), 1);
+        act("buried_tabs");
+        QTRY_COMPARE(js("buried.length").toInt(), 0);
+        QTest::qWait(60);
+        key(Qt::Key_Return);
+        QTest::qWait(30);
+        QCOMPARE(tabs(), 1);
+        QVERIFY(term() && term()->hasActiveFocus());
+        // What is read goes with its tab, however that ends
+        for (const char *how : {"act", "end", "undo"}) {
+            set("undo-timeout", how == QByteArray("undo") ? 5 : 0);
+            act("new_tab");
+            print("# Sample\r\n");
+            term()->selectAll();
+            act("read");
+            QCOMPARE(js("reader.open").toBool(), true);
+            if (how == QByteArray("end")) js("page.closePane(page.current)"); else act("close_tab");
+            QTRY_COMPARE(tabs(), 1);
+            QCOMPARE(js("reader.open").toBool(), false);
+            QVERIFY(term()->hasActiveFocus());
+        }
+        m_cfg->unset("undo-timeout");
+        // A neighbor ends: the reader stays, and keeps the keyboard
+        act("split_right");
+        act("new_tab");
+        act("goto_tab:1");
+        print("# Sample\r\n");
+        term()->selectAll();
+        act("read");
+        js("page.closePane(page.order(page.tree)[0])");
+        QTRY_COMPARE(panes(), 1);
+        QCOMPARE(js("reader.open && reader.activeFocus").toBool(), true);
+        QSignalSpy typed(term(), &TerminalView::typed);
+        type("test");
+        QCOMPARE(typed.size(), 0);
+        key(Qt::Key_Escape);
+        QVERIFY(term()->hasActiveFocus());
+        // The overview keeps the tab that was in front, whoever ends
+        act("new_tab");
+        act("new_tab"); // four, the third in front
+        act("goto_tab:3");
+        TerminalView *third = term();
+        act("tab_overview");
+        js("shut(tabModel.get(1).page)");
+        QTRY_COMPARE(tabs(), 3);
+        key(Qt::Key_Return);
+        QCOMPARE(term(), third);
+        act("tab_overview");
+        js("shut(tabModel.get(2).page)");
+        QTRY_COMPARE(tabs(), 2);
+        key(Qt::Key_Return);
+        QCOMPARE(term(), third);
     }
     void overviewOutlivesItsTab()
     {

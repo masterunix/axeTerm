@@ -131,6 +131,7 @@ Window {
         folded = folded.concat([name])
     }
     property var before: null      // the tab used last
+    property var seen: null        // the one in front, also while it is being removed
     property bool broadcastAll: false
     property var buried: []        // hidden, and running
     property var caught: []        // what "capture" triggers found: { text, pane }
@@ -168,6 +169,7 @@ Window {
         say("Hidden. It keeps running")
     }
     function unbury(p) {
+        if (!p || !buried.includes(p)) { say("That tab has ended"); return } // the list it was chosen from may be older
         buried = buried.filter(b => b !== p)
         tabs.append({ page: p })
         selectTab(tabs.count - 1)
@@ -512,7 +514,9 @@ Window {
     function selectTab(i) {
         if (!(i >= 0 && i < tabs.count)) return // or no number at all
         search.hide()
-        if (page && tabs.get(i).page !== page) for (const o of [replay, palette, reader]) if (o.open) o.hide()
+        // What covers the terminal belongs to the tab it was opened over, also if that is gone by now.
+        if (tabs.get(i).page !== seen) for (const o of [replay, palette, reader]) if (o.open) o.hide()
+        seen = tabs.get(i).page
         if (page && tabs.get(i).page !== page) before = page
         current = i
         tabs.get(i).page.used = Date.now()
@@ -537,7 +541,8 @@ Window {
         else if (p.group && near(to - 1) !== p.group && near(to + 1) !== p.group && groups().length && allPages().filter(q => q.group === p.group).length > 1) p.group = ""
         ++groupStamp
     }
-    function refocus() { if (dialog.open) dialog.forceActiveFocus(); else if (overview.open) overview.forceActiveFocus(); else if (page && page.current) page.current.forceActiveFocus() }
+    function cover() { for (const o of [dialog, reader, replay, overview, agentList, composer]) if (o.open) return o; return null } // nobody types into what is behind it
+    function refocus() { const o = cover(); if (o) o.takeFocus ? o.takeFocus() : o.forceActiveFocus(); else if (page && page.current) page.current.forceActiveFocus() }
     function pickColor(title, color, then, back) { colors.show(title, color, then, back) }
     // For an option: cancelling leaves the file without it if it had none.
     // Picking one of these ends a chosen theme. Changing one's mind brings it back.
@@ -720,7 +725,7 @@ Window {
         }
         case "pane_to_tab": {
             const l = []
-            for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p !== page && !p.tmux) l.push({ title: (i + 1) + "  " + p.title, hint: "", run: () => movePane(p) }) }
+            for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p !== page && !p.tmux) l.push({ title: (i + 1) + "  " + p.title, hint: "", run: () => { if (indexOf(p) >= 0) movePane(p) } }) }
             if (l.length) palette.choose("Move this pane to", l); else toast.show("There is no other tab")
             break
         }

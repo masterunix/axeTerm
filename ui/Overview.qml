@@ -59,7 +59,7 @@ Rectangle {
     Keys.onReleased: e => { if (switching && (e.key === Qt.Key_Control || e.key === Qt.Key_Alt || e.key === Qt.Key_Meta)) { e.accepted = true; pick(at) } }
     color: Qt.alpha(overview.win.cfg.background, 0.94)
     readonly property int across: Math.max(1, Math.ceil(Math.sqrt(win.tabModel.count)))
-    function show() { switching = false; pointer = Qt.point(-1, -1); at = win.current; open = true; forceActiveFocus() }
+    function show() { switching = false; pointer = Qt.point(-1, -1); at = win.current; target = win.page; open = true; forceActiveFocus() }
     function hide() { if (open) { open = false; target = null; recent = []; win.refocus() } }
     function pick(i) { open = false; target = null; recent = []; if (i >= 0 && i < win.tabModel.count) win.selectTab(i); else win.refocus() }
     function move(by) { at = Math.max(0, Math.min(win.tabModel.count - 1, at + by)) }

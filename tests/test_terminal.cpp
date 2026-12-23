@@ -779,6 +779,38 @@ private slots:
             f.close();
         }
     }
+    void linksAreWhole()
+    {
+        setOption("double-click", "smart");
+        const std::pair<const char *, const char *> all[] = {{"http://[::1]", "http://[::1]"}, {"http://[::1]:80/a", "http://[::1]:80/a"}, {"see [http://[fe80::1]/x].", "http://[fe80::1]/x"},
+            {"(http://a.b/c_(d)).", "http://a.b/c_(d)"}, {"[http://a.b/c], and", "http://a.b/c"}, {"go to http://a.b/c?d=1!", "http://a.b/c?d=1"}};
+        for (const auto &[text, want] : all) {
+            auto *t = show(QByteArray(text) + "\r\nend");
+            QTRY_VERIFY(t->screenText().contains("end"));
+            const int at = int(QByteArray(text).indexOf("http")) + 4;
+            QCOMPARE(t->links().value(0), QString(want));
+            QVERIFY(t->smartSelect(at, 0));
+            QCOMPARE(t->selectedText(), QString(want));
+            t->clearSelection();
+            QTest::mouseMove(m_win.get(), cell(t, 1.5, 3.5));
+            QTest::mouseMove(m_win.get(), cell(t, at + 0.5, 0.5));
+            QTest::keyPress(m_win.get(), Qt::Key_Control, Qt::ControlModifier);
+            QTRY_COMPARE(t->hoveredLink(), QString(want));
+            QTest::keyRelease(m_win.get(), Qt::Key_Control);
+        }
+        // The same address twice: the line is under the one that is pointed at
+        auto *t = show("https://example.org/  https://example.org/\r\nhttps://example.org/\r\nend");
+        QTRY_VERIFY(t->screenText().contains("end"));
+        QTest::mouseMove(m_win.get(), cell(t, 5.5, 0.5));
+        QTest::keyPress(m_win.get(), Qt::Key_Control, Qt::ControlModifier);
+        QTRY_COMPARE(t->linkCells(), QRect(0, 0, 20, 1));
+        for (const auto &[p, where] : {std::pair(QPointF(26.5, 0.5), QRect(22, 0, 20, 1)), std::pair(QPointF(3.5, 1.5), QRect(0, 1, 20, 1)), std::pair(QPointF(5.5, 0.5), QRect(0, 0, 20, 1))}) {
+            QTest::mouseEvent(QTest::MouseMove, m_win.get(), Qt::NoButton, Qt::ControlModifier, cell(t, p.x(), p.y()));
+            QTRY_COMPARE(t->linkCells(), where);
+        }
+        QTest::keyRelease(m_win.get(), Qt::Key_Control);
+        setOption("double-click", "word");
+    }
     void copyModeSelectsWithKeys()
     {
         auto *t = record("");

@@ -211,6 +211,7 @@ public:
     Q_INVOKABLE QStringList links() const;
     Q_INVOKABLE QString noteAt(int row) const { return m_rowTimes.value(row); } // what is at the right edge there
     Q_INVOKABLE void follow(const QString &link) { openLink(link); }
+    QRect linkCells() const { return m_linkSpans.isEmpty() ? QRect() : QRect(m_linkSpans[0].x0, m_linkSpans[0].row, m_linkSpans[0].x1 - m_linkSpans[0].x0 + 1, 1); } // the first line of the one pointed at
     Q_INVOKABLE bool copyAs(const QString &how);     // styled, html, codes, line, base64
     Q_INVOKABLE QString pasteAs(const QString &how, const QString &file = {}); // line, spaces, base64, decoded, plain, file; what went wrong
     Q_INVOKABLE void restart();
@@ -316,7 +317,8 @@ private:
     struct Image { quint64 generation = 0; QImage pixels; };
     struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; QByteArray fold; }; // fold: the lines this one stands for
     struct Frame { qint64 at; QSize grid; QByteArray packed; };
-    struct Span { int row, x0, x1; bool current; };
+    struct Span { int row, x0, x1; bool current; bool operator==(const Span &) const = default; };
+    static QString trimmedLink(QString link); // without what belongs to the sentence around it
 
     // session
     void start();

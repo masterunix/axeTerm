@@ -61,6 +61,14 @@ int main(int argc, char *argv[])
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QQuickWindow::setDefaultAlphaBuffer(true); // for background-opacity
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts); // for web pages in panes, should there be any
+    // Everything after -e belongs to the command, dashes included. Qt must not see it: it takes what it knows, like --reverse.
+    QStringList command;
+    for (int i = 1; i < argc; ++i) {
+        if (qstrcmp(argv[i], "-e") != 0) continue;
+        for (int k = i + 1; k < argc; ++k) command << QString::fromLocal8Bit(argv[k]);
+        argv[i] = nullptr;
+        argc = i;
+    }
     QGuiApplication app(argc, argv);
 
     QCommandLineParser cli;
@@ -84,13 +92,7 @@ int main(int argc, char *argv[])
     adopt.setFlags(QCommandLineOption::HiddenFromHelp);
     cli.addOptions({renew, adopt, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
-    // Everything after -e belongs to the command, dashes included.
-    QStringList args = app.arguments(), command;
-    if (const qsizetype i = args.indexOf("-e"); i > 0) {
-        command = args.mid(i + 1);
-        args = args.mid(0, i);
-    }
-    cli.process(args);
+    cli.process(app);
 
     if (cli.isSet(renew)) {
         int n = 0;

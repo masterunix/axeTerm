@@ -1129,10 +1129,7 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
     for (auto it = re.globalMatch(text); it.hasNext();) {
         QString m;
         auto match = it.next();
-        m = match.captured();
-        // Trailing punctuation belongs to the sentence, unless it closes a bracket.
-        while (!m.isEmpty() && (QStringLiteral(".,;:!?").contains(m.back()) || (m.back() == ')' && m.count('(') < m.count(')')) || m.back() == ']'))
-            m.chop(1);
+        m = trimmedLink(match.captured());
         const int from = int(match.capturedStart()), to = from + int(m.size()) - 1;
         if (at < from || at > to) continue;
         if (!m.contains("://") && !m.startsWith("mailto:")) {
@@ -1164,7 +1161,7 @@ void TerminalView::updateLink(QPointF pos, Qt::KeyboardModifiers mods)
     QString link;
     const QPoint c = cellAt(pos, false);
     if ((mods & Qt::ControlModifier) && c.x() >= 0 && c.y() >= 0 && c.x() < m_cols && c.y() < m_rows) link = linkAt(c, &spans);
-    if (link == m_link && spans.size() == m_linkSpans.size()) return;
+    if (link == m_link && spans == m_linkSpans) return; // the same address may stand there twice
     m_link = link;
     m_linkSpans = spans;
     setCursor(link.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);

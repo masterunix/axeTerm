@@ -164,7 +164,7 @@ Item {
             if (current === pane) current = order(tree)[0]
             pane.destroy()
             relayout()
-            if (visible) focusPane(current)
+            if (visible) settle(current)
             return
         }
         const hit = find(tree, pane, null)
@@ -179,7 +179,7 @@ Item {
             current = f
             pane.destroy()
             relayout()
-            if (visible) focusPane(f)
+            if (visible) settle(f)
             return
         }
         if (!hit.parent) { if (!last) last = save(); tree = null; pane.destroy(); emptied(); return }
@@ -194,8 +194,10 @@ Item {
         }
         pane.destroy()
         relayout()
-        if (visible) focusPane(current)
+        if (visible) settle(current)
     }
+    // After one has ended: the focus goes to its neighbor, but not away from what covers them.
+    function settle(p) { if (host.cover()) { current = p; host.refocus() } else focusPane(p) }
     // Takes a pane out without ending it.
     function release(pane) {
         if (floating(pane)) {

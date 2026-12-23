@@ -122,21 +122,40 @@ class Pane:
         queue = asyncio.Queue()
         entry = (queue, wanted | {"pane_closed"} if wanted else wanted)
         app._listeners.append(entry)
+
+        def fits(number, event):
+            if number <= seen or event.get("pane") != self.id:
+                return False
+            if not wanted or event["event"] in wanted:
+                if self.id in app._since:
+                    app._since[self.id] = number
+                return True
+            if event["event"] == "pane_closed":
+                raise Error("the pane is gone")
+            return False
+
         try:
-            await app._subscribe()
-            while True:
-                for number, event in list(app._recent):
-                    if number <= seen or event.get("pane") != self.id:
-                        continue
-                    if not wanted or event["event"] in wanted:
-                        if self.id in app._since:
-                            app._since[self.id] = number
-                        return event
-                    if event["event"] == "pane_closed":
-                        raise Error("the pane is gone")
-                seen = max(seen, app._count)
-                if await queue.get() is None:
-                    raise Error("axeTerm has ended")
+            if not app._ended:
+                await app._subscribe()
+            # What came before we listened, and what came since, each once and in order.
+            past = {number: event for kept in app._recent.get(self.id, ()) for number, event in kept}
+            over = app._ended
+            while not queue.empty():
+                item = queue.get_nowait()
+                if item is None:
+                    over = True
+                else:
+                    past[item[0]] = item[1]
+            for number in sorted(past):
+                if fits(number, past[number]):
+                    return past[number]
+            while not over:
+                item = await queue.get()
+                if item is None:
+                    break
+                if fits(*item):
+                    return item[1]
+            raise Error("axeTerm has ended")
         finally:
             app._listeners.remove(entry)
 
@@ -155,7 +174,9 @@ class App:
     def __init__(self, reader, writer):
         self._reader, self._writer = reader, writer
         self._next, self._answers, self._listeners, self._events = 0, {}, [], None
-        self._recent, self._count, self._since = collections.deque(maxlen=1000), 0, {}  # events, numbered, and what was sent when
+        # Events, numbered, for every pane by itself: many new titles must not push out the end of a command, and one
+        # busy pane not what happened in another. And the number at which something was sent to a pane.
+        self._recent, self._count, self._since = {}, 0, {}
         self._ended = False
         self._task = asyncio.ensure_future(self._read())
 
@@ -165,10 +186,11 @@ class App:
                 message = json.loads(line)
                 if "event" in message:
                     self._count += 1
-                    self._recent.append((self._count, message))
+                    often, seldom = self._recent.setdefault(message.get("pane"), (collections.deque(maxlen=200), collections.deque(maxlen=1000)))
+                    (often if message["event"] in ("title", "folder", "process", "bell", "focus") else seldom).append((self._count, message))
                     for queue, wanted in self._listeners:
                         if not wanted or message["event"] in wanted:
-                            queue.put_nowait(message)
+                            queue.put_nowait((self._count, message))
                 elif (waiting := self._answers.pop(message.get("id"), None)) and not waiting.done():
                     if "error" in message:
                         waiting.set_exception(Error(message["error"]))
@@ -210,13 +232,15 @@ class App:
 
     async def events(self, *names):
         """Events as they happen: async for event in app.events("bell", "agent")"""
+        if self._ended:
+            return
         queue = asyncio.Queue()
         entry = (queue, set(names))
         self._listeners.append(entry)
         try:
             await self._subscribe()
-            while (event := await queue.get()) is not None:
-                yield event
+            while not (self._ended and queue.empty()) and (item := await queue.get()) is not None:
+                yield item[1]
         finally:
             self._listeners.remove(entry)
 

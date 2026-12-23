@@ -75,13 +75,19 @@ void TerminalView::scrollToRow(int row) { scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWP
 
 // ---- what the text holds ----------------------------------------------------------
 
+// Punctuation at the end is the sentence's, unless it closes a bracket: http://[::1] is whole.
+QString TerminalView::trimmedLink(QString m)
+{
+    while (!m.isEmpty() && (QStringLiteral(".,;:!?").contains(m.back()) || (m.back() == ')' && m.count('(') < m.count(')')) || (m.back() == ']' && m.count('[') < m.count(']')))) m.chop(1);
+    return m;
+}
+
 QStringList TerminalView::links() const
 {
     static const QRegularExpression re(R"((?:https?://|mailto:)[^\s<>"'`│┃║]+)");
     QStringList l;
     for (auto it = re.globalMatch(screenText()); it.hasNext();) {
-        QString m = it.next().captured();
-        while (!m.isEmpty() && (QStringLiteral(".,;:!?]").contains(m.back()) || (m.back() == ')' && m.count('(') < m.count(')')))) m.chop(1);
+        const QString m = trimmedLink(it.next().captured());
         l.removeAll(m);
         l.prepend(m); // the newest first
     }
@@ -607,12 +613,12 @@ bool TerminalView::smartSelect(int column, int row)
     for (int y = first; y <= last; ++y) text += rowText(y);
     const int at = (row - first) * m_cols + column;
     static const QStringList known = {
-        R"([a-z][a-z0-9+.-]*://[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}])", R"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)",
+        R"([a-z][a-z0-9+.-]*://[^\s<>"'`]+)", R"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)",
         R"((?:~|\.{1,2})?/?[\w.+@%-]+(?:/[\w.+@%-]+)+/?(?::\d+)*)", R"((?<=")[^"]+(?="))", R"((?<=')[^']+(?='))", R"((?<=`)[^`]+(?=`))"};
     for (const QString &rule : config()->list("smart-select") + known) {
         for (auto it = QRegularExpression(rule).globalMatch(text); it.hasNext();) {
             const auto m = it.next();
-            const int from = int(m.capturedStart()), to = int(m.capturedEnd()) - 1;
+            const int from = int(m.capturedStart()), to = from + int(rule == known[0] ? trimmedLink(m.captured()).size() : m.capturedLength()) - 1;
             if (to < from || at < from || at > to) continue;
             GhosttySelection s{};
             GhosttyPoint a{}, b{};

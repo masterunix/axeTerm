@@ -663,7 +663,7 @@ print(await ask(), await ask(), *await asyncio.gather(ask(), ask()))
     # The arguments of a program, the empty ones as well
     with open(w.home + "/args.py", "w") as f:
         f.write("import sys\nprint('ARGS', sys.argv[1:], flush=True)\nsys.stdin.read()\n")
-    args = ["", "hello", "", "two words", 'x"y', "--flag", ""]
+    args = ["", "hello", "", "two words", 'x"y', "--flag", "--reverse", "-reverse", "--version", "-e", ""]
     b = w.start("-e", "python3", w.home + "/args.py", *args)
     b.shows(repr(args), w.wait(b.panes, "a pane")[0]["pane"])
 
@@ -718,6 +718,44 @@ def fullDisk(w):
     d.ends()
     records = [d for d in os.listdir(w.sessions) if os.path.exists(f"{w.sessions}/{d}/state.json")]
     assert len(records) == 1, records  # the old ones are gone in the end
+
+
+def elevenWindows(w):
+    """All windows of one goodbye come back, however many. Of those closed long before, the last ten can be reopened."""
+    a = w.start()
+    one = a.first()
+    a.send("echo never-lose-$((310+2))\r", one)
+    a.shows("never-lose-312", one)
+    for _ in range(12):
+        a.act("new_window")
+    w.wait(lambda: len(a.panes()) == 13, "the windows")
+    ids = {p["pane"] for p in a.panes()}
+    a.act("quit")
+    a.ends()
+    b = w.start()
+    w.wait(lambda: {p["pane"] for p in b.panes()} == ids, "all of them")
+    b.shows("never-lose-312", one)
+
+
+def writeRetry(w):
+    """A text that could not be written is written later, also if nothing more is printed."""
+    unlimited = (resource.RLIM_INFINITY, resource.RLIM_INFINITY)
+    a = w.start(before=lambda: signal.signal(signal.SIGXFSZ, signal.SIG_IGN))
+    one = a.first()
+    a.send("echo initial-$((6*7))\r", one)
+    a.shows("initial-42", one)
+    a.saved()
+    resource.prlimit(a.p.pid, resource.RLIMIT_FSIZE, (0, resource.RLIM_INFINITY))
+    a.send("echo updated-$((6*7))\r", one)
+    a.shows("updated-42", one)
+    a.saved()
+    resource.prlimit(a.p.pid, resource.RLIMIT_FSIZE, unlimited)
+    a.act("new_tab")
+    time.sleep(5)
+    a.ends(signal.SIGKILL)  # no goodbye that would write it after all
+    b = w.start()
+    w.wait(lambda: len(b.panes()) == 2, "both tabs")
+    b.shows("updated-42", one)
 
 
 def damaged(w):
@@ -826,7 +864,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
