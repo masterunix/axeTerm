@@ -551,7 +551,7 @@ private slots:
         auto *t = show("");
         auto column = [&](const QByteArray &s) { t->printForTest("\x1b[2J\x1b[H" + s); return t->inspect()["cursor"].toString().section(',', 0, 0); };
         const QByteArray woman = "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb", flag = "\xf0\x9f\x87\xae\xf0\x9f\x87\xb3", heart = "\xe2\x9d\xa4\xef\xb8\x8f";
-        for (const char *reset : {"", "\x1bc", "\x1b[!p"}) {
+        for (const char *reset : {"", "\033c", "\033[!p"}) {
             t->printForTest(reset);
             QCOMPARE(column(woman), QString("column 3"));
             QCOMPARE(column(flag), QString("column 3"));

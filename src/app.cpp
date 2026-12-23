@@ -20,6 +20,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QLockFile>
 #include <QLibraryInfo>
 #include <QLocalSocket>
 #include <QProcess>
@@ -128,6 +129,10 @@ void App::listen()
 {
     if (m_server.isListening()) return;
     m_server.setSocketOptions(QLocalServer::UserAccessOption); // it can type into shells
+    // One after the other: two that start at once would both find it free, and the first one would lose it.
+    const QFileInfo main(socketName());
+    QLockFile turn(main.path() + "/." + main.fileName() + ".lock");
+    turn.tryLock(5000);
     // Ask first: with that option Qt moves its socket over whatever is there, and an
     // axeTerm that was reachable would not be any more.
     QLocalSocket probe;

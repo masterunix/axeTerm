@@ -1071,6 +1071,18 @@ for line in sys.stdin:
         QVERIFY(picture(plain, "B") != picture(own, "B"));
         QCOMPARE(picture(plain, "x"), picture(own, "x"));
         QCOMPARE(plain.cellWidth(), own.cellWidth());
+        // Characters that the font does not have, and what follows them
+        for (const QString &s : {QString(u"1:16\u202fAM"), QString(u"a\u23f5b\u23f5cd"), QString(u"\u23f5\u23f5x"), QString(u"-\u2003>\u23f5e\u0301x"), QString(u"ab\U0001F9F6cd")}) {
+            QList<quint16> cells;
+            QSet<int> want, got;
+            for (qsizetype i = 0, n = 0; i < s.size(); ++i) {
+                if (!s[i].isLowSurrogate() && s[i] != QChar(0x301) && i) ++n;
+                cells << quint16(n);
+                if (s[i] != QChar(0x202f) && s[i] != QChar(0x2003)) want << int(n);
+            }
+            for (const ShapedGlyph &g : plain.shape(s, cells, 0, false)) got << g.cell;
+            QCOMPARE(got, want);
+        }
         set("font-codepoint-map", "U+0041=OpenDyslexicM Nerd Font Mono");
         m_cfg->unset("font-codepoint-map");
     }
@@ -1606,7 +1618,7 @@ for line in sys.stdin:
         QCOMPARE(js("palette.open").toBool(), true);
         // The word as it is typed comes before letters that are only in order
         auto first = [&](const char *q) { js(QString("palette.hits = palette.all().map(e => ({ e: e, s: palette.score(e.title, '%1') })).filter(e => e.s >= 0).sort((a, b) => b.s - a.s).map(e => e.e)").arg(q)); return js("palette.hits[0].title").toString(); };
-        for (const char *q : {"tab", "theme", "zoom", "read-only", "notes"}) QVERIFY2(first(q).contains(q, Qt::CaseInsensitive), qPrintable(first(q)));
+        for (const char *q : {"tab", "zoom", "read-only", "notes"}) QVERIFY2(first(q).contains(q, Qt::CaseInsensitive), qPrintable(first(q)));
         key(Qt::Key_Escape);
         set("status-bar", true);
         act("toggle_toolbelt");

@@ -200,10 +200,18 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
         const auto str = run.stringIndexes();
         const auto adv = font.advancesForGlyphIndexes(idx);
         const bool fallback = font.familyName() != m_primary;
-        int cluster = -1;
+        int cluster = -1, last = 0;
         double origin = 0;
+        // Behind a character from another font Qt 6.12 calls everything the first character of the text.
+        // Where a glyph is says it as well.
+        auto character = [&](qsizetype i) {
+            if (runs.size() < 2) return int(str.value(i));
+            int at = line.xToCursor(pos[i].x() + 0.25, QTextLine::CursorOnCharacter);
+            if (!run.isRightToLeft()) at = qMax(at, last); // an accent may reach back over the one before
+            return last = qBound(0, at, int(text.size()) - 1);
+        };
         for (qsizetype i = 0; i < idx.size(); ++i) {
-            const int cell = cells.value(str.value(i), 0);
+            const int cell = cells.value(character(i), 0);
             if (cell != cluster) {
                 cluster = cell;
                 origin = pos[i].x();

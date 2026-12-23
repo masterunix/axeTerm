@@ -668,6 +668,27 @@ print(await ask(), await ask(), *await asyncio.gather(ask(), ask()))
     b.shows(repr(args), w.wait(b.panes, "a pane")[0]["pane"])
 
 
+def atOnce(w):
+    """Several that start in the same moment can all be reached."""
+    env = dict(w.env)
+    with open(w.dir + "/slow.c", "w") as f:  # their sockets take a while to appear, so that they get in each other's way
+        f.write("""#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <sys/socket.h>
+#include <unistd.h>
+int bind(int fd, const struct sockaddr *a, socklen_t n) {
+    int (*real)(int, const struct sockaddr *, socklen_t) = dlsym(RTLD_NEXT, "bind");
+    if (a->sa_family == AF_UNIX) usleep(300000);
+    return real(fd, a, n);
+}
+""")
+    if shutil.which("cc") and subprocess.run(["cc", "-shared", "-fPIC", w.dir + "/slow.c", "-o", w.dir + "/slow.so", "-ldl"]).returncode == 0:
+        env["LD_PRELOAD"] = w.dir + "/slow.so"
+    for _ in range(3):
+        w.started.append(subprocess.Popen([BUILD + "/axeterm", "--config", w.home + "/config"], env=env, cwd="/", stdin=subprocess.DEVNULL))
+    w.wait(lambda: sum(len(Term(w, None, s).panes()) for s in w.sockets() if w.answers(s)) == 3, "all three")
+
+
 def nowhere(w):
     """Without XDG_RUNTIME_DIR everybody still looks in the same place."""
     os.mkdir(w.dir + "/tmp")
@@ -706,7 +727,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
