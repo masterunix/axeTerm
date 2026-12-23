@@ -160,6 +160,7 @@ Item {
         if (floating(pane)) {
             floats = floats.filter(f => f.pane !== pane)
             panes = panes.filter(p => p !== pane)
+            if (zoomed === pane) zoomed = null
             if (current === pane) current = order(tree)[0]
             pane.destroy()
             relayout()
@@ -284,9 +285,9 @@ Item {
     function swap(dx, dy) {
         const from = current
         if (floating(from)) return
-        focusTowards(dx, dy)
-        const to = current
-        if (from === to || tmux) return
+        const to = towards(dx, dy, false, true)
+        if (!to) return
+        if (tmux) { tmux.run("swap-pane -s " + from.tmuxPane + " -t " + to.tmuxPane); tmux.run("select-pane -t " + from.tmuxPane); return }
         const a = find(tree, from, null).node, b = find(tree, to, null).node
         a.pane = to; b.pane = from
         relayout()
@@ -305,11 +306,12 @@ Item {
         const l = order(tree).concat(floatsShown ? floats.map(f => f.pane) : [])
         focusPane(l[(l.indexOf(current) + step + l.length) % l.length])
     }
-    function focusTowards(dx, dy, wrap) {
-        // Nearest pane whose edge lies that way and that overlaps this one.
-        const c = current
+    function focusTowards(dx, dy, wrap) { focusPane(towards(dx, dy, wrap, false)) }
+    function towards(dx, dy, wrap, tiles) {
+        // Nearest pane whose edge lies that way and that overlaps this one. What is hidden stays hidden.
+        const c = current, all = panes.filter(p => !floating(p) || (floatsShown && !tiles))
         let best = null, score = 1e9
-        for (const p of panes) {
+        for (const p of all) {
             if (p === c) continue
             const ahead = dx > 0 ? p.x - (c.x + c.width) : dx < 0 ? c.x - (p.x + p.width)
                         : dy > 0 ? p.y - (c.y + c.height) : c.y - (p.y + p.height)
@@ -321,14 +323,14 @@ Item {
             if (s < score) { score = s; best = p }
         }
         if (!best && wrap) { // around to the far side, on the same height
-            for (const p of panes) {
+            for (const p of all) {
                 if (p === c || !p.visible) continue
                 const overlap = dx ? Math.min(c.y + c.height, p.y + p.height) - Math.max(c.y, p.y) : Math.min(c.x + c.width, p.x + p.width) - Math.max(c.x, p.x)
                 const s = (dx > 0 ? p.x : dx < 0 ? -p.x - p.width : dy > 0 ? p.y : -p.y - p.height) * 1000 - overlap
                 if (overlap > 0 && s < score) { score = s; best = p }
             }
         }
-        focusPane(best)
+        return best
     }
     function toggleZoom() { if (tmux) { tmux.run("resize-pane -Z -t " + current.tmuxPane); return } if (panes.length > 1) { zoomed = zoomed ? null : current; relayout() } }
     function equalize() {
@@ -346,6 +348,12 @@ Item {
     // Moves the nearest divider that lies across the given direction.
     function resize(dx, dy) {
         if (tmux) { tmux.run("resize-pane -" + (dx < 0 ? "L" : dx > 0 ? "R" : dy < 0 ? "U" : "D") + " -t " + current.tmuxPane + " " + Math.max(1, Math.round(Math.abs(dx || dy) / (dx ? current.term.cellSize.width : current.term.cellSize.height)))); return }
+        const f = floating(current)
+        if (f) {
+            f.w = Math.max(0.15, Math.min(1, f.w + dx / Math.max(1, width))); f.h = Math.max(0.1, Math.min(1, f.h + dy / Math.max(1, height)))
+            relayout()
+            return
+        }
         let n = tree, best = null
         while (n && !n.pane) {
             if (n.across === (dx !== 0)) best = n

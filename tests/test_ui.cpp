@@ -486,6 +486,14 @@ for line in sys.stdin:
         act("focus_left");
         QTRY_VERIFY(term()->screenText().contains("over 42"));
         QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_index}"}), QString("0"));
+        const QString pane0 = tmux({"display-message", "-p", "#{pane_id}"});
+        act("swap_pane:right"); // tmux does that, too
+        QTRY_VERIFY(tmux({"list-panes", "-F", "#{pane_id}"}).endsWith(pane0));
+        QTRY_VERIFY(js("page.current.x").toDouble() > 100); // and the focus goes along
+        QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_id}"}), pane0);
+        act("swap_pane:left");
+        QTRY_VERIFY(tmux({"list-panes", "-F", "#{pane_id}"}).startsWith(pane0));
+        QTRY_VERIFY(term()->screenText().contains("over 42"));
         const int before = term()->gridSize().width();
         act("resize_split:right,100");
         QTRY_VERIFY(term()->gridSize().width() > before + 5);
@@ -2302,6 +2310,31 @@ for line in sys.stdin:
         QTest::keyClick(m_win, Qt::Key_C);
         QCOMPARE(tabs(), 2);
         write("");
+    }
+    void floatsAreNotTiles()
+    {
+        TerminalView *left = term();
+        act("split_right");
+        TerminalView *right = term();
+        act("new_float");
+        TerminalView *lifted = term();
+        // Its size, not a divider somewhere below
+        const double wide = js("page.current.width").toDouble(), ratio = js("page.tree.ratio").toDouble();
+        act("resize_split:right,60");
+        QVERIFY(js("page.current.width").toDouble() > wide + 40);
+        QCOMPARE(js("page.tree.ratio").toDouble(), ratio);
+        // Beside everything, so that it would be the nearest on that side
+        js("page.floats[0].x = 0.7; page.floats[0].w = 0.3; page.relayout(); page.focusPane(page.order(page.tree)[1])");
+        act("swap_pane:right");
+        QCOMPARE(term(), right);
+        act("swap_pane:left");
+        QCOMPARE(js("page.order(page.tree)[0].term").value<TerminalView *>(), right);
+        QCOMPARE(js("page.order(page.tree)[1].term").value<TerminalView *>(), left);
+        act("toggle_floats");
+        QCOMPARE(js("page.floatsShown").toBool(), false);
+        for (const char *way : {"left", "right", "up", "down", "right"}) act(QString("focus_%1").arg(way));
+        QCOMPARE(js("page.floatsShown").toBool(), false);
+        QVERIFY(term() != lifted);
     }
     void hiddenTabsOutliveTheOthers()
     {
