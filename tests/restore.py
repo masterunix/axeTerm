@@ -279,6 +279,9 @@ def restarting(w):
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
+    # Whoever starts next has to know at once that these are here.
+    kinds = [json.loads(cat(f"{w.sessions}/{d}/state.json") or "{}").get("kind") for d in os.listdir(w.sessions) if os.path.isdir(f"{w.sessions}/{d}")]
+    assert kinds == ["plain"] * 3, kinds
     names = []
     for i, t in enumerate((a, b, c)):
         one = t.first()

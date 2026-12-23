@@ -31,6 +31,8 @@ static constexpr qint64 kTogether = 10'000;               // closed within these
 static constexpr qint64 kForget = 2LL * 24 * 3600 * 1000; // windows closed on purpose
 static constexpr int kSaveEvery = 2000, kTextEvery = 10'000, kQuiet = 700, kGone = 10;
 
+static const char *const kinds[] = {"plain", "own", "drop"};
+
 static qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 static int lockFile(const QString &path, bool wait)
@@ -122,6 +124,8 @@ void Session::begin(Kind kind, const QJsonObject &start)
     if (run.isEmpty()) run = QDir::tempPath();
     m_keepPath = run + "/axeterm-keep-" + m_id.left(12);
     if (size_t(m_keepPath.toUtf8().size()) >= sizeof(sockaddr_un::sun_path)) m_keepPath.clear();
+    // Whoever starts in the next moment has to see that we are here.
+    writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", QJsonArray()}});
 }
 
 // forget: the user does not want to be remembered. Otherwise what was closed last stays for the next start.
@@ -202,7 +206,6 @@ void Session::save()
     QSet<QString> known;
     for (const auto *l : {&m_open, &m_gone})
         for (const QJsonObject &w : *l) { windows << w; eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); }); }
-    static const char *const kinds[] = {"plain", "own", "drop"};
     QJsonObject o{{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"socket", App::ownSocket()}, {"keep", m_keepPath}, {"windows", windows}};
     const QByteArray now_ = QJsonDocument(o).toJson(QJsonDocument::Compact);
     if (now_ == m_written) return;
@@ -369,7 +372,6 @@ Session::Found Session::claim(Kind kind, const QString &only)
     if (!m_open.isEmpty() || !m_gone.isEmpty()) {
         QJsonArray windows;
         for (const auto *l : {&m_open, &m_gone}) for (const QJsonObject &w : *l) windows << w;
-        static const char *const kinds[] = {"plain", "own", "drop"};
         writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", windows}});
     }
     for (const Record &r : std::as_const(records)) {
