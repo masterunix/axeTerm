@@ -152,8 +152,66 @@ private slots:
         QCOMPARE(Agent::fromTitle(QString::fromUtf8("\u2802 Fix the tabs"), &rest), QString("working"));
         QCOMPARE(rest, QString("Fix the tabs"));
         QCOMPARE(Agent::fromTitle(QString::fromUtf8("\u2733 Fix the tabs"), &rest), QString("idle"));
+        QCOMPARE(Agent::fromTitle(QString::fromUtf8("\u25d0 Fix the tabs"), &rest), QString("working")); // newer versions
+        QCOMPARE(Agent::fromTitle(QString::fromUtf8("\u25d1 Fix the tabs"), &rest), QString("working"));
+        QCOMPARE(rest, QString("Fix the tabs"));
         QCOMPARE(Agent::fromTitle("~/work", &rest), QString());
         QCOMPARE(rest, QString("~/work"));
+    }
+    // What Claude Code 2.1.355 sent, recorded, once a terminal had answered its question.
+    void programsReportTheirStatus()
+    {
+        auto *t = show("ready");
+        QTRY_VERIFY(t->screenText().contains("ready"));
+        auto say = [&](const char *what) { t->printForTest("\x1b]7501;" + QByteArray(what) + "\x07"); QCoreApplication::processEvents(); };
+        auto is = [&](const char *key) { return t->agent()[key].toString(); };
+        say("state=idle:app=claude-code");
+        QCOMPARE(is("name"), QString("claude"));
+        QCOMPARE(is("state"), QString("idle"));
+        t->printForTest("\x1b]0;Claude Code\x07");
+        QCOMPARE(is("task"), QString());
+        say("state=working:app=claude-code");
+        QCOMPARE(is("state"), QString("working"));
+        t->printForTest("\x1b]0;Touch the file\x07"); // no sign in front any more
+        QCOMPARE(is("state"), QString("working"));
+        QCOMPARE(is("task"), QString("Touch the file"));
+        QCOMPARE(t->title(), QString("Touch the file"));
+        say("state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiBscw==");
+        QCOMPARE(is("state"), QString("waiting"));
+        QCOMPARE(is("message"), QString("approve Bash: ls"));
+        say("state=working:app=claude-code");
+        say("state=working:app=claude-code:id=x1:title=V2FpdA==");
+        QCOMPARE(t->agent()["helpers"].toInt(), 1);
+        say("state=working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n");
+        QCOMPARE(is("detail"), QString("1 shell still running"));
+        // The plugin adds words, and does not contradict.
+        t->agentHook("claude", {{"hook_event_name", "Stop"}, {"last_assistant_message", "All there."}});
+        QCOMPARE(is("state"), QString("working"));
+        say("state=clear:id=x1");
+        say("state=done:app=claude-code");
+        QCOMPARE(is("state"), QString("done"));
+        QCOMPARE(is("message"), QString("All there."));
+        QCOMPARE(t->agent()["helpers"].toInt(), 0);
+        t->printForTest("quiet output"); // guessing from output is over
+        t->watchForTest();
+        QCOMPARE(is("state"), QString("done"));
+        say("state=clear");
+        QCOMPARE(is("name"), QString());
+        // A deploy to two places: what needs you comes first.
+        say("state=working:app=deploy:progress=40");
+        QCOMPARE(is("detail"), QString("40%"));
+        say("state=blocked:id=eu/db:kind=auth");
+        QCOMPARE(is("state"), QString("waiting"));
+        QCOMPARE(is("name"), QString("deploy"));
+        QCOMPARE(is("message"), QString("needs you to log in"));
+        say("state=clear:id=eu");
+        QCOMPARE(is("state"), QString("working"));
+    }
+    void programsLearnThatWeListen()
+    {
+        file("ask.sh", "stty raw -echo; printf '\\033]7501;?\\007'; head -c 12 | od -An -c | tr -d ' \\n'; sleep 60");
+        auto *t = open("sh " + m_dir.filePath("ask.sh"));
+        QTRY_VERIFY(t->screenText().contains("]7501;?:sta"));
     }
     void agentAsTheProgramOfAPane()
     {

@@ -1,0 +1,90 @@
+// axeTerm - remembers the windows, and brings them back. GPL-3.0-or-later.
+#pragma once
+#include <QElapsedTimer>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QObject>
+#include <QQuickWindow>
+#include <QThreadPool>
+#include <QTimer>
+#include <QVariant>
+#include <sys/types.h>
+
+class App;
+class TerminalView;
+
+// Every axeTerm keeps a folder with what is open in it, always up to date, so that it does not
+// matter how it ends:
+//   <state>/axeterm/sessions/<number>/   lock        held as long as that axeTerm lives
+//                                        state.json  windows, tabs, splits, what runs
+//                                        <pane>      the text in a pane, <pane>.alt that of a full-screen program
+// The next one takes over what belonged together at the end. Terminals themselves survive a crash
+// or a restart with the help of "axectl keep", see keep.h.
+class Session : public QObject {
+    Q_OBJECT
+public:
+    enum Kind { Plain, Own, Drop }; // the user's windows, one opened for some program, the drop-down
+    struct Found {
+        QVariantList windows;
+        QVariant drop;              // the drop-down window, for when it is asked for
+        QList<QJsonObject> elsewhere; // { id, class }: need an axeTerm of their own
+        QStringList sockets;        // where the programs taken over expect us
+    };
+    // What to type, or to run instead of a shell, to go on with the chat in this process.
+    struct Resume { QString typed, direct; };
+
+    explicit Session(App *app);
+    ~Session() override;
+    static Session *instance() { return s_self; }
+    static QString root();
+    static bool await(const QString &id);   // until the axeTerm that has it is gone
+    static QJsonObject peek(const QString &id);
+    static Resume resume(pid_t front, const QString &chat);
+
+    void begin(Kind kind, const QJsonObject &start); // from now on we are remembered
+    bool on() const { return m_lock >= 0; }
+    QString id() const { return m_id; }
+    Found claim(Kind kind, const QString &only = {});
+    QVariant reopen();                      // the window that was closed last, or nothing
+    void closed(QQuickWindow *w, bool ended, bool killed);
+    void touch();                           // tabs, splits or windows changed
+    void stir() { if (on() && !m_tick.isActive()) m_tick.start(); } // something was printed
+    void saveText(TerminalView *t);
+    void flush(bool texts);                 // now
+    bool leave();                           // everything is safe for the next one, which may start
+    void arrange(const QList<QQuickWindow *> &windows, const QVariantList &states);
+
+    // For the panes
+    struct Past { QByteArray text, alternate; };
+    Past past(const QString &pane);         // once
+    bool alive(const QString &pane, int *fd, pid_t *pid); // once
+    void hold(const QString &pane, int fd, pid_t pid);
+    void letGo(const QString &pane);
+
+private:
+    struct Alive { int fd; pid_t pid; };
+    void tick();
+    void save();
+    QJsonObject look(QQuickWindow *w);
+    QHash<QQuickWindow *, QJsonObject> places() const;
+    void takeOver(const QString &dir, const QJsonObject &record);
+    void fetch(const QString &path);
+    void end(bool forget);
+    QString file(const QString &name) const { return m_dir + '/' + name; }
+
+    static Session *s_self;
+    App *m_app;
+    QString m_id, m_dir, m_keepPath;
+    int m_lock = -1, m_keeper = -1;
+    Kind m_kind = Plain;
+    QJsonObject m_start;
+    QList<QJsonObject> m_open, m_gone;      // windows as last seen; the closed ones, the latest last
+    QByteArray m_written;
+    QHash<QString, Alive> m_alive;
+    QTimer m_tick;
+    QElapsedTimer m_lastSave, m_lastPlaces;
+    QHash<QQuickWindow *, QJsonObject> m_places;
+    bool m_changed = false;
+    QThreadPool m_writer;
+};

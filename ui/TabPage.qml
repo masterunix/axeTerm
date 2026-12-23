@@ -62,6 +62,10 @@ Item {
     property string tmuxWindow: ""
     property string tmuxName: ""
     property string tmuxChosen: "" // the pane tmux has made the active one, maybe before we know it
+    property bool killed: false    // its last program was ended by the system
+    onCustomTitleChanged: App.touch()
+    onOwnTintChanged: App.touch()
+    onGroupChanged: App.touch()
     signal emptied()
     signal painted()
     signal paneCreated(var pane)
@@ -69,8 +73,8 @@ Item {
     readonly property int gap: Math.max(1, Math.min(12, Config.opts.splitDividerWidth))
     onGapChanged: relayout()
 
-    function makePane(dir, command, profile) {
-        const p = App.createPane(page, { startDirectory: dir || "", command: command || "", profile: profile ?? Config.opts.defaultProfile })
+    function makePane(dir, command, profile, more) {
+        const p = App.createPane(page, Object.assign({ startDirectory: dir || "", command: command || "", profile: profile ?? Config.opts.defaultProfile }, more || {}))
         panes = panes.concat([p])
         paneCreated(p)
         return p
@@ -355,26 +359,40 @@ Item {
             f.pane.y = px(Math.max(title_, Math.min(height - f.pane.height, height * f.y)))
         }
         ++moved
+        App.touch()
         dividers = zoomed ? [] : lines
     }
-    function save() {
-        const walk = n => n.pane && n.pane.url ? { url: n.pane.url } : n.pane ? { id: n.pane.term.paneId, cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
-                                 : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
+    // full: with all it takes to go on, for the next start
+    function save(full) {
+        const leaf = t => Object.assign({ id: t.paneId, cwd: t.currentDirectory(), profile: t.profile, ssh: t.sshCommand() }, full ? t.keepsake() : {})
+        const walk = n => n.pane && n.pane.url ? { url: n.pane.url } : n.pane ? leaf(n.pane.term) : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
         if (tmux) return null // tmux keeps those
-        return tree ? { title: customTitle, tint: ownTint, group: group, tree: walk(tree), floats: floats.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, pane: walk({ pane: f.pane }) })) } : null
+        if (!tree) return null
+        const s = { title: customTitle, tint: ownTint, group: group, tree: walk(tree), floats: floats.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, pane: walk({ pane: f.pane }) })) }
+        if (full) { s.current = panes.filter(p => !p.url).findIndex(p => p === current); s.order = panes.filter(p => !p.url).map(p => p.term.paneId); s.zoomed = zoomed !== null }
+        return s
     }
     function webPane(url) { const p = App.createPane(page, { url: url, tmuxPane: "web" }); panes = panes.concat([p]); paneCreated(p); return p }
-    // What a saved window says to type there, as if somebody did.
-    function typed(p, text) { if (text) p.term.sendBytes(text); return p }
+    function revive(n) {
+        const p = makePane(n.cwd, n.ssh || n.command || "", n.profile || "", { paneId: n.id || "" })
+        p.term.setBefore(n)
+        if (n.type) p.term.typeWhenReady(n.type) // as if somebody did; without a return it only stands there
+        if (n.font) p.term.fontSize = n.font
+        for (const k of ["givenTitle", "givenBadge", "givenColor"]) if (n[k]) p.term[k] = n[k]
+        return p
+    }
     function restore(s) {
-        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : n.url ? { pane: webPane(n.url) } : { pane: typed(makePane(n.cwd, n.ssh || "", n.profile || ""), n.type) }
+        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : { pane: n.url ? webPane(n.url) : revive(n) }
         customTitle = s.title || ""
         ownTint = s.tint || ""
         tree = walk(s.tree)
         current = order(tree)[0]
         group = s.group || ""
         for (const f of s.floats || []) lift(walk(f.pane).pane, { x: f.x, y: f.y, w: f.w, h: f.h })
-        if (current && floating(current)) current = order(tree)[0]
+        const was = s.order && s.current >= 0 ? panes.find(p => !p.url && p.term.paneId === s.order[s.current]) : null
+        if (was) current = was
+        else if (current && floating(current)) current = order(tree)[0]
+        if (s.zoomed && current && panes.length > 1) zoomed = current
         relayout()
     }
 

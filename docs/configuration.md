@@ -166,7 +166,8 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `desktop-notifications` | `true` | Let programs notify you |
 | `bell-sound` `bell-attention` | `true` | `system` or a sound file; mark the window as urgent |
 | `confirm-close` | `true` | Ask when something is still running |
-| `restore-session` | `false` | Bring back tabs, splits and folders |
+| `restore-session` | `true` | Bring windows back at the next start, see below |
+| `restore-lines` | `10000` | Lines of text each pane gets back; `0` keeps no text on the disk |
 | `visual-bell` | `true` | |
 | `option-as-alt` | `true` | macOS |
 
@@ -314,12 +315,28 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
-`restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
+`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
 **Mouse:** right-click a tab for its menu, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
 `axeterm --save-arrangement work` saves the open windows, `axeterm --arrangement work` starts with them.
+
+## Windows come back
+
+Close axeTerm, let it crash, or restart the computer: the next start opens your windows as they were, with tabs, groups, splits, folders,
+sizes, the text in every pane and the marks beside the prompts. On Hyprland, several windows return to their workspaces.
+
+- **After a crash, or when axeTerm is killed,** the programs in the panes have kept running, and the new windows show them. The action
+  `restart_axeterm` does the same on purpose, for example to change to a newer version.
+- **After an ordinary goodbye** shells start again in their folders. Chats with Claude Code and Codex go on where they were, and so do ssh
+  logins. Any other command that was running stands at the prompt again; Enter runs it.
+- Windows closed within ten seconds of the last one belong together and all come back. One you closed earlier does not; `reopen_window`
+  brings it back for two days. A window whose last shell ended with `exit` is gone for good.
+- `axeterm -e program`, and windows with a `--class`, `--title` or `--hold` of their own, open without bringing anything back.
+
+What is needed for this is in `~/.local/state/axeterm/sessions`, in files only you can read. That includes the text on your screen. Set
+`restore-lines = 0` to keep the text out of it, or `restore-session = false` to remember nothing.
 
 ## A window that drops down
 

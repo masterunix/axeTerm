@@ -19,7 +19,7 @@ QVariantMap Agent::map() const
 {
     if (name.isEmpty()) return {};
     return {{"name", name}, {"state", state}, {"task", task()}, {"detail", detail}, {"message", message},
-            {"since", since}, {"helpers", helpers}, {"unseen", unseen}, {"hooked", hooked}};
+            {"since", since}, {"helpers", helpers}, {"unseen", unseen}, {"hooked", hooked || reported}};
 }
 
 void Agent::to(const QString &newState)
@@ -56,6 +56,7 @@ bool Agent::hook(const QJsonObject &e)
     hooked = true;
     if (name.isEmpty()) name = QStringLiteral("claude");
     if (state.isEmpty()) to("idle");
+    if (const QString id = e.value("session_id").toString(); !id.isEmpty() && !helper) chat = id;
     if (const QString t = e.value("session_title").toString(); !t.isEmpty()) given = oneLine(t, 60);
 
     if (what == "SessionStart") {
@@ -111,12 +112,18 @@ bool Agent::hook(const QJsonObject &e)
     return map() != before;
 }
 
+bool Agent::generic(const QString &title)
+{
+    static const QRegularExpression names("^(?:claude(?: code)?|codex)?$", QRegularExpression::CaseInsensitiveOption);
+    return names.match(title.trimmed()).hasMatch();
+}
+
 QString Agent::fromTitle(const QString &raw, QString *rest)
 {
     if (rest) *rest = raw;
     if (raw.size() < 2 || !raw.at(1).isSpace()) return {};
     const char16_t c = raw.at(0).unicode();
-    const bool busy = c >= 0x2800 && c <= 0x28FF, calm = c == 0x2733 || c == 0x2736 || c == 0x273B || c == 0x273D || c == 0x2722;
+    const bool busy = (c >= 0x2800 && c <= 0x28FF) || (c >= 0x25D0 && c <= 0x25D3), calm = c == 0x2733 || c == 0x2736 || c == 0x273B || c == 0x273D || c == 0x2722;
     if (!busy && !calm) return {};
     if (rest) *rest = raw.mid(2).trimmed();
     return busy ? QStringLiteral("working") : QStringLiteral("idle");

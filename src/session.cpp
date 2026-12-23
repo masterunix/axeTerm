@@ -1,0 +1,710 @@
+// axeTerm - remembers the windows, and brings them back. GPL-3.0-or-later.
+#include "session.h"
+#include "app.h"
+#include "config.h"
+#include "keep.h"
+#include "shellpty.h"
+#include "terminalview.h"
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QGuiApplication>
+#include <QJSValue>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
+#include <QStandardPaths>
+#include <QUuid>
+#include <algorithm>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+
+Session *Session::s_self = nullptr;
+
+static constexpr qint64 kTogether = 10'000;               // closed within these ms: one goodbye, not several
+static constexpr qint64 kForget = 2LL * 24 * 3600 * 1000; // windows closed on purpose
+static constexpr int kSaveEvery = 2000, kTextEvery = 10'000, kGone = 10;
+
+static qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
+
+static int lockFile(const QString &path, bool wait)
+{
+    const int fd = open(QFile::encodeName(path).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) return -1;
+    while (flock(fd, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
+        if (errno == EINTR) continue;
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static QJsonObject readState(const QString &dir)
+{
+    QFile f(dir + "/state.json");
+    return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+}
+
+static bool writeState(const QString &dir, const QJsonObject &o)
+{
+    QSaveFile f(dir + "/state.json");
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    return f.commit();
+}
+
+// Every pane of a window that shows a terminal
+static void eachPane(const QJsonValue &v, const std::function<void(const QJsonObject &)> &f)
+{
+    if (v.isArray()) { for (const QJsonValue &e : v.toArray()) eachPane(e, f); return; }
+    const QJsonObject o = v.toObject();
+    if (o.contains("cwd")) f(o);
+    for (const char *k : {"tabs", "tree", "floats", "pane", "a", "b"}) if (o.contains(k)) eachPane(o.value(k), f);
+}
+
+QString Session::root() { return QFileInfo(App::sessionFile()).absolutePath() + "/sessions"; }
+
+QJsonObject Session::peek(const QString &id) { return readState(root() + '/' + id); }
+
+bool Session::await(const QString &id)
+{
+    const QString dir = root() + '/' + id;
+    if (id.isEmpty() || id.contains('/') || !QFileInfo(dir).isDir()) return false;
+    for (int i = 0; i < 200; ++i) {
+        if (const int fd = lockFile(dir + "/lock", false); fd >= 0) { close(fd); return true; }
+        usleep(50'000);
+    }
+    return false;
+}
+
+Session::Session(App *app) : QObject(app), m_app(app)
+{
+    s_self = this;
+    m_writer.setMaxThreadCount(1); // in the order they were asked for
+    m_tick.setInterval(500);
+    connect(&m_tick, &QTimer::timeout, this, &Session::tick);
+    connect(Config::instance(), &Config::changed, this, [this] {
+        if (on() && !Config::instance()->value("restore-session").toBool()) end(true);
+    });
+}
+
+Session::~Session()
+{
+    end(false);
+    s_self = nullptr;
+}
+
+void Session::begin(Kind kind, const QJsonObject &start)
+{
+    m_kind = kind;
+    m_start = start;
+    if (on()) return;
+    QDir().mkpath(root());
+    QFile::setPermissions(root(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    if (!Config::instance()->value("restore-session").toBool()) { // nothing of it stays on the disk
+        for (const QString &d : QDir(root()).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (const int fd = lockFile(root() + '/' + d + "/lock", false); fd >= 0) { QDir(root() + '/' + d).removeRecursively(); close(fd); }
+        return;
+    }
+    m_id = QUuid::createUuid().toString(QUuid::Id128);
+    m_dir = root() + '/' + m_id;
+    if (!QDir().mkdir(m_dir)) return;
+    QFile::setPermissions(m_dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    m_lock = lockFile(file("lock"), false);
+    QString run = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (run.isEmpty()) run = QDir::tempPath();
+    m_keepPath = run + "/axeterm-keep-" + m_id.left(12);
+    if (size_t(m_keepPath.toUtf8().size()) >= sizeof(sockaddr_un::sun_path)) m_keepPath.clear();
+}
+
+// forget: the user does not want to be remembered. Otherwise what was closed last stays for the next start.
+void Session::end(bool forget)
+{
+    if (!on()) return;
+    m_tick.stop();
+    m_writer.waitForDone();
+    if (m_keeper >= 0) {
+        KeepMessage m;
+        m.op = 'q';
+        keepSend(m_keeper, m);
+        close(m_keeper);
+        m_keeper = -1;
+    }
+    if (forget || (m_open.isEmpty() && m_gone.isEmpty())) QDir(m_dir).removeRecursively();
+    close(m_lock);
+    m_lock = -1;
+}
+
+// ---- what is open ------------------------------------------------------------------
+
+QJsonObject Session::look(QQuickWindow *w)
+{
+    QVariant state;
+    if (!w || !QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state), Q_ARG(QVariant, true))) return {};
+    QJsonObject o = QJsonObject::fromVariantMap((state.canConvert<QJSValue>() ? state.value<QJSValue>().toVariant() : state).toMap());
+    QString id = w->property("sessionId").toString();
+    if (id.isEmpty()) { id = QUuid::createUuid().toString(QUuid::Id128); w->setProperty("sessionId", id); }
+    o["id"] = id;
+    o["used"] = w->property("used").toDouble();
+    o["size"] = QJsonArray{w->width(), w->height()};
+    if (const auto v = w->visibility(); v == QWindow::Maximized || v == QWindow::FullScreen) o["shown"] = v == QWindow::Maximized ? "maximized" : "fullscreen";
+    if (!QGuiApplication::platformName().startsWith("wayland")) o["at"] = QJsonArray{w->x(), w->y()}; // there it is not known
+    if (const QJsonObject p = m_places.value(w); !p.isEmpty()) o["place"] = p;
+    return o;
+}
+
+static bool hasPanes(const QJsonObject &w)
+{
+    const QJsonArray tabs = w.value("tabs").toArray();
+    return std::any_of(tabs.begin(), tabs.end(), [](const QJsonValue &t) { return t.isObject(); });
+}
+
+void Session::touch()
+{
+    if (!on()) return;
+    m_changed = true;
+    stir();
+}
+
+void Session::tick()
+{
+    if (!m_lastSave.isValid() || m_lastSave.elapsed() >= (m_changed ? 400 : kSaveEvery)) save();
+    TerminalView *next = nullptr; // one at a time, the one that has waited longest
+    bool more = m_changed;
+    for (TerminalView *t : std::as_const(TerminalView::panes())) {
+        if (!t->unsaved()) continue;
+        more = true;
+        if (t->savedAgo() >= kTextEvery && (!next || t->savedAgo() > next->savedAgo())) next = t;
+    }
+    if (next) saveText(next);
+    if (!more) { save(); m_tick.stop(); }
+}
+
+void Session::save()
+{
+    if (!on()) return;
+    m_changed = false;
+    m_lastSave.start();
+    if (!m_lastPlaces.isValid() || m_lastPlaces.elapsed() > 10'000) { m_places = places(); m_lastPlaces.start(); }
+    m_open.clear();
+    for (const QVariant &v : m_app->allWindows())
+        if (const QJsonObject o = look(v.value<QQuickWindow *>()); hasPanes(o)) m_open << o;
+    if (const QJsonObject d = m_app->waitingDropDown(); !d.isEmpty()) m_open << d;
+
+    QJsonArray windows;
+    QSet<QString> known;
+    for (const auto *l : {&m_open, &m_gone})
+        for (const QJsonObject &w : *l) { windows << w; eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); }); }
+    static const char *const kinds[] = {"plain", "own", "drop"};
+    QJsonObject o{{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"socket", App::ownSocket()}, {"keep", m_keepPath}, {"windows", windows}};
+    const QByteArray now_ = QJsonDocument(o).toJson(QJsonDocument::Compact);
+    if (now_ == m_written) return;
+    o["saved"] = double(now());
+    if (writeState(m_dir, o)) m_written = now_;
+    // Texts of panes that are gone
+    for (const QString &f : QDir(m_dir).entryList(QDir::Files))
+        if (f != "lock" && f != "state.json" && !known.contains(f.section('.', 0, 0)) && !TerminalView::panes().contains(f.section('.', 0, 0))) QFile::remove(file(f));
+}
+
+void Session::saveText(TerminalView *t)
+{
+    if (!on() || !t->tmuxPane().isEmpty()) { if (t) t->setSaved(); return; }
+    t->setSaved();
+    if (Config::instance()->value("restore-lines").toInt() <= 0) return;
+    bool alternate = false;
+    const QByteArray text = t->contents(&alternate);
+    const QString to = file(t->paneId()) + (alternate ? ".alt" : "");
+    m_writer.start([text, to] {
+        QSaveFile f(to);
+        if (!f.open(QIODevice::WriteOnly)) return;
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        f.write(qCompress(text, 3));
+        f.commit();
+    });
+}
+
+void Session::flush(bool texts)
+{
+    if (!on()) return;
+    m_lastPlaces.invalidate();
+    if (texts) for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->unsaved()) saveText(t);
+    save();
+    m_writer.waitForDone();
+}
+
+void Session::closed(QQuickWindow *w, bool ended, bool killed)
+{
+    if (!on()) return;
+    m_places = places();
+    m_lastPlaces.start();
+    const QString id = w->property("sessionId").toString();
+    QJsonObject o = look(w);
+    const bool empty = !hasPanes(o);
+    // The system ended the programs in it, as when it shuts down: it stays as we saw it last.
+    if (empty && killed) for (const QJsonObject &l : std::as_const(m_open)) if (l.value("id") == id) o = l;
+    m_app->forget(w);
+    if (hasPanes(o) && !(ended && !killed)) {
+        QSet<QString> mine;
+        eachPane(o, [&](const QJsonObject &p) { mine << p.value("id").toString(); });
+        for (const QString &p : std::as_const(mine)) if (auto *t = TerminalView::panes().value(p); t && t->unsaved()) saveText(t);
+        o["closed"] = double(now());
+        m_gone << o;
+        while (m_gone.size() > kGone) m_gone.removeFirst();
+    }
+    save();
+}
+
+bool Session::leave()
+{
+    if (!on()) return false;
+    for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->tmuxPane().isEmpty()) t->touchSaved();
+    flush(true);
+    return true;
+}
+
+// ---- what was open -----------------------------------------------------------------
+
+Session::Found Session::claim(Kind kind, const QString &only)
+{
+    Found found;
+    if (!on()) return found;
+    const int all = lockFile(root() + "/lock", true); // two may start at once
+    struct Record { QString id, dir; int lock; QJsonObject state; };
+    QList<Record> records;
+    bool others = false; // windows of the user's in another axeTerm
+    for (const QFileInfo &i : QDir(root()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (i.fileName() == m_id || (!only.isEmpty() && i.fileName() != only)) continue;
+        const QString dir = i.absoluteFilePath();
+        const int lock = lockFile(dir + "/lock", false);
+        if (lock < 0) { others |= readState(dir).value("kind") == "plain"; continue; }
+        const QJsonObject s = readState(dir);
+        if (s.value("version").toInt() != 2) {
+            if (i.lastModified().msecsTo(QDateTime::currentDateTime()) > 60'000) QDir(dir).removeRecursively(); // it never got to saving anything
+            close(lock);
+            continue;
+        }
+        records << Record{i.fileName(), dir, lock, s};
+    }
+
+    // Everything open when its axeTerm died comes back. So does what was closed right before all of it ended:
+    // closing five windows takes a moment. What was closed on purpose long before does not.
+    QList<qint64> ends;
+    for (const Record &r : std::as_const(records))
+        for (const QJsonValue &w : r.state.value("windows").toArray())
+            ends << qint64(w.toObject().value("closed").toDouble(r.state.value("saved").toDouble()));
+    std::sort(ends.begin(), ends.end(), std::greater<>());
+    qint64 since = ends.value(0);
+    for (const qint64 t : std::as_const(ends)) if (since - t <= kTogether) since = t; else break;
+
+    for (Record &r : records) {
+        const QString was = r.state.value("kind").toString(), cls = r.state.value("start").toObject().value("class").toString();
+        const QJsonArray take = r.state.value("take").toArray();
+        const bool alive = !r.state.value("keep").toString().isEmpty() && QFileInfo::exists(r.state.value("keep").toString());
+        QJsonArray wanted, rest;
+        for (const QJsonValue &v : r.state.value("windows").toArray()) {
+            QJsonObject w = v.toObject();
+            const qint64 at = qint64(w.value("closed").toDouble());
+            bool yes = !at || (!others && at >= since);
+            if (!only.isEmpty() && !take.isEmpty()) yes = take.contains(w.value("id"));
+            // A program that somebody opened a window for runs again only if it goes on where it was.
+            if (yes && was == "own" && !(alive && !at)) {
+                bool goesOn = false;
+                eachPane(w, [&](const QJsonObject &p) { goesOn |= !p.value("direct").toBool() || !p.value("command").toString().isEmpty() || !p.value("ssh").toString().isEmpty(); });
+                if (!goesOn) continue;
+            }
+            if (yes) wanted << w;
+            else if (now() - at < kForget) rest << w;
+        }
+        const bool ours = !only.isEmpty() || (kind == Drop ? was == "drop" : was == "plain");
+        if (!ours) {
+            if (kind == Plain && was == "own" && !wanted.isEmpty()) {
+                QJsonArray ids;
+                for (const QJsonValue &w : std::as_const(wanted)) ids << w.toObject().value("id");
+                r.state["take"] = ids;
+                writeState(r.dir, r.state);
+                found.elsewhere << QJsonObject{{"id", r.id}, {"class", cls}};
+            }
+            if (wanted.isEmpty() && rest.isEmpty()) QDir(r.dir).removeRecursively();
+            continue;
+        }
+        for (const QJsonValue &v : std::as_const(wanted)) {
+            QJsonObject w = v.toObject();
+            w.remove("closed");
+            m_open << w;
+            if (w.value("dropDown").toBool()) found.drop = w.toVariantMap();
+            else found.windows << w.toVariantMap();
+        }
+        for (const QJsonValue &w : std::as_const(rest)) m_gone << w.toObject();
+        takeOver(r.dir, r.state);
+        if (const QString s = r.state.value("socket").toString(); !s.isEmpty()) found.sockets << s;
+    }
+    std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
+    while (m_gone.size() > kGone) m_gone.removeFirst();
+    // Programs in panes that were too new to be written down get a tab each.
+    QSet<QString> known;
+    for (const QJsonObject &w : std::as_const(m_open)) eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); });
+    QJsonArray strays;
+    for (auto it = m_alive.cbegin(); it != m_alive.cend(); ++it)
+        if (!known.contains(it.key())) strays << QJsonObject{{"title", ""}, {"tree", QJsonObject{{"id", it.key()}, {"cwd", QString::fromStdString(Pty::processCwd(it->pid))}}}};
+    if (!strays.isEmpty()) {
+        QJsonObject w = found.windows.isEmpty() ? QJsonObject{{"id", QUuid::createUuid().toString(QUuid::Id128)}, {"current", 0}} : QJsonObject::fromVariantMap(found.windows.last().toMap());
+        QJsonArray tabs = w.value("tabs").toArray();
+        for (const QJsonValue &t : std::as_const(strays)) tabs << t;
+        w["tabs"] = tabs;
+        if (found.windows.isEmpty()) found.windows << w.toVariantMap(); else found.windows.last() = w.toVariantMap();
+        m_open.removeIf([&](const QJsonObject &o) { return o.value("id") == w.value("id"); });
+        m_open << w;
+    }
+    // The one used last is opened last, and so in front.
+    std::stable_sort(found.windows.begin(), found.windows.end(), [](const QVariant &a, const QVariant &b) { return a.toMap()["used"].toDouble() < b.toMap()["used"].toDouble(); });
+
+    // First ours is on the disk, then theirs goes. Whatever happens in between, nothing is lost.
+    if (!m_open.isEmpty() || !m_gone.isEmpty()) {
+        QJsonArray windows;
+        for (const auto *l : {&m_open, &m_gone}) for (const QJsonObject &w : *l) windows << w;
+        static const char *const kinds[] = {"plain", "own", "drop"};
+        writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", windows}});
+    }
+    for (const Record &r : std::as_const(records)) {
+        const bool ours = !only.isEmpty() || (kind == Drop ? r.state.value("kind") == "drop" : r.state.value("kind") == "plain");
+        if (ours) QDir(r.dir).removeRecursively();
+        close(r.lock);
+    }
+    if (all >= 0) close(all);
+    return found;
+}
+
+QVariant Session::reopen()
+{
+    if (!on()) return {};
+    // Windows are often an axeTerm each: look at those that ended, too.
+    const int all = lockFile(root() + "/lock", true);
+    QString best;
+    double at = m_gone.isEmpty() ? 0 : m_gone.last().value("closed").toDouble();
+    for (const QString &d : QDir(root()).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (d == m_id) continue;
+        const int lock = lockFile(root() + '/' + d + "/lock", false);
+        if (lock < 0) continue;
+        const QJsonObject s = readState(root() + '/' + d);
+        if (s.value("kind") == "plain")
+            for (const QJsonValue &w : s.value("windows").toArray())
+                if (const double t = w.toObject().value("closed").toDouble(s.value("saved").toDouble()); t > at) { at = t; best = d; }
+        close(lock);
+    }
+    if (!best.isEmpty()) {
+        const QString dir = root() + '/' + best;
+        if (const int lock = lockFile(dir + "/lock", false); lock >= 0) {
+            const QJsonObject s = readState(dir);
+            for (const QJsonValue &v : s.value("windows").toArray()) {
+                QJsonObject w = v.toObject();
+                if (!w.contains("closed")) w["closed"] = s.value("saved");
+                m_gone << w;
+            }
+            std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
+            takeOver(dir, s);
+            save();
+            QDir(dir).removeRecursively();
+            close(lock);
+        }
+    }
+    if (all >= 0) close(all);
+    if (m_gone.isEmpty()) return {};
+    QJsonObject w = m_gone.takeLast();
+    w.remove("closed");
+    m_open << w;
+    return w.toVariantMap();
+}
+
+void Session::takeOver(const QString &dir, const QJsonObject &record)
+{
+    for (const QString &f : QDir(dir).entryList(QDir::Files))
+        if (f != "lock" && f != "state.json") { QFile::remove(file(f)); QFile::rename(dir + '/' + f, file(f)); }
+    fetch(record.value("keep").toString());
+}
+
+// The terminals of an axeTerm that is no more
+void Session::fetch(const QString &path)
+{
+    const QByteArray p = QFile::encodeName(path);
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    if (p.isEmpty() || size_t(p.size()) >= sizeof a.sun_path || !QFileInfo::exists(path)) return;
+    memcpy(a.sun_path, p.constData(), size_t(p.size()) + 1);
+    const int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    const timeval limit{3, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    fcntl(s, F_SETFD, FD_CLOEXEC);
+    if (s >= 0 && ::connect(s, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0) {
+        QHash<QString, Alive> got;
+        KeepMessage m;
+        int fd = -1;
+        bool whole = false;
+        while (!whole && keepReceive(s, m, &fd)) {
+            if (m.op == 'a' && fd >= 0) { fcntl(fd, F_SETFD, FD_CLOEXEC); got.insert(QString::fromLatin1(m.id), {fd, pid_t(m.pid)}); }
+            whole = m.op == 'e';
+        }
+        if (whole) {
+            for (auto it = got.cbegin(); it != got.cend(); ++it) { hold(it.key(), it->fd, it->pid); m_alive.insert(it.key(), it.value()); }
+            KeepMessage k;
+            k.op = 'k';
+            keepSend(s, k);
+        } else for (const Alive &l : std::as_const(got)) close(l.fd); // the keeper still has them
+    } else if (errno == ECONNREFUSED) QFile::remove(path);
+    if (s >= 0) close(s);
+}
+
+Session::Past Session::past(const QString &pane)
+{
+    Past p;
+    if (!on()) return p;
+    m_writer.waitForDone();
+    auto read = [&](const QString &name) {
+        QFile f(file(name));
+        return f.open(QIODevice::ReadOnly) ? qUncompress(f.readAll()) : QByteArray();
+    };
+    p.text = read(pane);
+    p.alternate = read(pane + ".alt");
+    QFile::remove(file(pane + ".alt"));
+    return p;
+}
+
+bool Session::alive(const QString &pane, int *fd, pid_t *pid)
+{
+    const auto it = m_alive.constFind(pane);
+    if (it == m_alive.cend()) return false;
+    *fd = it->fd;
+    *pid = it->pid;
+    m_alive.erase(it);
+    return true;
+}
+
+void Session::hold(const QString &pane, int fd, pid_t pid)
+{
+    if (!on() || m_keepPath.isEmpty()) return;
+    if (m_keeper < 0) {
+        const QByteArray program = QFile::encodeName(QCoreApplication::applicationDirPath() + "/axectl"), path = QFile::encodeName(m_keepPath);
+        int s[2];
+        if (!QFileInfo(QFile::decodeName(program)).isExecutable() || socketpair(AF_UNIX, SOCK_STREAM, 0, s) != 0) { m_keepPath.clear(); return; }
+        for (const int e : s) fcntl(e, F_SETFD, FD_CLOEXEC);
+        char *const argv[] = {const_cast<char *>("axectl"), const_cast<char *>("keep"), const_cast<char *>(path.constData()), nullptr};
+        const pid_t child = fork(); // only plain system calls until exec
+        if (child == 0) {
+            setsid();
+            if (fork() != 0) _exit(0); // not ours to wait for
+            const int null = ::open("/dev/null", O_RDWR);
+            for (int i = 0; i < 3; ++i) dup2(null, i);
+            if (s[1] == 3) fcntl(3, F_SETFD, 0); else dup2(s[1], 3);
+            for (int i = 4; i < 1024; ++i) close(i);
+            if (chdir("/") != 0) _exit(1);
+            execv(program.constData(), argv);
+            _exit(127);
+        }
+        close(s[1]);
+        if (child < 0) { close(s[0]); return; }
+        while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+        m_keeper = s[0];
+    }
+    KeepMessage m;
+    m.op = 'a';
+    m.pid = int32_t(pid);
+    qstrncpy(m.id, pane.toLatin1().constData(), sizeof m.id);
+    keepSend(m_keeper, m, fd);
+}
+
+void Session::letGo(const QString &pane)
+{
+    if (m_keeper < 0) return;
+    KeepMessage m;
+    m.op = 'd';
+    qstrncpy(m.id, pane.toLatin1().constData(), sizeof m.id);
+    keepSend(m_keeper, m);
+}
+
+// ---- where windows are -------------------------------------------------------------
+
+// Wayland keeps that from us. Hyprland tells who asks.
+static QByteArray hyprland(const QByteArray &request)
+{
+    const QString instance = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
+    if (instance.isEmpty() || !QGuiApplication::platformName().startsWith("wayland")) return {};
+    QLocalSocket s;
+    s.connectToServer(qEnvironmentVariable("XDG_RUNTIME_DIR") + "/hypr/" + instance + "/.socket.sock");
+    if (!s.waitForConnected(200)) return {};
+    s.write(request);
+    s.flush();
+    QByteArray all;
+    while (s.waitForReadyRead(300)) all += s.readAll();
+    return all + s.readAll();
+}
+
+// Our windows there, in the order they appeared
+static QList<QJsonObject> clients()
+{
+    QList<QJsonObject> l;
+    for (const QJsonValue &v : QJsonDocument::fromJson(hyprland("j/clients")).array())
+        if (v.toObject().value("pid").toInteger() == QCoreApplication::applicationPid()) l << v.toObject();
+    auto order = [](const QJsonObject &o) { return o.value("stableId").toString().toULongLong(nullptr, 16); };
+    std::sort(l.begin(), l.end(), [&](const QJsonObject &a, const QJsonObject &b) { return order(a) < order(b); });
+    return l;
+}
+
+QHash<QQuickWindow *, QJsonObject> Session::places() const
+{
+    QHash<QQuickWindow *, QJsonObject> p;
+    const QList<QJsonObject> l = clients();
+    QList<QQuickWindow *> shown;
+    for (const QVariant &v : m_app->windows()) if (auto *w = v.value<QQuickWindow *>(); w && w->isVisible()) shown << w;
+    if (l.size() != shown.size()) return m_places; // some are on their way
+    for (qsizetype i = 0; i < l.size(); ++i)
+        p[shown[i]] = {{"workspace", l[i].value("workspace").toObject().value("name")}, {"floating", l[i].value("floating")}, {"at", l[i].value("at")}, {"size", l[i].value("size")}};
+    return p;
+}
+
+// One window opens where you are. Several go back to where they were, and you to the one used last.
+void Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &states)
+{
+    if (windows.size() < 2 || hyprland("version").isEmpty()) return;
+    auto *t = new QTimer(this);
+    auto tries = std::make_shared<int>(0);
+    const QList<QPointer<QQuickWindow>> guarded(windows.cbegin(), windows.cend());
+    connect(t, &QTimer::timeout, this, [t, tries, guarded, states] {
+        const QList<QJsonObject> l = clients();
+        if (l.size() < guarded.size()) { if (++*tries > 50) t->deleteLater(); return; }
+        t->deleteLater();
+        const bool lua = hyprland("dispatch hl.dsp.no_op()").startsWith("ok"); // newer ones take Lua
+        for (qsizetype i = 0; i < guarded.size(); ++i) {
+            const QVariantMap place = states[i].toMap()["place"].toMap();
+            const QString name = place["workspace"].toString(), address = l[i].value("address").toString();
+            if (name.isEmpty() || address.isEmpty()) continue;
+            static const QRegularExpression number("^\\d+$"), odd("[\"\\\\\\n;]");
+            if (name.contains(odd)) continue;
+            const QString where = number.match(name).hasMatch() || name.startsWith("special") ? name : "name:" + name;
+            const bool last = i == guarded.size() - 1;
+            auto send = [&](const QString &old, const QString &now) { hyprland("dispatch " + (lua ? now : old).toUtf8()); };
+            if (l[i].value("workspace").toObject().value("name").toString() != name)
+                send(QString("movetoworkspacesilent %1,address:%2").arg(where, address),
+                     QString("hl.dsp.window.move({ workspace = \"%1\", window = \"address:%2\", follow = false })").arg(where, address));
+            if (last) send("focuswindow address:" + address, QString("hl.dsp.focus({ window = \"address:%1\" })").arg(address));
+        }
+    });
+    t->start(100);
+}
+
+// ---- chats -------------------------------------------------------------------------
+
+namespace {
+QStringList arguments(pid_t pid)
+{
+    QStringList l;
+    if (QFile f(QString("/proc/%1/cmdline").arg(pid)); f.open(QIODevice::ReadOnly))
+        for (const QByteArray &a : f.readAll().split('\0')) l << QString::fromLocal8Bit(a);
+    if (!l.isEmpty()) l.removeLast(); // it ends with one, too
+    return l;
+}
+
+QHash<QString, QString> environment(pid_t pid)
+{
+    QHash<QString, QString> e;
+    if (QFile f(QString("/proc/%1/environ").arg(pid)); f.open(QIODevice::ReadOnly))
+        for (const QByteArray &v : f.readAll().split('\0')) if (const auto i = v.indexOf('='); i > 0) e.insert(QString::fromLocal8Bit(v.left(i)), QString::fromLocal8Bit(v.mid(i + 1)));
+    return e;
+}
+
+QString shellQuoted(const QString &s)
+{
+    static const QRegularExpression plain("^[\\w@%+=:,./-]+$");
+    return plain.match(s).hasMatch() ? s : "'" + QString(s).replace('\'', "'\\''") + "'";
+}
+
+// Which of the options it was started with still make sense. The first question, for one, would be asked again.
+QStringList kept(const QStringList &args, const QStringList &alone, const QStringList &withValue)
+{
+    QStringList l;
+    for (qsizetype i = 1; i < args.size(); ++i) {
+        const QString &a = args[i];
+        if (alone.contains(a) || (a.contains('=') && withValue.contains(a.section('=', 0, 0)))) l << a;
+        else if (withValue.contains(a) && i + 1 < args.size()) l << a << args[++i];
+    }
+    return l;
+}
+
+// The program with the keyboard, or one it has started
+pid_t agentIn(pid_t pid, QString *name, int depth = 0)
+{
+    QStringList names{QString::fromStdString(Pty::processName(pid))};
+    if (const QStringList a = arguments(pid); !a.isEmpty()) names << a.first().section('/', -1);
+    for (const QString &n : {QStringLiteral("claude"), QStringLiteral("codex")}) if (names.contains(n)) { *name = n; return pid; }
+    if (depth > 2) return 0;
+    if (QFile f(QString("/proc/%1/task/%1/children").arg(pid)); f.open(QIODevice::ReadOnly))
+        for (const QByteArray &c : f.readAll().simplified().split(' '))
+            if (const pid_t child = c.toInt(); child > 0) if (const pid_t found = agentIn(child, name, depth + 1)) return found;
+    return 0;
+}
+
+QString codexChat(pid_t pid)
+{
+    static const QRegularExpression record("/rollout-[^/]*\\.jsonl$");
+    QDateTime newest;
+    QString id;
+    const QString fds = QString("/proc/%1/fd").arg(pid);
+    for (const QString &fd : QDir(fds).entryList(QDir::Files | QDir::System)) {
+        const QString path = QFile::symLinkTarget(fds + '/' + fd);
+        QFile f(path);
+        if (!record.match(path).hasMatch() || !f.open(QIODevice::ReadOnly)) continue;
+        const QJsonObject meta = QJsonDocument::fromJson(f.readLine()).object().value("payload").toObject();
+        if (!meta.value("source").isString()) continue; // of a helper
+        if (const QDateTime at = QFileInfo(path).lastModified(); !newest.isValid() || at > newest) { newest = at; id = meta.value("id").toString(); }
+    }
+    return id;
+}
+}
+
+Session::Resume Session::resume(pid_t front, const QString &chat)
+{
+    QString name;
+    const pid_t pid = front > 0 ? agentIn(front, &name) : 0;
+    if (!pid) return {};
+    const QHash<QString, QString> env = environment(pid);
+    const QStringList args = arguments(pid);
+    QStringList words{name}, account;
+    static const QRegularExpression number("^[\\w-]{8,64}$");
+    if (name == "claude") {
+        const QString home = env.value("CLAUDE_CONFIG_DIR"), dir = home.isEmpty() ? QDir::homePath() + "/.claude" : home;
+        QString id = chat;
+        if (QFile f(dir + QString("/sessions/%1.json").arg(pid)); f.open(QIODevice::ReadOnly)) // the hooks may not be there
+            id = QJsonDocument::fromJson(f.readAll()).object().value("sessionId").toString(id);
+        bool written = false; // before the first question there is nothing to go back to
+        if (number.match(id).hasMatch())
+            for (const QString &p : QDir(dir + "/projects").entryList(QDir::Dirs | QDir::NoDotAndDotDot)) written |= QFile::exists(dir + "/projects/" + p + '/' + id + ".jsonl");
+        words += kept(args, {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--chrome", "--no-chrome"},
+                      {"--permission-mode", "--model", "--effort", "--agent", "--settings", "--mcp-config", "--append-system-prompt"});
+        if (written) words << "--resume" << id;
+        if (!home.isEmpty()) account << "CLAUDE_CONFIG_DIR=" + home;
+        else if (env.contains("OMARCHY_AGENT_CLAUDE_HOME")) account << "OMARCHY_AGENT_CLAUDE_HOME="; // its main account, whichever is chosen now
+    } else {
+        const QString id = codexChat(pid), home = env.value("CODEX_HOME");
+        const bool known = number.match(id).hasMatch();
+        if (known) words << "resume";
+        words += kept(args, {"--full-auto", "--search", "--dangerously-bypass-approvals-and-sandbox", "--no-alt-screen"},
+                      {"--model", "-m", "--sandbox", "-s", "--ask-for-approval", "-a", "--profile", "-p"});
+        if (known) words << id;
+        if (!home.isEmpty()) account << "CODEX_HOME=" + home;
+        else if (env.contains("OMARCHY_AGENT_CODEX_HOME")) account << "OMARCHY_AGENT_CODEX_HOME=";
+    }
+    Resume r;
+    QStringList typed;
+    for (const QString &a : std::as_const(account)) typed << a.section('=', 0, 0) + '=' + (a.section('=', 1).isEmpty() ? QString() : shellQuoted(a.section('=', 1)));
+    for (const QString &w : std::as_const(words)) typed << shellQuoted(w);
+    r.typed = typed.join(' ');
+    QStringList direct = account.isEmpty() ? words : QStringList{"env"} + account + words;
+    for (QString &w : direct) w = '"' + w.replace('"', "\"\"\"") + '"'; // undone by QProcess::splitCommand
+    r.direct = direct.join(' ');
+    return r;
+}

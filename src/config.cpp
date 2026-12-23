@@ -208,7 +208,8 @@ const QList<Def> &defs()
         {"clipboard-write", true},
         {"option-as-alt", true},
         {"confirm-close", true},
-        {"restore-session", false},
+        {"restore-session", true},
+        {"restore-lines", 10000},         // of each pane; 0: only windows, tabs and splits
         {"notify-after", 10},
         {"visual-bell", true},
         {"command-marks", true},

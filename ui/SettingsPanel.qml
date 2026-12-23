@@ -674,7 +674,8 @@ Rectangle {
                 Choice { text: "Show size while resizing"; key: "resize-overlay"; prop: "resizeOverlay"; values: ["always", "after-first", "never"] }
                 Choice { text: "Scrollbar"; key: "scrollbar"; prop: "scrollbar"; values: ["auto", "always", "never"] }
                 Toggle { text: "Keep running without a window"; key: "keep-running"; prop: "keepRunning" }
-                Toggle { text: "Restore tabs at start"; key: "restore-session"; prop: "restoreSession" }
+                Toggle { text: "Bring windows back at start"; key: "restore-session"; prop: "restoreSession" }
+                Field { text: "Lines of text to bring back"; key: "restore-lines"; prop: "restoreLines"; number: true }
                 Toggle { text: "Ask before closing busy ones"; key: "confirm-close"; prop: "confirmClose" }
             }
             Column {
@@ -774,11 +775,11 @@ Rectangle {
 
                 Heading { text: "Agents in tabs" }
                 Row2 {
-                    text: "Claude Code reports its steps"; key: "claude hooks connect"
+                    text: "Claude Code reports each step, too"; key: "claude hooks connect"
                     when: Api.claudeInstalled
                     Button { anchors { right: parent.right; verticalCenter: parent.verticalCenter } height: 24; text: Api.claudeConnected ? "Disconnect" : "Connect"; onClicked: Api.connectClaude(!Api.claudeConnected) }
                 }
-                Note { visible: !panel.query && Api.claudeInstalled; text: "Installs a small plugin in Claude Code. Without it, and for other agents, axeTerm goes by their title and output." }
+                Note { visible: !panel.query && Api.claudeInstalled; text: "Whether Claude works, waits or is done, it says by itself. This small plugin adds what it is doing." }
                 Toggle { text: "Show their state in the tab"; key: "ai-status"; prop: "aiStatus" }
                 Toggle { text: "Name the tab after the task"; key: "ai-tab-titles"; prop: "aiTabTitles" }
                 Toggle { text: "Tell me when one waits or is done"; key: "ai-notify"; prop: "aiNotify" }

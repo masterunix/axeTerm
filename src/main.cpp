@@ -2,6 +2,7 @@
 #include "api.h"
 #include "app.h"
 #include "config.h"
+#include "session.h"
 #include "terminalview.h"
 #include <QCommandLineParser>
 #include <QDir>
@@ -76,7 +77,9 @@ int main(int argc, char *argv[])
     const QCommandLineOption title("title", "Title of the window.", "text");
     const QCommandLineOption hold("hold", "Stay open when the command has ended.");
     const QCommandLineOption drop("drop-down", "Show or hide a window at the edge of the screen; start axeTerm if it is not open.");
-    cli.addOptions({arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
+    QCommandLineOption adopt("adopt", "Take over from an axeTerm that has ended.", "id");
+    adopt.setFlags(QCommandLineOption::HiddenFromHelp);
+    cli.addOptions({adopt, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     // Everything after -e belongs to the command, dashes included.
     QStringList args = app.arguments(), command;
@@ -124,10 +127,12 @@ int main(int argc, char *argv[])
 
     QQmlEngine engine;
     App axeterm(&engine, &cfg);
+    const bool heir = cli.isSet(adopt) && Session::await(cli.value(adopt)); // only then its socket is free
     axeterm.listen();
 
     QTimer::singleShot(500, &axeterm, [] { Api::instance()->autostart(); });
-    if (cli.isSet(drop)) { axeterm.toggleDropDown(); return QGuiApplication::exec(); }
+    if (heir && axeterm.takeOver(cli.value(adopt))) return QGuiApplication::exec();
+    if (cli.isSet(drop)) { axeterm.rememberDropDown(); axeterm.toggleDropDown(); return QGuiApplication::exec(); }
 
     QStringList quoted; // back to one string that QProcess::splitCommand undoes
     for (QString a : std::as_const(command)) quoted << '"' + a.replace('"', "\"\"\"") + '"';
@@ -135,10 +140,12 @@ int main(int argc, char *argv[])
     // Typed into a shell, "axeterm" means "here"; from a launcher it means home.
     if (start.isEmpty() && isatty(STDIN_FILENO)) start = QDir::currentPath();
     if (cli.isSet(arrangement)) {
+        axeterm.remember();
         if (axeterm.restoreArrangement(cli.value(arrangement))) return QGuiApplication::exec();
         fprintf(stderr, "axeTerm: nothing saved as %s\n", qPrintable(cli.value(arrangement)));
     }
     axeterm.firstWindow = {{"fixedTitle", cli.value(title)}, {"hold", cli.isSet(hold)}};
-    axeterm.restoreOrOpen(start, quoted.join(' '));
+    const QJsonObject how{{"class", cli.value(cls)}, {"title", cli.value(title)}, {"hold", cli.isSet(hold)}};
+    axeterm.restoreOrOpen(start, quoted.join(' '), how, cli.isSet(title) || cli.isSet(hold) || cli.value(cls) != "axeterm");
     return QGuiApplication::exec();
 }

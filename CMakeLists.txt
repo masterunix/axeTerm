@@ -27,7 +27,7 @@ endif()
 qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/glyphs.cpp src/glyphs.h
-    src/extras.cpp src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
+    src/extras.cpp src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
     src/tmux.cpp src/tmux.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
 target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
@@ -145,6 +145,13 @@ if(AXETERM_TESTS)
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QSG_RHI_BACKEND=null;QT_FORCE_STDERR_LOGGING=1")
         endforeach()
     endforeach()
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux") # reads /proc
+        foreach(how quitting crashing crashingAtOnce terminating restarting several leaving arranged switchedOff programs)
+            add_test(NAME restore-${how} COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/restore.py ${CMAKE_BINARY_DIR} ${how})
+            set_tests_properties(restore-${how} PROPERTIES TIMEOUT 90)
+        endforeach()
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # What only goes wrong when something is really drawn. Mesa draws without a GPU as well.
         set(draw ${CMAKE_CURRENT_SOURCE_DIR}/tests/draw.sh $<TARGET_FILE:test_ui>)

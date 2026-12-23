@@ -1,6 +1,7 @@
 // axeTerm - marks with notes, replay, passwords, coprocesses, special copy and paste. GPL-3.0-or-later.
 #include "app.h"
 #include "config.h"
+#include "session.h"
 #include "terminalview.h"
 #include <QClipboard>
 #include <QDir>
@@ -154,11 +155,13 @@ void TerminalView::restart()
     ++m_run; // what the old one still has to say is about the past
     delete std::exchange(m_readable, nullptr);
     delete std::exchange(m_writable, nullptr);
+    if (auto *s = Session::instance()) s->letGo(m_id);
     m_pty.reset();
     m_out.clear();
     m_tail.clear();
     m_exited = m_waitKey = false;
     setSsh({}, {});
+    m_reports.clear();
     changeAgent({});
     if (std::exchange(m_commandRunning, false)) emit runningChanged();
     // Whatever modes it left behind go, the text stays.

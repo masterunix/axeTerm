@@ -17,7 +17,7 @@ Pane {
     ratio: page ? page.ratio : 1
     onActivated: if (page.tmux) page.focusPane(p); else page.current = p
     onNoBrowser: { if (host) host.say("Pages in panes need Qt WebEngine. It opened in your browser"); Qt.callLater(() => { if (page) page.closePane(p) }) }
-    term.onFinished: page.closePane(p)
+    term.onFinished: code => { page.killed = code === 129 || code === 143; page.closePane(p) } // told to go, as when the computer shuts down
     term.onPainted: { if (page.visible) page.painted(); else page.attention = true }
     term.onAgentChanged: if (page) page.look()
     term.onCommandFinished: (code) => { page.failed = code !== 0; if (!page.inView) page.finished = true }

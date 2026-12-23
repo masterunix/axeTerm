@@ -32,7 +32,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(QString tmuxPane MEMBER m_tmuxPane NOTIFY tmuxChanged)
     Q_PROPERTY(Tmux *tmux READ tmux WRITE setTmux NOTIFY tmuxChanged)
     Q_PROPERTY(QSize fixedGrid READ fixedGrid WRITE setFixedGrid NOTIFY gridChanged)
-    Q_PROPERTY(QString paneId READ paneId CONSTANT)
+    Q_PROPERTY(QString paneId READ paneId WRITE setPaneId) // set only while it is made
     Q_PROPERTY(QVariantMap agent READ agent NOTIFY agentChanged)  // empty while there is none
     // Given by scripts and plugins
     Q_PROPERTY(QString givenTitle MEMBER m_givenTitle NOTIFY givenChanged)
@@ -88,6 +88,17 @@ public:
     Q_INVOKABLE void download(const QString &file, const QString &to = {});
     static QHash<QString, TerminalView *> &panes();
     QString paneId() const { return m_id; }
+    void setPaneId(const QString &id);
+    QString tmuxPane() const { return m_tmuxPane; }
+    // For the next axeTerm, see session.h
+    bool unsaved() const { return m_unsaved; }
+    qint64 savedAgo() const { return m_savedAt.isValid() ? m_savedAt.elapsed() : INT_MAX; }
+    void setSaved() { m_unsaved = false; m_savedAt.start(); }
+    void touchSaved() { m_unsaved = true; }
+    QByteArray contents(bool *alternate) const;
+    Q_INVOKABLE QVariantMap keepsake() const;
+    Q_INVOKABLE void setBefore(const QVariantMap &pane); // as keepsake() described it
+    Q_INVOKABLE void typeWhenReady(const QString &text);
     QVariantMap agent() const { return m_agent.map(); }
     static void installAccess();
     quint64 contentStamp() const { return m_stamp; }
@@ -96,6 +107,7 @@ public:
     Q_INVOKABLE void printForTest(const QByteArray &b) { feed(b.constData(), size_t(b.size())); updateMeta(); damage(); }
     void watchForTest() { watchAgent(); }
     void agentHook(const QString &name, const QJsonObject &event);
+    void programStatus(const QString &id, const Report &r);
     void agentStatus(const QString &name, const QString &state, const QString &text, const QString &task);
     Q_INVOKABLE void agentSeen();
     // The last command: command, output, exit_code, running
@@ -279,6 +291,10 @@ private:
 
     // session
     void start();
+    void listenToPty();
+    void showPast(const QByteArray &text, const QByteArray &alternate, bool lives);
+    void takeUp(int fd, pid_t pid);
+    void typeLater();
     void readPty();
     void feed(const char *data, size_t len);
     void vt(const char *data, size_t len);
@@ -310,6 +326,8 @@ private:
     QString typedCommand() const;
     void changeAgent(const Agent &to);
     void watchAgent();
+    void showReports();
+    bool settleReports();
     void tellAccess();
     void selectAt(GhosttySelection &s);
     void put(const QString &text);
@@ -353,6 +371,10 @@ private:
 
     std::unique_ptr<Pty> m_pty;
     QSocketNotifier *m_readable = nullptr, *m_writable = nullptr;
+    QByteArray m_later;              // typed once the shell is ready
+    bool m_leaving = false, m_unsaved = false;
+    struct { bool direct = false; QString title; QVariantList reports; } m_before; // of a program that is taken over
+    QElapsedTimer m_savedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;
     bool m_exited = false, m_waitKey = false, m_commandRunning = false;
@@ -400,6 +422,7 @@ private:
     int m_lastExit = -1;
     QString m_id, m_givenTitle, m_givenBadge, m_givenColor;
     Agent m_agent;
+    QList<std::pair<QString, Report>> m_reports; // by id, the latest last
     quint64 m_stamp = 1;
     qint64 m_lastFocus = 0;
     bool m_agentSigns = false;          // its title shows whether it works

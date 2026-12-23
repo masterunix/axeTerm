@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""restore.py <build folder> <scenario>: ends a real axeTerm in some way, starts the next one and
+looks at what came back. Everything happens in a folder of its own, without showing a window."""
+import json, os, shutil, signal, socket, subprocess, sys, tempfile, time
+
+BUILD = os.path.abspath(sys.argv[1])
+
+
+class World:
+    def __init__(self, config=""):
+        self.dir = tempfile.mkdtemp(prefix="axr-")
+        self.home, self.run_, self.work = (os.path.join(self.dir, d) for d in ("home", "run", "work"))
+        for d in (self.home, self.run_, self.work):
+            os.mkdir(d, 0o700)
+        with open(self.home + "/config", "w") as f:
+            f.write("api = true\nconfirm-close = false\nundo-timeout = 0\n" + config)
+        with open(self.home + "/.bashrc", "w") as f:
+            f.write("PS1='box$ '\n")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AXETERM", "XDG", "HYPR", "WAYLAND", "TMUX", "CLAUDE", "CODEX", "LD_"))}
+        self.env.update(HOME=self.home, SHELL="/bin/bash", XDG_RUNTIME_DIR=self.run_, XDG_STATE_HOME=self.dir + "/state", QT_QPA_PLATFORM="offscreen",
+                        QSG_RHI_BACKEND="null", QT_FORCE_STDERR_LOGGING="1", PATH="/usr/bin:/bin:/usr/local/bin")
+        self.sessions = self.dir + "/state/axeterm/sessions"
+        self.started = []
+
+    def start(self, *args):
+        main = self.run_ + "/axeterm.sock"
+        taken = self.answers(main)
+        p = subprocess.Popen([BUILD + "/axeterm", "--config", self.home + "/config", *args], env=self.env, cwd="/", stdin=subprocess.DEVNULL)
+        self.started.append(p)
+        path = f"{main}-{p.pid}" if taken else main
+        self.wait(lambda: self.answers(path), "a socket")
+        t = Term(self, p, path)
+        self.wait(lambda: t.answer("list") is not None, "an answer")
+        return t
+
+    def sockets(self):
+        return [self.run_ + "/" + f for f in os.listdir(self.run_) if f.startswith("axeterm.sock")]
+
+    def answers(self, path):
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(path)
+                return True
+        except OSError:
+            return False
+
+    def wait(self, f, what, secs=12):
+        end = time.time() + secs
+        while time.time() < end:
+            got = f()
+            if got:
+                return got
+            time.sleep(0.05)
+        raise AssertionError("waited in vain for " + what)
+
+    def end(self):
+        for p in self.started:
+            if p.poll() is None:
+                p.kill()
+        # What a restart started, keepers and programs: all have our folder in their environment.
+        for pid in filter(str.isdigit, os.listdir("/proc") if os.path.isdir("/proc") else []):
+            try:
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    if self.run_.encode() in f.read() and int(pid) != os.getpid():
+                        os.kill(int(pid), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+class Term:
+    def __init__(self, world, process, path):
+        self.w, self.p, self.path = world, process, path
+
+    def answer(self, method, **params):
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(5)
+                s.connect(self.path)
+                s.sendall(json.dumps({"id": 1, "method": method, "params": params}).encode() + b"\n")
+                got = b""
+                while not got.endswith(b"\n"):
+                    b = s.recv(65536)
+                    if not b:
+                        return None
+                    got += b
+            return json.loads(got).get("result")
+        except OSError:
+            return None
+
+    def panes(self):
+        r = self.answer("list")
+        return r.get("panes", []) if isinstance(r, dict) else r or []
+
+    def windows(self):
+        r = self.answer("list")
+        return r.get("windows", []) if isinstance(r, dict) else []
+
+    def text(self, pane):
+        return (self.answer("text", pane=pane) or {}).get("text", "")
+
+    def act(self, what, pane=None):
+        assert self.answer("action", action=what, **({"pane": pane} if pane else {})) is not None, what
+        time.sleep(0.1)
+
+    def send(self, text, pane):
+        self.answer("send", text=text, pane=pane)
+
+    def first(self):
+        pane = self.w.wait(lambda: self.panes(), "a pane")[0]["pane"]
+        self.shows("box$", pane)
+        return pane
+
+    def stop(self, pane):
+        """Ctrl+C, again if it came just when the shell was busy starting something."""
+        def back():
+            self.send("\x03", pane)
+            time.sleep(0.3)
+            return self.text(pane).rstrip().endswith("box$")
+        self.w.wait(back, "the prompt")
+
+    def shows(self, text, pane, secs=12):
+        try:
+            self.w.wait(lambda: text in self.text(pane), repr(text), secs)
+        except AssertionError as e:
+            raise AssertionError(f"{e}, but there was:\n{self.text(pane)}")
+
+    def ends(self, how=None):
+        if how:
+            self.p.send_signal(how)
+        self.p.wait(10)
+
+    def saved(self):
+        """What was typed last has reached the disk."""
+        time.sleep(0.2)
+        def done():
+            for d in os.listdir(self.w.sessions):
+                f = f"{self.w.sessions}/{d}/state.json"
+                if os.path.exists(f) and os.path.getmtime(f) >= begun - 0.01 and all(os.path.exists(f"{self.w.sessions}/{d}/{p['pane']}") for p in self.panes()):
+                    return True
+        begun = time.time() - 3
+        self.w.wait(done, "the state on the disk")
+
+
+def cat(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+# ---- scenarios ----------------------------------------------------------------------
+
+def quitting(w):
+    """Tabs, splits, folders, text, marks; a program that ran is typed again but not started."""
+    a = w.start()
+    one = a.first()
+    a.send(f"cd {w.work}; echo first-text; printf '\\033[31mred\\033[0m'; echo; false\r", one)
+    a.shows("first-text", one)
+    a.act("split_right")
+    a.act("new_tab")
+    a.act("group_tab:pair")
+    three = [p["pane"] for p in a.panes()]
+    assert len(three) == 3, three
+    last = a.w.wait(lambda: [p for p in three if p != one and "box$" in a.text(p)], "prompts")[-1]
+    a.send(f"sleep 1000 # {w.dir}\r", last)
+    a.shows("sleep 1000", last)
+    time.sleep(0.5)
+    a.act("quit")
+    a.ends()
+    b = w.start("--working-directory=" + w.home)  # as desktops do
+    b.w.wait(lambda: len(b.panes()) == 3, "three panes")
+    assert {p["pane"] for p in b.panes()} == set(three), "other numbers"
+    b.shows("first-text", one)
+    b.shows("restored, last seen", one)
+    assert b.text(one).count("box$ cd ") == 1
+    folder = [p for p in b.panes() if p["pane"] == one][0]["folder"]
+    assert os.path.realpath(folder) == os.path.realpath(w.work), folder
+    b.shows("restored", last)
+    b.w.wait(lambda: b.text(last).split("last seen")[-1].count("sleep 1000") == 1, "the command to be there again")
+    time.sleep(0.5)
+    p = [p for p in b.panes() if p["pane"] == last][0]
+    assert p["process"] != "sleep", p
+    # And once more: no pile of prompts and notes
+    b.act("quit")
+    b.ends()
+    c = w.start()
+    c.shows("first-text", one)
+    time.sleep(0.5)
+    assert c.text(one).count("restored, last seen") == 1, c.text(one)
+    c.send("echo still-$((40+2))\r", one)
+    c.shows("still-42", one)
+
+
+def crashing(w, how=signal.SIGKILL):
+    """The programs go on, and the next axeTerm shows them."""
+    a = w.start()
+    one = a.first()
+    a.send("echo before-it; export KEPT=yes\r", one)
+    a.shows("before-it", one)
+    a.act("split_down")
+    two = [p["pane"] for p in a.panes() if p["pane"] != one][0]
+    a.shows("box$", two)
+    a.send(f"i=0; while sleep 0.1; do i=$((i+1)); echo $i > {w.dir}/count; done\r", two)
+    w.wait(lambda: cat(w.dir + "/count"), "the loop")
+    a.saved()
+    a.ends(how)
+    was = int(cat(w.dir + "/count") or 0)
+    w.wait(lambda: int(cat(w.dir + "/count") or 0) > was + 3, "the loop to go on alone")
+    b = w.start("--working-directory=" + w.home)
+    w.wait(lambda: len(b.panes()) == 2, "both panes")
+    b.shows("before-it", one)
+    assert "restored" not in b.text(one), b.text(one)
+    b.send("echo kept-$KEPT\r", one)
+    b.shows("kept-yes", one)  # the same shell
+    was = int(cat(w.dir + "/count") or 0)
+    w.wait(lambda: int(cat(w.dir + "/count") or 0) > was + 3, "the loop to go on")
+    b.stop(two)
+    b.send("echo i-is-$((i > 5))\r", two)
+    b.shows("i-is-1", two)
+    # Ending well ends them, too
+    b.send(f"while sleep 0.1; do echo x >> {w.dir}/more; done\r", two)
+    w.wait(lambda: cat(w.dir + "/more"), "the second loop")
+    b.act("quit")
+    b.ends()
+    time.sleep(0.5)
+    size = len(cat(w.dir + "/more"))
+    time.sleep(0.6)
+    assert len(cat(w.dir + "/more")) == size, "it still runs"
+    assert not [f for f in os.listdir(w.run_) if "keep" in f], os.listdir(w.run_)
+
+
+def crashingAtOnce(w):
+    """Killed right after a pane was opened: its program is not lost."""
+    a = w.start()
+    one = a.first()
+    a.saved()
+    a.answer("action", action="split_right")
+    two = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] != one], "the new pane")[0]
+    a.send(f"while sleep 0.1; do echo x >> {w.dir}/loop; done\r", two)
+    w.wait(lambda: cat(w.dir + "/loop"), "the loop")
+    for d in os.listdir(w.sessions):  # as if there had been no time to write it down
+        f = f"{w.sessions}/{d}/state.json"
+        if os.path.exists(f):
+            a.p.send_signal(signal.SIGSTOP)
+            s = json.loads(cat(f))
+            tree = s["windows"][0]["tabs"][0]["tree"]
+            s["windows"][0]["tabs"][0]["tree"] = tree if "cwd" in tree else tree["a"]
+            with open(f, "w") as out:
+                json.dump(s, out)
+    a.ends(signal.SIGKILL)
+    b = w.start()
+    w.wait(lambda: {p["pane"] for p in b.panes()} == {one, two}, "both panes")
+    b.stop(two)
+    b.send("echo here-$((1+1))\r", two)
+    b.shows("here-2", two)
+
+
+def terminating(w):
+    crashing(w, signal.SIGTERM)
+
+
+def restarting(w):
+    """The same with a request, twice, and with a full-screen program."""
+    a = w.start()
+    one = a.first()
+    a.send("printf '\\033[?1049h\\033[2J\\033[5;5Hfull-screen'; read x; printf '\\033[?1049l'; echo got-$x-$$\r", one)
+    a.shows("full-screen", one)
+    pid = a.p.pid
+    b = a
+    for _ in range(2):
+        old = b.p
+        b.act("restart_axeterm")
+        if hasattr(old, "wait"):
+            old.wait(10)
+        time.sleep(0.3)
+        w.wait(lambda: w.answers(w.run_ + "/axeterm.sock"), "the next one", 15)
+        b = Term(w, a.p, w.run_ + "/axeterm.sock")
+        b.shows("full-screen", one)
+    b.send("word\r", one)
+    b.shows("got-word-", one)
+    assert "printf" in b.text(one), "what was there before is gone:\n" + b.text(one)
+
+
+def several(w):
+    """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
+    a, b, c = w.start(), w.start(), w.start()
+    names = []
+    for i, t in enumerate((a, b, c)):
+        one = t.first()
+        t.send(f"echo window-{i}\r", one)
+        t.shows(f"window-{i}", one)
+        names.append(one)
+    a.act("close_window")
+    a.ends()
+    # as if that had been a minute ago
+    for d in os.listdir(w.sessions):
+        f = f"{w.sessions}/{d}/state.json"
+        s = json.loads(cat(f) or "{}")
+        for one in s.get("windows", []):
+            if "closed" in one:
+                one["closed"] -= 60000
+                with open(f, "w") as out:
+                    json.dump(s, out)
+    d = w.start()  # others are open: nothing comes back
+    assert len(d.panes()) == 1 and d.panes()[0]["pane"] not in names
+    d.act("reopen_window")  # unless asked for
+    w.wait(lambda: names[0] in [p["pane"] for p in d.panes()], "the closed window")
+    d.act("close_window", names[0])
+    d.send("exit\r", [p["pane"] for p in d.panes() if p["pane"] != names[0]][0])
+    d.ends()
+    for t in (b, c):
+        t.act("close_window")
+        t.ends()
+    e = w.start()
+    w.wait(lambda: len(e.panes()) >= 2, "the windows")
+    assert set(names[1:]) <= {p["pane"] for p in e.panes()}, "missing"
+    f = w.start()
+    assert len(f.panes()) == 1, "restored twice"
+
+
+def leaving(w):
+    """Whoever types exit is done with it. And somebody who wants a folder gets it."""
+    a = w.start()
+    a.send("echo secret-text; exit\r", a.first())
+    a.ends()
+    b = w.start()
+    one = b.first()
+    assert "secret-text" not in b.text(one) and "restored" not in b.text(one)
+    b.act("close_window")
+    b.ends()
+    c = w.start("--working-directory=" + w.work)
+    w.wait(lambda: len(c.panes()) == 2, "the old one and the folder")
+    assert one in [p["pane"] for p in c.panes()]
+    assert any(os.path.realpath(p["folder"]) == os.path.realpath(w.work) for p in c.panes()), c.panes()
+
+
+def arranged(w):
+    """Windows from a saved arrangement are remembered like all others. Typing it brings is typed once."""
+    with open(w.dir + "/a.json", "w") as f:
+        json.dump({"windows": [{"current": 1, "tabs": [{"title": "one", "tree": {"cwd": w.work, "type": "echo typed-$((3*3))\r"}}, {"title": "", "tree": {"cwd": w.home}}]}]}, f)
+    a = w.start("--arrangement", w.dir + "/a.json")
+    w.wait(lambda: len(a.panes()) == 2, "two tabs")
+    one = w.wait(lambda: [p["pane"] for p in a.panes() if "typed-9" in a.text(p["pane"])], "what was typed")[0]
+    assert a.text(one).count("echo typed-") == 1, a.text(one)
+    a.act("quit")
+    a.ends()
+    b = w.start()
+    w.wait(lambda: len(b.panes()) == 2, "two tabs again")
+    b.shows("typed-9", one)
+
+
+def switchedOff(w):
+    with open(w.home + "/config", "a") as f:
+        f.write("restore-session = false\n")
+    a = w.start()
+    one = a.first()
+    a.send("echo not-kept\r", one)
+    a.shows("not-kept", one)
+    time.sleep(1)
+    a.act("quit")
+    a.ends()
+    assert not os.listdir(w.sessions), os.listdir(w.sessions)
+    b = w.start()
+    assert b.panes()[0]["pane"] != one
+
+
+def programs(w):
+    """A window opened for a program: a chat goes on, anything else does not run twice."""
+    os.makedirs(w.home + "/bin")
+    chat = "0a1b2c3d-1111-2222-3333-444455556666"
+    os.makedirs(w.home + "/.claude/sessions")
+    os.makedirs(w.home + "/.claude/projects/-x")
+    open(f"{w.home}/.claude/projects/-x/{chat}.jsonl", "w").close()
+    with open(w.home + "/bin/claude", "w") as f:  # keeps its name for whoever looks
+        f.write("#!/bin/bash\necho \"claude runs with: $*\"\necho '{\"sessionId\":\"" + chat + "\"}' > ~/.claude/sessions/$$.json\nwhile read x; do echo; done\n")
+    os.chmod(w.home + "/bin/claude", 0o755)
+    w.env["PATH"] = w.home + "/bin:" + w.env["PATH"]
+    a = w.start("--class=org.some.agent", "-e", "claude", "--permission-mode", "auto", "do something")
+    one = w.wait(a.panes, "a pane")[0]["pane"]
+    a.shows("claude runs with: --permission-mode auto do something", one)
+    b = w.start("-e", "sleep", "1000")
+    w.wait(b.panes, "a pane")
+    c = w.start()
+    two = c.first()
+    c.send("claude --model opus\r", two)
+    c.shows("claude runs with: --model opus", two)
+    time.sleep(0.5)
+    for t in (a, b, c):
+        t.act("close_window")
+        t.ends()
+    d = w.start()
+    d.shows(f"claude runs with: --model opus --resume {chat}", two)
+    assert len(d.panes()) == 1, d.panes()
+    def other():
+        for s in w.sockets():
+            t = Term(w, None, s)
+            if one in [p["pane"] for p in t.panes()]:
+                return t
+    e = w.wait(other, "the window of the agent")
+    e.shows(f"claude runs with: --permission-mode auto --resume {chat}", one)
+
+
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, several, leaving, arranged, switchedOff, programs)}
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        print(" ".join(SCENARIOS))
+    else:
+        world = World()
+        try:
+            SCENARIOS[sys.argv[2]](world)
+        finally:
+            world.end()
+        print("fine")

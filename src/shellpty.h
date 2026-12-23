@@ -20,6 +20,8 @@ class Pty {
 public:
     // onExit is called from a helper thread, never after the Pty is destroyed.
     static std::unique_ptr<Pty> spawn(const PtyOptions &o, std::function<void(int)> onExit, std::string &error);
+    // One that runs already, handed over by "axectl keep". It is not our child, so its exit code stays unknown.
+    static std::unique_ptr<Pty> adopt(int fd, pid_t pid, std::function<void(int)> onExit);
     ~Pty();
     int fd() const { return m_fd; }
     pid_t pid() const { return m_pid; }

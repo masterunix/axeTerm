@@ -16,6 +16,9 @@
 #include <termios.h>
 #include <unistd.h>
 #include <vector>
+#include <map>
+#include <sys/stat.h>
+#include "keep.h"
 #include "remote.h" // kRemote: resources/remote.sh
 
 static std::string quote(const std::string &s)
@@ -177,8 +180,68 @@ static int ssh(std::vector<std::string> args)
     }
 }
 
+// Holds a second handle on every terminal of the axeTerm that started it (its end of the socket is
+// descriptor 3). Should axeTerm crash, what runs in them goes on, and the next axeTerm fetches them at path.
+static int keep(const std::string &path)
+{
+    for (int s : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE}) signal(s, SIG_IGN);
+    struct Held { int fd; int32_t pid; };
+    std::map<std::string, Held> held;
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    if (path.empty() || path.size() >= sizeof a.sun_path) return 1;
+    memcpy(a.sun_path, path.c_str(), path.size() + 1);
+    const int door = socket(AF_UNIX, SOCK_STREAM, 0);
+    unlink(path.c_str());
+    umask(077);
+    if (door < 0 || bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || listen(door, 4) != 0) return 1;
+
+    KeepMessage m;
+    int fd = -1;
+    const auto letGo = [&](const std::string &id) {
+        const auto it = held.find(id);
+        if (it != held.end()) { close(it->second.fd); held.erase(it); }
+    };
+    bool well = false;
+    while (!well && keepReceive(3, m, &fd)) {
+        if (m.op == 'a' && fd >= 0) { letGo(m.id); held[m.id] = {fd, m.pid}; }
+        else if (fd >= 0) close(fd);
+        if (m.op == 'd') letGo(m.id);
+        well = m.op == 'q';
+    }
+    close(3);
+    // Nobody reads them until somebody comes: a program that prints a lot waits, as with iTerm2's servers.
+    while (!well && !held.empty()) {
+        std::vector<pollfd> p{{door, POLLIN, 0}};
+        std::vector<std::string> ids;
+        for (const auto &[id, h] : held) { p.push_back({h.fd, 0, 0}); ids.push_back(id); }
+        if (poll(p.data(), nfds_t(p.size()), -1) < 0) { if (errno == EINTR) continue; break; }
+        for (size_t i = 1; i < p.size(); ++i) if (p[i].revents & (POLLHUP | POLLERR | POLLNVAL)) letGo(ids[i - 1]); // ended by itself
+        if (!(p[0].revents & POLLIN)) continue;
+        const int c = accept(door, nullptr, nullptr);
+        if (c < 0) continue;
+        const timeval limit{10, 0};
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        bool ok = true;
+        for (const auto &[id, h] : held) {
+            KeepMessage out;
+            out.op = 'a';
+            strncpy(out.id, id.c_str(), sizeof out.id - 1);
+            out.pid = h.pid;
+            ok = ok && keepSend(c, out, h.fd);
+        }
+        KeepMessage end;
+        end.op = 'e';
+        well = ok && keepSend(c, end) && keepReceive(c, m, &fd) && m.op == 'k';
+        close(c);
+    }
+    unlink(path.c_str());
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc > 2 && std::string(argv[1]) == "keep") return keep(argv[2]);
     if (argc > 1 && std::string(argv[1]) == "ssh") return ssh(std::vector<std::string>(argv + 2, argv + argc));
     const std::string what = argc > 1 ? argv[1] : "";
     const auto arg = [&](int i) { return argc > i ? std::string(argv[i]) : std::string(); };

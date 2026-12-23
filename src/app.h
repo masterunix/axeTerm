@@ -2,6 +2,7 @@
 #pragma once
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QKeyCombination>
 #include <QLocalServer>
 #include <QObject>
@@ -54,11 +55,21 @@ public:
     static QString ownSocket(); // the one this process answers on; what runs in a pane is told
     void listen();
     void toggleDropDown();
-    void restoreOrOpen(const QString &dir, const QString &command);
+    void restoreOrOpen(const QString &dir, const QString &command, const QJsonObject &start = {}, bool special = false);
+    bool takeOver(const QString &id);        // the windows of an axeTerm that has ended
+    void rememberDropDown();
+    void remember();                         // from now on, without bringing anything back
+    void alsoListen(const QStringList &sockets); // where programs we took over expect us
+    QVariantList allWindows() const { QVariantList l; for (const auto &w : m_windows) if (w) l << QVariant::fromValue(w.data()); return l; }
+    QJsonObject waitingDropDown() const { return m_dropState; }
+    void forget(QQuickWindow *w) { m_windows.removeIf([&](const auto &p) { return !p || p == w; }); }
     bool eventFilter(QObject *o, QEvent *e) override;
 
     Q_INVOKABLE void newWindow(const QString &dir = {}, const QString &command = {}, const QVariant &state = {});
-    Q_INVOKABLE void windowClosed(QQuickWindow *w);
+    Q_INVOKABLE void windowClosed(QQuickWindow *w, bool ended = false, bool killed = false); // ended: with its last program
+    Q_INVOKABLE void touch();                // something about windows, tabs or splits changed
+    Q_INVOKABLE bool reopenWindow();
+    Q_INVOKABLE bool restartApp();           // what runs in the panes goes on
     Q_INVOKABLE void quitAll();
     Q_INVOKABLE void openConfig();
     Q_INVOKABLE QQuickWindow *frontWindow() const { return front(); }
@@ -115,7 +126,7 @@ signals:
     void captured(QQuickWindow *window, int key, int modifiers);
 
 private:
-    void saveSession();
+    QList<QQuickWindow *> open(const QVariantList &states);
     QJsonArray windowStates() const;
     static QString stateDir();
     void remote(const QString &line);
@@ -131,6 +142,10 @@ private:
     QList<QKeyCombination> m_typed; // the first chords of a longer binding
     QElapsedTimer m_lastBell;
     QString m_shaderError;
-    bool m_saved = false, m_remapping = false;
+    class Session *m_session = nullptr;
+    QJsonObject m_dropState;                 // of a drop-down window nobody has asked for yet
+    QList<QLocalServer *> m_moreServers;
+    void serve(QLocalServer *server);
+    bool m_remapping = false;
     QPointer<QQuickWindow> m_dropDown;
 };

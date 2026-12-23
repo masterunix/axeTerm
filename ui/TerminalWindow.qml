@@ -13,6 +13,10 @@ Window {
     property bool hold: false
     property int current: 0
     property bool closing: false
+    property bool ended: false     // together with its last program
+    property bool killed: false
+    property string sessionId: ""  // under which the next start finds it
+    property double used: 0        // when it was last in front
     readonly property var page: current >= 0 && tabs.count > current ? tabs.get(current).page : null
     readonly property var term: page && page.current ? page.current.term : null
     readonly property alias tabModel: tabs
@@ -24,7 +28,12 @@ Window {
     minimumHeight: 120
     property bool dropDown: false  // comes out of an edge of the screen
     visible: !dropDown
-    onActiveChanged: if (dropDown && !active && Config.opts.dropDownAutohide) leaving.restart(); else leaving.stop()
+    onWidthChanged: App.touch()
+    onHeightChanged: App.touch()
+    onVisibilityChanged: App.touch()
+    onCurrentChanged: App.touch()
+    onActiveChanged: { if (active) used = Date.now(); App.touch(); settle() }
+    function settle() { if (dropDown && !active && Config.opts.dropDownAutohide) leaving.restart(); else leaving.stop() }
     Timer { id: leaving; interval: 120; onTriggered: if (!win.active) win.hide() }
     title: fixedTitle ? fixedTitle : !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
     color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
@@ -40,7 +49,7 @@ Window {
         ["Hide tab, keep it running", "bury_tab"], ["Hidden tabs…", "buried_tabs"], ["Restart the shell here", "restart"], ["Instant replay", "instant_replay"], ["Clear instant replay", "clear_replay"], ["Save a recording", "save_recording"], ["Play a recording…", "play_recording"], ["What programs switched…", "modes"], ["Download a file from the server…", "download"],
         ["Add a trigger…", "add_trigger"], ["Turn triggers on or off", "toggle_triggers"], ["New Python script…", "new_script"], ["Folder of the scripts", "scripts_folder"], ["Take a screenshot", "screenshot"],
         ["Print the screen", "print:screen"], ["Print the selection", "print:selection"], ["Print everything", "print:all"],
-        ["Save windows as…", "save_arrangement"], ["Open saved windows…", "restore_arrangement"], ["New window", "new_window"], ["Close window", "close_window"],
+        ["Save windows as…", "save_arrangement"], ["Open saved windows…", "restore_arrangement"], ["New window", "new_window"], ["Close window", "close_window"], ["Reopen closed window", "reopen_window"], ["Restart axeTerm, programs go on", "restart_axeterm"],
         ["Split right", "split_right"], ["Split down", "split_down"], ["Split left", "split_left"], ["Split up", "split_up"], ["Close pane", "close_pane"],
         ["Zoom pane", "toggle_zoom"], ["Equalize panes", "equalize_panes"],
         ["Move divider left", "resize_split:left"], ["Move divider right", "resize_split:right"],
@@ -186,7 +195,16 @@ Window {
         if (restoreState && restoreState.page) { addPage().receive(restoreState.page); selectTab(0) }
         else if (restoreState && restoreState.pane) { addPage().adopt(restoreState.pane, true); selectTab(0) }
         else if (restoreState && restoreState.tabs && restoreState.tabs.length) {
-            for (const t of restoreState.tabs) if (t) addPage().restore(t)
+            if (restoreState.id) sessionId = restoreState.id
+            if (restoreState.used) used = restoreState.used
+            if (restoreState.size) { width = restoreState.size[0]; height = restoreState.size[1] }
+            if (restoreState.at) { x = restoreState.at[0]; y = restoreState.at[1] }
+            if (restoreState.shown === "maximized") showMaximized()
+            else if (restoreState.shown === "fullscreen") showFullScreen()
+            const hidden = []
+            for (const t of restoreState.tabs) if (t) { const p = addPage(); p.restore(t); if (t.hidden) hidden.push(p) }
+            for (const p of hidden) if (tabs.count > 1) for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === p) { tabs.remove(i); buried = buried.concat([p]); break }
+            folded = restoreState.folded || []
             selectTab(Math.max(0, Math.min(restoreState.current || 0, tabs.count - 1)))
         }
         if (!tabs.count) { newTab(startDirectory, command); if (hold) term.hold = true }
@@ -198,13 +216,15 @@ Window {
             ask("Close this window?", "Still running: " + busy.join(", "), "Close", () => { win.closing = true; win.close() })
             return
         }
-        App.windowClosed(win)
+        App.windowClosed(win, ended, killed)
     }
 
-    function state() {
+    function state(full) {
         const l = []
-        for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page.save())
-        return { tabs: l, current: current }
+        let at = 0
+        for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
+        if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
+        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown } : { tabs: l, current: at }
     }
     function allPages() { const l = buried.slice(); for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l }
     function busyList(only) {
@@ -344,7 +364,7 @@ Window {
             const left = i === current && Config.opts.tabCloseFocus === "left"
             const next = i < current || current === tabs.count - 1 || left ? current - 1 : current
             if (p.last) closed = closed.concat([p.last]).slice(-20)
-            if (tabs.count === 1) { closing = true; close(); return }
+            if (tabs.count === 1) { closing = ended = true; killed = p.killed; close(); return }
             tabs.remove(i)
             p.destroy()
             current = -1
@@ -409,6 +429,7 @@ Window {
         refocus()
     }
     function moveTab(from, to) {
+        App.touch()
         tabs.move(from, to, 1)
         if (current === from) current = to
         else if (from < current && to >= current) --current
@@ -448,6 +469,8 @@ Window {
         case "close_tab": closeTab(current); break
         case "close_window": close(); break
         case "quit": App.quitAll(); break
+        case "reopen_window": if (!App.reopenWindow()) toast.show("No closed window to bring back"); break
+        case "restart_axeterm": Qt.callLater(() => { if (!App.restartApp()) toast.show("This needs restore-session = true") }); break // whoever asked gets an answer first
         case "next_tab": selectTab((current + 1) % tabs.count); break
         case "previous_tab": selectTab((current + tabs.count - 1) % tabs.count); break
         case "goto_tab": selectTab(Number(arg) - 1); break

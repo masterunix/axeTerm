@@ -2,6 +2,7 @@
 #include "terminalview.h"
 #include "app.h"
 #include "platform.h"
+#include "session.h"
 #include <QBuffer>
 #include <QClipboard>
 #include <QDateTime>
@@ -102,7 +103,7 @@ void TerminalView::installCallbacks()
     });
     set(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, +[](GhosttyTerminal, void *u, const GhosttyTerminalDesktopNotification *n) {
         if (!self(u)->config()->value("desktop-notifications").toBool()) return;
-        if (self(u)->m_agent.hooked && self(u)->config()->value("ai-notify").toBool()) return; // we tell that ourselves
+        if ((self(u)->m_agent.hooked || self(u)->m_agent.reported) && self(u)->config()->value("ai-notify").toBool()) return; // we tell that ourselves
         const QString title = QString::fromUtf8(bytes(n->title)), body = QString::fromUtf8(bytes(n->body));
         QMetaObject::invokeMethod(self(u), [t = self(u), title, body] { emit t->notification(title, body); }, Qt::QueuedConnection);
     });
@@ -113,6 +114,21 @@ void TerminalView::installCallbacks()
             : r->state == GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE    ? 101
                                                                            : qBound(0, int(r->progress), 100);
         QMetaObject::invokeMethod(t, &TerminalView::progressChanged, Qt::QueuedConnection);
+    });
+    // Having this makes the core answer programs that ask whether we understand it.
+    set(GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, +[](GhosttyTerminal, void *u, const GhosttyTerminalProgramStatus *s) {
+        static const char *const states[] = {"idle", "working", "done", "waiting", "failed"};
+        static const char *const kinds[] = {"", "permission", "question", "auth"};
+        auto text = [](GhosttyString t) { return QString::fromUtf8(bytes(t)).simplified(); };
+        Report r;
+        if (size_t(s->state) < std::size(states)) r.state = states[s->state];
+        else if (s->state != GHOSTTY_PROGRAM_STATUS_STATE_CLEAR) return;
+        if (size_t(s->kind) < std::size(kinds)) r.kind = kinds[s->kind];
+        r.app = text(s->app);
+        r.title = text(s->title);
+        r.message = text(s->message).left(400);
+        r.progress = s->progress;
+        QMetaObject::invokeMethod(self(u), [t = self(u), id = text(s->id), r] { t->programStatus(id, r); }, Qt::QueuedConnection);
     });
     set(GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, +[](GhosttyTerminal, void *u, const GhosttyClipboardWrite *w) {
         auto reply = GHOSTTY_INIT_SIZED(GhosttyClipboardWriteReply);
@@ -152,6 +168,15 @@ void TerminalView::start()
 {
     if (!m_tmuxPane.isEmpty()) return;
     auto *cfg = config();
+    auto *session = Session::instance();
+    if (session && session->on() && !m_run) {
+        const Session::Past past = session->past(m_id);
+        int fd = -1;
+        pid_t pid = 0;
+        const bool lives = session->alive(m_id, &fd, &pid);
+        if (!past.text.isEmpty() || !past.alternate.isEmpty()) showPast(past.text, past.alternate, lives);
+        if (lives) { if (m_cwd.isEmpty()) m_cwd = m_startDir; takeUp(fd, pid); return; }
+    }
     QString command = m_command.isEmpty() ? cfg->value("command").toString() : m_command;
     const bool custom = !command.isEmpty();
     QStringList args = custom ? QProcess::splitCommand(command) : QStringList{Platform::loginShell()};
@@ -211,14 +236,21 @@ void TerminalView::start()
         m_waitKey = m_exited = true;
         return;
     }
+    if (session) { session->hold(m_id, m_pty->fd(), m_pty->pid()); session->touch(); }
+    if (!m_later.isEmpty()) QTimer::singleShot(2000, this, &TerminalView::typeLater); // a shell that does not tell us about prompts
+    listenToPty();
+    if (const QString d = cfg->value("log-directory").toString(); !d.isEmpty()) openLog(d);
+    if (const QString t = cfg->value("initial-text").toString(); !t.isEmpty() && !custom) sendEscaped(t);
+    if (!m_out.isEmpty()) m_writable->setEnabled(true);
+}
+
+void TerminalView::listenToPty()
+{
     m_readable = new QSocketNotifier(m_pty->fd(), QSocketNotifier::Read, this);
     connect(m_readable, &QSocketNotifier::activated, this, &TerminalView::readPty);
     m_writable = new QSocketNotifier(m_pty->fd(), QSocketNotifier::Write, this);
     m_writable->setEnabled(false);
     connect(m_writable, &QSocketNotifier::activated, this, &TerminalView::flushPty);
-    if (const QString d = cfg->value("log-directory").toString(); !d.isEmpty()) openLog(d);
-    if (const QString t = cfg->value("initial-text").toString(); !t.isEmpty() && !custom) sendEscaped(t);
-    if (!m_out.isEmpty()) m_writable->setEnabled(true);
 }
 
 void TerminalView::readPty()
@@ -247,6 +279,8 @@ void TerminalView::readPty()
 // They are lifted out of the stream here and handed over as Kitty images.
 void TerminalView::feed(const char *data, size_t len)
 {
+    m_unsaved = true;
+    if (auto *s = Session::instance()) s->stir();
     static const QByteArray intro = "\x1b]1337;", control = "\x1bP1000p";
     if (m_gate) { // tmux speaks, not a program
         const QByteArray rest = m_gate->read(QByteArray(data, qsizetype(len)));
@@ -364,6 +398,21 @@ void TerminalView::inlineImage(const QByteArray &args, const QByteArray &base64)
 
 void TerminalView::vt(const char *data, size_t len)
 {
+    // While a full-screen program runs, the text behind it is out of reach. Save it before.
+    if (auto *s = Session::instance(); s && s->on() && m_unsaved && !m_leaving) {
+        const qsizetype at = QByteArrayView(data, qsizetype(len)).indexOf("\x1b[?1049h");
+        GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+        if (at >= 0) ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+        if (at >= 0 && screen == GHOSTTY_TERMINAL_SCREEN_PRIMARY) {
+            m_leaving = true;
+            if (at) vt(data, size_t(at));
+            s->saveText(this);
+            m_unsaved = true;
+            vt(data + at, len - size_t(at));
+            m_leaving = false;
+            return;
+        }
+    }
     const auto *p = reinterpret_cast<const uint8_t *>(data);
     if (m_log.isOpen()) writeLog(data, len); // a log is for when things go wrong
     if (!config()->triggers().isEmpty()) watchOutput(data, len);
@@ -487,6 +536,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
     case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START: {
         m_commandRunning = false;
         if (p.prompt_kind != GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY) break;
+        if (!m_later.isEmpty()) QTimer::singleShot(80, this, &TerminalView::typeLater);
         uint16_t y = 0;
         ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
         GhosttyPoint pt{};
@@ -536,6 +586,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
 void TerminalView::childExited(int code)
 {
     if (m_exited) return;
+    if (auto *s = Session::instance()) s->letGo(m_id);
     if (m_readable && m_readable->isEnabled()) readPty(); // last words
     m_exited = true;
     if (m_readable) m_readable->setEnabled(false);
@@ -714,6 +765,7 @@ void TerminalView::changeAgent(const Agent &to)
     if (m_agent.map() == before) return;
     if (m_agent.name.isEmpty()) m_agentSigns = false;
     emit agentChanged();
+    if (auto *s = Session::instance()) s->touch();
     if (m_agent.state != was) emit agentTurned(was, m_agent.state);
 }
 
@@ -722,6 +774,15 @@ void TerminalView::agentHook(const QString &name, const QJsonObject &event)
     Agent a = m_agent;
     if (a.name.isEmpty()) a.name = name.left(30);
     a.hook(event);
+    if (m_agent.reported) { // what it says itself counts; the hooks add what it is about
+        if (a.name.isEmpty()) return; // it will clear its reports, too
+        a.reported = true;
+        a.state = m_agent.state;
+        a.since = m_agent.since;
+        a.unseen = m_agent.unseen;
+        a.helpers = m_agent.helpers;
+        if (a.state == "waiting") a.message = m_agent.message;
+    }
     changeAgent(a);
 }
 
@@ -735,6 +796,64 @@ void TerminalView::agentStatus(const QString &name, const QString &state, const 
     if (!task.isEmpty()) a.given = task.simplified();
     a.to(state);
     changeAgent(a);
+}
+
+// The program status protocol: one record for each id, "a/b" below "a". A report replaces its record.
+void TerminalView::programStatus(const QString &id, const Report &r)
+{
+    if (r.state.isEmpty()) m_reports.removeIf([&](const auto &e) { return id.isEmpty() || e.first == id || e.first.startsWith(id + '/'); });
+    else {
+        m_reports.removeIf([&](const auto &e) { return e.first == id; });
+        m_reports.append({id, r});
+        if (m_reports.size() > 256) m_reports.removeFirst();
+    }
+    showReports();
+}
+
+void TerminalView::showReports()
+{
+    if (m_reports.isEmpty()) {
+        if (m_agent.reported) changeAgent(Agent());
+        return;
+    }
+    // The most urgent speaks for all, and of those the latest.
+    static const QStringList urgency = {"idle", "done", "working", "failed", "waiting"};
+    const std::pair<QString, Report> *top = nullptr;
+    int helpers = 0;
+    for (const auto &e : std::as_const(m_reports)) {
+        if (!top || urgency.indexOf(e.second.state) >= urgency.indexOf(top->second.state)) top = &e;
+        if (!e.first.isEmpty() && e.second.state == "working") ++helpers;
+    }
+    QString app; // its own, or that of the nearest one above
+    for (QString id = top->first; app.isEmpty(); id = id.contains('/') ? id.section('/', 0, -2) : QString()) {
+        for (const auto &e : std::as_const(m_reports)) if (e.first == id) app = e.second.app;
+        if (id.isEmpty()) break;
+    }
+    const Report &r = top->second;
+    Agent a = m_agent;
+    a.reported = true;
+    if (!app.isEmpty()) a.name = app == "claude-code" ? QStringLiteral("claude") : app;
+    if (a.name.isEmpty()) a.name = m_process.isEmpty() ? QStringLiteral("program") : m_process.section('/', -1);
+    if (a.name != "claude" && !r.title.isEmpty()) a.title = r.title;
+    if (!Agent::generic(m_title) && Agent::fromTitle(m_title, nullptr).isEmpty() && a.name == "claude") a.title = m_title.left(80);
+    a.helpers = helpers;
+    QString text = r.message;
+    if (r.progress >= 0) text = (text.isEmpty() ? QString() : text + ' ') + QString::number(r.progress) + '%';
+    if (r.state == "waiting") {
+        a.message = !text.isEmpty() ? text : r.kind == "auth" ? tr("needs you to log in") : r.kind == "question" ? tr("has a question") : tr("needs your permission");
+    } else if (r.state == "working") {
+        if (!text.isEmpty() || !a.hooked) a.detail = text;
+    } else if (!text.isEmpty() || !a.hooked) a.message = text;
+    a.to(r.state);
+    changeAgent(a);
+}
+
+// The shell is back: nothing works or waits any more. What ended well or badly stays until somebody saw it.
+bool TerminalView::settleReports()
+{
+    m_reports.removeIf([](const auto &e) { return e.second.state != "done" && e.second.state != "failed"; });
+    if (!m_agent.unseen) m_reports.clear();
+    return !m_reports.isEmpty();
 }
 
 void TerminalView::agentSeen()
@@ -758,7 +877,13 @@ void TerminalView::watchAgent()
         a.to("idle");
         a.unseen = false;
     } else if (!agent && !m_direct && busyProcess().isEmpty()) { // back at the shell, however it ended
-        changeAgent(Agent());
+        if (settleReports()) showReports();
+        else changeAgent(Agent());
+        return;
+    }
+    if (a.reported) { // nothing to guess; only the name of the task is in the title
+        if (a.name == "claude" && !Agent::generic(m_title) && Agent::fromTitle(m_title, nullptr).isEmpty()) a.title = m_title.left(80);
+        changeAgent(a);
         return;
     }
     QString rest;
@@ -768,8 +893,7 @@ void TerminalView::watchAgent()
     if (sign.isEmpty() && m_agentSigns) sign = "idle";
     else if (!sign.isEmpty()) {
         m_agentSigns = true;
-        static const QRegularExpression generic("^(?:claude(?: code)?|codex)?$", QRegularExpression::CaseInsensitiveOption);
-        if (!generic.match(rest).hasMatch()) a.title = rest.left(80);
+        if (!Agent::generic(rest)) a.title = rest.left(80);
     }
     if (!a.hooked) {
         if (!sign.isEmpty()) {

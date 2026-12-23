@@ -4,6 +4,7 @@
 #include "app.h"
 #include "config.h"
 #include "platform.h"
+#include "session.h"
 #include "terminalview.h"
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -29,12 +30,14 @@
 #include <QTimer>
 #include <QUrl>
 #include <cstdlib>
+#include <unistd.h>
 #ifdef AXETERM_LAYER_SHELL
 #include <LayerShellQt/Window>
 #endif
 
 App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engine)
 {
+    m_session = new Session(this);
     m_foldersTimer.setSingleShot(true);
     connect(&m_foldersTimer, &QTimer::timeout, this, [this] {
         const QString file = QFileInfo(sessionFile()).absolutePath() + "/folders";
@@ -67,10 +70,15 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
 
     qApp->installEventFilter(this);
-    connect(&m_server, &QLocalServer::newConnection, this, [this] {
-        while (QLocalSocket *s = m_server.nextPendingConnection()) {
+    serve(&m_server);
+}
+
+void App::serve(QLocalServer *server)
+{
+    connect(server, &QLocalServer::newConnection, this, [this, server] {
+        while (QLocalSocket *s = server->nextPendingConnection()) {
             connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
-            auto read = [this, s] { 
+            auto read = [this, s] {
                 while (s->canReadLine()) {
                     const QByteArray line = s->readLine();
                     if (line.startsWith('{')) Api::instance()->socketLine(s, line);
@@ -81,6 +89,21 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
             read();
         }
     });
+}
+
+void App::alsoListen(const QStringList &sockets)
+{
+    for (const QString &name : sockets) {
+        if (name == ownSocket()) continue;
+        QLocalSocket probe;
+        probe.connectToServer(name);
+        if (probe.waitForConnected(100)) continue; // somebody else is there
+        auto *server = new QLocalServer(this);
+        server->setSocketOptions(QLocalServer::UserAccessOption);
+        QLocalServer::removeServer(name);
+        if (server->listen(name)) { serve(server); m_moreServers << server; }
+        else delete server;
+    }
 }
 
 QString App::socketName()
@@ -259,7 +282,8 @@ void App::toggleDropDown()
 {
     if (!m_dropDown) {
         firstWindow = {{"dropDown", true}};
-        newWindow();
+        newWindow({}, {}, m_dropState.isEmpty() ? QVariant() : QVariant(m_dropState.toVariantMap()));
+        m_dropState = {};
         m_dropDown = m_windows.isEmpty() ? nullptr : m_windows.last();
         if (!m_dropDown) return;
     }
@@ -299,23 +323,43 @@ void App::toggleDropDown()
     w->requestActivate();
 }
 
-void App::windowClosed(QQuickWindow *w)
+void App::windowClosed(QQuickWindow *w, bool ended, bool killed)
 {
-    if (m_windows.size() <= 1) saveSession();
-    m_windows.removeIf([&](const auto &p) { return !p || p == w; });
+    m_session->closed(w, ended, killed);
+    forget(w);
     w->deleteLater();
     if (m_windows.isEmpty() && !Config::instance()->value("keep-running").toBool()) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
 }
 
 void App::quitAll()
 {
-    saveSession();
-    m_saved = true;
     const auto all = m_windows;
     for (const auto &w : all)
         if (w) w->close();
     if (m_windows.isEmpty()) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
-    m_saved = !m_windows.isEmpty() ? false : m_saved;
+}
+
+void App::touch() { m_session->touch(); }
+
+bool App::reopenWindow()
+{
+    const QVariant state = m_session->reopen();
+    if (!state.isValid()) return false;
+    newWindow({}, {}, state);
+    return true;
+}
+
+// The new process takes over the terminals, so this works for getting a newer version, too.
+bool App::restartApp()
+{
+    QString program = QCoreApplication::applicationFilePath();
+    if (program.endsWith(" (deleted)")) program.chop(10);
+    if (!m_session->leave() || !QFileInfo(program).isExecutable()) return false;
+    QStringList args{"--adopt", m_session->id()};
+    args << "--class=" + QGuiApplication::desktopFileName() << "--config" << Config::instance()->path();
+    if (!QProcess::startDetached(program, args)) return false;
+    fflush(nullptr);
+    _exit(0); // without a goodbye: that would end the programs
 }
 
 QString App::sessionFile()
@@ -323,23 +367,12 @@ QString App::sessionFile()
     return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/axeterm/session.json";
 }
 
-void App::saveSession()
-{
-    if (m_saved || !Config::instance()->value("restore-session").toBool()) return;
-    const QJsonArray windows = windowStates();
-    QDir().mkpath(QFileInfo(sessionFile()).absolutePath());
-    QSaveFile f(sessionFile());
-    if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(QJsonObject{{"version", 1}, {"windows", windows}}).toJson());
-    f.commit();
-}
-
 QJsonArray App::windowStates() const
 {
     QJsonArray windows;
     for (const auto &w : std::as_const(m_windows)) {
         QVariant state;
-        if (w && w != m_dropDown && QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state)))
+        if (w && w != m_dropDown && QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state), Q_ARG(QVariant, false)))
             windows.append(QJsonValue::fromVariant(state.canConvert<QJSValue>() ? state.value<QJSValue>().toVariant() : state));
     }
     return windows;
@@ -457,15 +490,70 @@ void main() {
     return base + ".qsb";
 }
 
-void App::restoreOrOpen(const QString &dir, const QString &command)
+QList<QQuickWindow *> App::open(const QVariantList &states)
 {
-    if (Config::instance()->value("restore-session").toBool() && dir.isEmpty() && command.isEmpty()) {
-        QFile f(sessionFile());
-        if (f.open(QIODevice::ReadOnly))
-            for (const QJsonValue &w : QJsonDocument::fromJson(f.readAll()).object().value("windows").toArray())
-                newWindow({}, {}, w.toVariant());
+    QList<QQuickWindow *> l;
+    for (const QVariant &w : states) {
+        const auto before = m_windows.size();
+        newWindow({}, {}, w);
+        if (m_windows.size() > before) l << m_windows.last();
     }
-    if (m_windows.isEmpty()) newWindow(dir, command.isEmpty() ? Config::instance()->value("initial-command").toString() : command);
+    m_session->arrange(l, states);
+    return l;
+}
+
+// special: a window for some purpose, with a class, a title or a program of its own
+void App::restoreOrOpen(const QString &dir, const QString &command, const QJsonObject &start, bool special)
+{
+    m_session->begin(special || !command.isEmpty() ? Session::Own : Session::Plain, start);
+    bool restored = false;
+    if (!special && command.isEmpty()) {
+        const Session::Found found = m_session->claim(Session::Plain);
+        alsoListen(found.sockets);
+        m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
+        restored = !open(found.windows).isEmpty();
+        for (const QJsonObject &e : found.elsewhere)
+            QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--adopt", e.value("id").toString(), "--class=" + e.value("class").toString(), "--config", Config::instance()->path()});
+    }
+    if (!restored) newWindow(dir, command.isEmpty() ? Config::instance()->value("initial-command").toString() : command);
+    else if (!dir.isEmpty() && dir != QDir::homePath()) { // somebody wants to be there
+        bool there = false;
+        for (TerminalView *t : std::as_const(TerminalView::panes())) there |= t->currentDirectory() == dir;
+        if (!there) QMetaObject::invokeMethod(m_windows.last(), "newTab", Q_ARG(QVariant, dir), Q_ARG(QVariant, QString()), Q_ARG(QVariant, QVariant()));
+    }
+    m_session->touch();
+}
+
+bool App::takeOver(const QString &id)
+{
+    const QJsonObject record = Session::peek(id);
+    const QString kind = record.value("kind").toString();
+    const Session::Kind k = kind == "own" ? Session::Own : kind == "drop" ? Session::Drop : Session::Plain;
+    m_session->begin(k, record.value("start").toObject());
+    const Session::Found found = m_session->claim(k, id);
+    alsoListen(found.sockets);
+    m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
+    const QJsonObject start = record.value("start").toObject();
+    firstWindow = {{"fixedTitle", start.value("title").toString()}, {"hold", start.value("hold").toBool()}};
+    const bool any = !open(found.windows).isEmpty();
+    firstWindow.clear();
+    if (!any && !m_dropState.isEmpty()) toggleDropDown();
+    m_session->touch();
+    return any || m_dropDown;
+}
+
+void App::remember()
+{
+    m_session->begin(Session::Plain, {{"class", QGuiApplication::desktopFileName()}});
+    m_session->touch();
+}
+
+void App::rememberDropDown()
+{
+    m_session->begin(Session::Drop, {});
+    const Session::Found found = m_session->claim(Session::Drop);
+    alsoListen(found.sockets);
+    m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
 }
 
 void App::openConfig() { QDesktopServices::openUrl(QUrl::fromLocalFile(Config::instance()->path())); }

@@ -13,10 +13,13 @@
 #include <unistd.h>
 #ifdef __APPLE__
 #include <libproc.h>
+#include <sys/event.h>
 #include <util.h>
 #else
 #include <fstream>
+#include <poll.h>
 #include <pty.h>
+#include <sys/syscall.h>
 #endif
 
 struct Pty::Shared {
@@ -90,6 +93,46 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
         shared->reaped = true;
         const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
         if (shared->onExit) shared->onExit(code);
+    }).detach();
+    return p;
+}
+
+// Returns once a process that is not our child has ended.
+static void waitForStranger(pid_t pid)
+{
+#ifdef __APPLE__
+    const int q = kqueue();
+    struct kevent e;
+    EV_SET(&e, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, nullptr);
+    if (q >= 0 && kevent(q, &e, 1, nullptr, 0, nullptr) == 0)
+        while (kevent(q, nullptr, 0, &e, 1, nullptr) < 0 && errno == EINTR) {}
+    if (q >= 0) close(q);
+#else
+    const int fd = int(syscall(SYS_pidfd_open, pid, 0));
+    if (fd < 0) {
+        while (errno != ESRCH && kill(pid, 0) == 0) usleep(500000); // a kernel before 5.3
+        return;
+    }
+    pollfd p{fd, POLLIN, 0};
+    while (poll(&p, 1, -1) < 0 && errno == EINTR) {}
+    close(fd);
+#endif
+}
+
+std::unique_ptr<Pty> Pty::adopt(int fd, pid_t pid, std::function<void(int)> onExit)
+{
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    std::unique_ptr<Pty> p(new Pty);
+    p->m_fd = fd;
+    p->m_pid = pid;
+    p->m_shared = std::make_shared<Shared>();
+    p->m_shared->onExit = std::move(onExit);
+    std::thread([shared = p->m_shared, pid] {
+        waitForStranger(pid);
+        std::lock_guard<std::mutex> g(shared->lock);
+        shared->reaped = true;
+        if (shared->onExit) shared->onExit(0);
     }).detach();
     return p;
 }

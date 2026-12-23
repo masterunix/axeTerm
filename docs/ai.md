@@ -12,11 +12,15 @@ Run Claude Code, Codex or another agent in a tab, and the tab tells you about it
 
 Ctrl+Shift+L lists the agents of every tab and window. Ctrl+Shift+J goes to the one that needs you most.
 
-**Connect Claude Code** in Settings, AI, to have it report every step. This installs a small plugin with Claude Code's own
-`claude plugin` command. It does nothing in other terminals and takes about two milliseconds a step. Without it, and for other
-agents, axeTerm goes by the title they set and by their output, which shows working and done but not waiting.
+Claude Code tells axeTerm by itself whether it works, waits for you, is done, or still has something running in the background. There is
+nothing to set up. It uses the [program status protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), which works
+over ssh as well and is open to every program, such as a build or a deploy.
 
-Anything else can report as well: `axectl status working "Runs the tests"`, then `axectl status done`.
+**Connect Claude Code** in Settings, AI, to see each step, too, such as "Edits login.ts", and what it said last. This installs a small plugin
+with Claude Code's own `claude plugin` command. It does nothing in other terminals and takes about two milliseconds a step.
+
+For agents that say nothing, and for Claude Code inside tmux, axeTerm goes by the title they set and by their output, which shows working and
+done but not waiting. Scripts can report with `axectl status working "Runs the tests"`, then `axectl status done`.
 
 ## Asking
 
