@@ -78,6 +78,16 @@ Window {
 
     ListModel { id: tabs; dynamicRoles: true }
 
+    readonly property var self: win // for components, where "win" may be their own
+    // Panels come to life when they are first used.
+    readonly property var composer: composerLazy.item || composerLazy
+    readonly property var aiPanel: aiPanelLazy.item || aiPanelLazy
+    readonly property var agentList: agentListLazy.item || agentListLazy
+    readonly property var overview: overviewLazy.item || overviewLazy
+    readonly property var settings: settingsLazy.item || settingsLazy
+    readonly property var replay: replayLazy.item || replayLazy
+    readonly property var colors: colorsLazy.item || colorsLazy
+    readonly property var belt: beltSlot.item
     property var folded: []        // names of groups that show only their first tab's label
     property int groupStamp: 0
     function outline() {
@@ -492,7 +502,7 @@ Window {
         }
         case "clear_replay": t.forgetFrames(); toast.show("The replay is empty"); break
         case "save_recording": { const f = t.saveRecording(); toast.show(f ? "Saved " + f : "Nothing recorded yet"); break }
-        case "play_recording": if (arg) replay.play(arg); else pickRecording.open(); break
+        case "play_recording": if (arg) replay.play(arg); else pickFile("Recording to play", ["Recordings (*.cast)"], f => replay.play(f)); break
         case "modes": palette.choose("Switch", t.modes().map(m => ({ title: m.name, hint: m.on ? "on" : "off", run: () => t.setMode(m.name, !m.on) }))); break
         case "download": if (!t.sshHost) toast.show("This pane is not on a server"); else if (arg) t.download(arg); else palette.type("File or folder on " + t.sshHost, q => t.download(q)); break
         case "add_trigger": palette.type("For example: notify ^Build done", q => { const wrong = Config.addLine("trigger", q); toast.show(wrong || "Added") }); break
@@ -562,7 +572,7 @@ Window {
         case "stop_coprocess": t.stopCoprocess(); break
         case "copy_as": toast.show(t.copyAs(arg) ? "Copied" : "Select something first"); break
         case "paste_as": { const wrong = t.pasteAs(arg); if (wrong) toast.show(wrong); break }
-        case "paste_file": pickFile.open(); break
+        case "paste_file": pickFile("File to paste as Base64", [], f => { const wrong = t.pasteAs("file", f); if (wrong) toast.show(wrong) }); break
         case "paste_edited": composer.show(App.clipboardText()); break
         case "password": if (arg) t.typePassword(arg); else if (App.passwords().length) palette.choose("Type a password", App.passwords().map(n => ({ title: n, hint: "", run: () => t.typePassword(n) }))); else toast.show("No password saved yet"); break
         case "save_password": palette.type("A name for the password", n => Qt.callLater(() => palette.type("Password for " + n, s => App.storePassword(n, s, win), true))); break
@@ -603,7 +613,7 @@ Window {
         case "search_all": searchAll(); break
         case "composer": composer.open ? composer.hide() : composer.show(); break
         case "tab_overview": overview.open ? overview.hide() : overview.show(); break
-        case "inspector": inspector.visible = !inspector.visible; break
+        case "inspector": { const i = inspectorLazy.load(); i.visible = !i.visible; break }
         case "save_arrangement": if (arg) { App.saveArrangement(arg); toast.show("Saved the windows as " + arg) } else palette.choose("Name these windows, then press Enter", [], q => q.trim() ? [{ title: "Save as " + q.trim(), hint: "", run: () => perform("save_arrangement:" + q.trim()) }] : []); break
         case "restore_arrangement":
             if (arg) { if (!App.restoreArrangement(arg)) toast.show("There is no arrangement called " + arg) }
@@ -645,6 +655,7 @@ Window {
         case "search": search.show(t); if (arg) search.look(arg); break
         case "command_palette": palette.open ? palette.hide() : palette.show(); break
         case "settings":
+            settingsLazy.load()
             if (arg) { settings.section = Math.max(0, settings.names.indexOf(arg)); settings.show() }
             else if (settings.open) settings.hide()
             else settings.show()
@@ -665,8 +676,8 @@ Window {
         case "toggle_fullscreen": visibility === Window.FullScreen ? showNormal() : showFullScreen(); break
         case "toggle_effects": Config.set("effects", !Config.opts.effects); break
         case "next_look": Config.nextLook(); toast.show(Config.looks().find(l => l.name === Config.opts.look)?.title ?? ""); break
-        case "pick_text_color": pickColor("Text color", Config.color("text"), c => settings.colorize("text-color", c)); break
-        case "pick_screen_color": pickColor("Screen color", Config.color("screen"), c => settings.colorize("screen-color", c)); break
+        case "pick_text_color": pickColor("Text color", Config.color("text"), c => settingsLazy.load().colorize("text-color", c)); break
+        case "pick_screen_color": pickColor("Screen color", Config.color("screen"), c => settingsLazy.load().colorize("screen-color", c)); break
         case "look": Config.applyLook(arg); break
         case "set": Config.set(arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)); break
         case "text": t.sendEscaped(arg); break
@@ -717,13 +728,13 @@ Window {
                 topMargin: strip.edge === "top" ? strip.reserved : 0
                 bottomMargin: (strip.edge === "bottom" ? strip.reserved : 0) + (status.visible ? status.height : 0)
                 leftMargin: strip.edge === "left" ? strip.reserved : 0
-                rightMargin: (strip.edge === "right" ? strip.reserved : 0) + (belt.visible ? belt.width : 0)
+                rightMargin: (strip.edge === "right" ? strip.reserved : 0) + (beltSlot.active ? beltSlot.width : 0)
             }
         }
-        Toolbelt {
-            id: belt
-            win: win
-            visible: Config.opts.toolbelt
+        Loader {
+            id: beltSlot
+            active: Config.opts.toolbelt
+            sourceComponent: Component { Toolbelt { win: self } }
             width: Math.max(120, Math.min(Config.opts.toolbeltWidth, parent.width / 2))
             x: area.x + area.width; y: area.y; height: area.height
         }
@@ -763,7 +774,7 @@ Window {
         color: win.cfg.background
         opacity: win.active ? 0 : Math.max(0, Math.min(0.9, Config.opts.unfocusedWindowDim))
     }
-    Inspector { id: inspector; cfg: win.cfg; visible: false; term: win.term; anchors { left: parent.left; bottom: parent.bottom; margins: 16 } }
+    Lazy { id: inspectorLazy; what: Component { Inspector { cfg: self.cfg; visible: false; term: self.term; anchors { left: parent.left; bottom: parent.bottom; margins: 16 } } } }
 
     SearchBar {
         id: search
@@ -771,17 +782,17 @@ Window {
         anchors { top: parent.top; right: parent.right; topMargin: (strip.edge === "top" ? strip.reserved : 0) + 10; rightMargin: (strip.edge === "right" ? strip.reserved : 0) + 18 }
         onClosed: win.refocus()
     }
-    Composer { id: composer; win: win }
-    AiPanel { id: aiPanel; win: win }
-    Agents { id: agentList; win: win }
-    Overview { id: overview; win: win }
-    SettingsPanel { id: settings; win: win }
-    Replay { id: replay; win: win }
+    Lazy { id: composerLazy; what: Component { Composer { win: self } } }
+    Lazy { id: aiPanelLazy; what: Component { AiPanel { win: self } } }
+    Lazy { id: agentListLazy; what: Component { Agents { win: self } } }
+    Lazy { id: overviewLazy; what: Component { Overview { win: self } } }
+    Lazy { id: settingsLazy; what: Component { SettingsPanel { win: self } } }
+    Lazy { id: replayLazy; what: Component { Replay { win: self } } }
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
-    ColorPicker { id: colors; cfg: win.cfg }
-    FileDialog { id: pickRecording; title: "Recording to play"; nameFilters: ["Recordings (*.cast)"]; onAccepted: replay.play(decodeURIComponent(String(selectedFile).replace("file://", ""))) }
-    FileDialog { id: pickFile; title: "File to paste as Base64"; onAccepted: { const wrong = win.term.pasteAs("file", decodeURIComponent(String(selectedFile).replace("file://", ""))); if (wrong) toast.show(wrong) } }
+    Lazy { id: colorsLazy; what: Component { ColorPicker { cfg: self.cfg } } }
+    Component { id: fileDialog; FileDialog { property var then: null; onAccepted: { then(decodeURIComponent(String(selectedFile).replace("file://", ""))); destroy() } onRejected: destroy() } }
+    function pickFile(title, filters, then) { fileDialog.createObject(win, { title: title, nameFilters: filters, then: then }).open() }
     ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }
 
     Rectangle {
