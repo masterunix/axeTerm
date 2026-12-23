@@ -2311,6 +2311,29 @@ for line in sys.stdin:
         QCOMPARE(tabs(), 2);
         write("");
     }
+    void namesAreNotMarkup()
+    {
+        // Titles, names of processes and files come from anywhere. As markup they could load pictures from a server.
+        const QString evil = "<b>x</b><img src='http://127.0.0.1:9/p.png'>";
+        js("ask('" + QString(evil).replace("'", "\\'") + "', '" + QString(evil).replace("'", "\\'") + "', 'Yes', () => {})");
+        js("palette.choose('" + QString(evil).replace("'", "\\'") + "', [{ title: '" + QString(evil).replace("'", "\\'") + "', hint: '" + QString(evil).replace("'", "\\'") + "', run: () => {} }])");
+        print("\x1b]2;" + evil.toUtf8() + "\x07");
+        QTRY_COMPARE(js("page.title").toString(), evil);
+        js("menu.show(10, 10, [['" + QString(evil).replace("'", "\\'") + "', 'copy', true]])");
+        QTest::qWait(40);
+        int seen = 0;
+        QList<QQuickItem *> look{m_win->contentItem()};
+        while (!look.isEmpty()) {
+            auto *i = look.takeFirst();
+            look += i->childItems();
+            const QVariant format = i->property("textFormat");
+            if (!format.isValid() || !i->property("text").toString().contains("<img")) continue;
+            ++seen;
+            QVERIFY2(format.toInt() == Qt::PlainText, qPrintable(i->property("text").toString()));
+        }
+        QVERIFY2(seen >= 6, qPrintable(QString::number(seen)));
+        js("menu.visible = false; palette.hide(); dialog.finish(false)");
+    }
     void askedAndGone()
     {
         set("confirm-close", true);

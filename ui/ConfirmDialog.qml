@@ -30,7 +30,7 @@ Item {
         Column {
             id: col
             x: 20; y: 20; width: parent.width - 40; spacing: 12
-            Text { text: dialog.heading; color: dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
+            Text { textFormat: Text.PlainText; text: dialog.heading; color: dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
             Text {
                 width: parent.width; text: dialog.body; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; maximumLineCount: 10; elide: Text.ElideRight
                 color: dialog.cfg.foreground; opacity: 0.75; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12 }

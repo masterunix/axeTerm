@@ -48,7 +48,7 @@ Item {
         color: Qt.tint(picker.cfg.background, Qt.alpha(picker.cfg.foreground, 0.1))
         border.color: Qt.alpha(picker.cfg.foreground, 0.3)
         MouseArea { anchors.fill: parent }
-        Text { x: 16; y: 14; text: picker.heading; color: picker.cfg.foreground; font { family: picker.cfg.opts.fontFamily; pixelSize: 13; bold: true } }
+        Text { x: 16; y: 14; textFormat: Text.PlainText; text: picker.heading; color: picker.cfg.foreground; font { family: picker.cfg.opts.fontFamily; pixelSize: 13; bold: true } }
 
         Rectangle { // saturation across, value down
             id: field

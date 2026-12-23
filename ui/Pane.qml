@@ -335,7 +335,7 @@ FocusScope {
         color: pane.cfg.background
         Text {
             id: pre
-            text: term.preedit
+            textFormat: Text.PlainText; text: term.preedit
             color: pane.cfg.foreground
             font.family: pane.cfg.opts.fontFamily
             font.pixelSize: term.cursorRect.height * term.pixelZoom * 0.72

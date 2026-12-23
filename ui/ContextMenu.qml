@@ -42,7 +42,7 @@ Item {
                     Rectangle { visible: !item.modelData; anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: Qt.alpha(menu.win.cfg.foreground, 0.14) }
                     Text {
                         x: 10; anchors.verticalCenter: parent.verticalCenter
-                        text: item.modelData ? item.modelData[0] : ""
+                        textFormat: Text.PlainText; text: item.modelData ? item.modelData[0] : ""
                         opacity: item.modelData && item.modelData[2] ? 1 : 0.4
                         color: menu.win.cfg.foreground; font { family: menu.win.cfg.opts.fontFamily; pixelSize: 12 }
                     }

@@ -96,7 +96,7 @@ Item {
             Keys.onReturnPressed: palette.run(list.currentIndex)
             Keys.onUpPressed: list.decrementCurrentIndex()
             Keys.onDownPressed: list.incrementCurrentIndex()
-            Text { visible: !input.text; text: palette.prompt; color: win.cfg.foreground; opacity: 0.4; font: input.font }
+            Text { visible: !input.text; textFormat: Text.PlainText; text: palette.prompt; color: win.cfg.foreground; opacity: 0.4; font: input.font }
         }
         Rectangle { x: 1; y: 52; width: parent.width - 2; height: 1; color: Qt.alpha(win.cfg.foreground, 0.14) }
         ListView {
@@ -122,7 +122,7 @@ Item {
                 }
                 Text {
                     anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
-                    text: entry.modelData.hint
+                    textFormat: Text.PlainText; text: entry.modelData.hint
                     color: win.cfg.foreground
                     opacity: 0.5
                     font { family: win.cfg.opts.fontFamily; pixelSize: 12 }

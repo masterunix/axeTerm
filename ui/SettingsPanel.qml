@@ -428,7 +428,7 @@ Rectangle {
                             border { width: on ? 2 : 1; color: on ? panel.accent : Qt.alpha(panel.ink, 0.25) }
                             Text {
                                 x: 9; y: 8; width: parent.width - 16
-                                text: card.modelData.title
+                                textFormat: Text.PlainText; text: card.modelData.title
                                 wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
                                 color: card.swatch[1]
                                 font { family: panel.o.fontFamily; pixelSize: 11 }
