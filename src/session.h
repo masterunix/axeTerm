@@ -69,7 +69,8 @@ private:
     void save();
     QJsonObject look(QQuickWindow *w);
     QHash<QQuickWindow *, QJsonObject> places() const;
-    void takeOver(const QString &dir, const QJsonObject &record);
+    void takeOver(const QString &dir, int lock); // it is empty and gone afterwards
+    void takeOverAll();
     void fetch(const QString &path);
     void end(bool forget);
     void dropTexts();
@@ -82,6 +83,7 @@ private:
     int m_lock = -1, m_keeper = -1;
     Kind m_kind = Plain;
     QJsonObject m_start;
+    QList<QPair<QString, int>> m_heritage;  // records of others, and their locks, until ours is on the disk
     QList<QJsonObject> m_open, m_gone;      // windows as last seen; the closed ones, the latest last
     QByteArray m_written;
     QHash<QString, Alive> m_alive;

@@ -1,6 +1,7 @@
 // axectl - talks to the axeTerm around it. GPL-3.0-or-later.
 // Deliberately without Qt: agents call it for every step they take, and it has
 // to be gone again within a millisecond or two.
+#include <dirent.h>
 #include <pwd.h>
 #include <cstdio>
 #include <cstdlib>
@@ -53,24 +54,96 @@ static int usage()
     return 2;
 }
 
-// Sends one request; hooks and ssh do not care about the answer beyond its arrival.
-static bool tell(const std::string &method, const std::string &params)
+// Where axeTerm listens: what QStandardPaths::RuntimeLocation says there.
+static std::string socketPath()
 {
-    const char *sock = getenv("AXETERM_SOCKET");
+    if (const char *s = getenv("AXETERM_SOCKET"); s && *s) return s;
+#ifdef __APPLE__
+    const char *home = getenv("HOME");
+    return std::string(home ? home : "") + "/Library/Application Support/axeterm.sock";
+#else
+    struct stat st{};
+    if (const char *run = getenv("XDG_RUNTIME_DIR"); run && *run && stat(run, &st) == 0 && S_ISDIR(st.st_mode)) return std::string(run) + "/axeterm.sock";
+    const char *t = getenv("TMPDIR");
+    std::string tmp = t && *t ? t : "/tmp";
+    while (tmp.size() > 1 && tmp.back() == '/') tmp.pop_back();
+    const passwd *me = getpwuid(geteuid());
+    return tmp + "/runtime-" + (me ? me->pw_name : "") + "/axeterm.sock";
+#endif
+}
+
+// One question to one axeTerm. The connection stays open, for events; -1 if nobody is there.
+static int ask(const std::string &path, const std::string &request, const timeval &limit, std::string &got)
+{
+    got.clear();
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
-    if (!sock || strlen(sock) >= sizeof a.sun_path) return false;
-    memcpy(a.sun_path, sock, strlen(sock) + 1);
+    if (path.size() >= sizeof a.sun_path) return -1;
+    memcpy(a.sun_path, path.c_str(), path.size() + 1);
     const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    const timeval limit{0, 400000};
+    if (fd < 0) return -1;
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-    bool ok = fd >= 0 && connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0;
-    const std::string m = "{\"id\":1,\"method\":" + quote(method) + ",\"params\":{" + params + "}}\n";
-    char b[256];
-    ok = ok && write(fd, m.data(), m.size()) == ssize_t(m.size()) && read(fd, b, sizeof b) > 0;
+    if (connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) { close(fd); return -1; }
+    for (size_t at = 0; at < request.size();) {
+        const ssize_t n = send(fd, request.data() + at, request.size() - at,
+#ifdef MSG_NOSIGNAL
+                               MSG_NOSIGNAL
+#else
+                               0
+#endif
+        );
+        if (n <= 0) return fd;
+        at += size_t(n);
+    }
+    char buf[65536];
+    for (ssize_t n; (n = recv(fd, buf, sizeof buf, 0)) > 0;) {
+        got.append(buf, size_t(n));
+        if (got.find('\n') != std::string::npos) break;
+    }
+    return fd;
+}
+
+// What runs in a pane survives its axeTerm, and still knows the socket of that one. Another axeTerm may
+// answer there by now, or none, while the pane belongs to a third: so ask around.
+static int reach(const std::string &request, const timeval &limit, std::string &got)
+{
+    const std::string first = socketPath();
+    const auto stranger = [](const std::string &answer) { return answer.rfind("{\"error\":\"no such pane\"", 0) == 0; };
+    int fd = ask(first, request, limit, got);
+    if (fd >= 0 && !stranger(got)) return fd;
+    const size_t slash = first.rfind('/');
+    if (slash == std::string::npos) return fd;
+    const std::string folder = first.substr(0, slash + 1);
+    std::string base = first.substr(slash + 1);
+    if (const size_t dash = base.rfind('-'); dash != std::string::npos && dash + 1 < base.size() && base.find_first_not_of("0123456789", dash + 1) == std::string::npos) base.resize(dash);
+    std::vector<std::string> others;
+    if (DIR *d = opendir(folder.c_str())) {
+        while (const dirent *e = readdir(d)) {
+            const std::string n = e->d_name;
+            if ((n == base || n.rfind(base + '-', 0) == 0) && folder + n != first) others.push_back(folder + n);
+        }
+        closedir(d);
+    }
+    for (const std::string &o : others) {
+        std::string answer;
+        const int other = ask(o, request, limit, answer);
+        if (other < 0) continue;
+        if (stranger(answer)) { close(other); continue; }
+        if (fd >= 0) close(fd);
+        got = answer;
+        return other;
+    }
+    return fd;
+}
+
+// Sends one request; ssh does not care about the answer beyond its arrival.
+static void tell(const std::string &method, const std::string &params)
+{
+    if (!getenv("AXETERM_SOCKET")) return;
+    std::string got;
+    const int fd = reach("{\"id\":1,\"method\":" + quote(method) + ",\"params\":{" + params + "}}\n", timeval{0, 400000}, got);
     if (fd >= 0) close(fd);
-    return ok;
 }
 
 static std::string shellQuote(const std::string &s)
@@ -183,24 +256,6 @@ static int ssh(std::vector<std::string> args)
     }
 }
 
-// Where axeTerm listens: what QStandardPaths::RuntimeLocation says there.
-static std::string socketPath()
-{
-    if (const char *s = getenv("AXETERM_SOCKET"); s && *s) return s;
-#ifdef __APPLE__
-    const char *home = getenv("HOME");
-    return std::string(home ? home : "") + "/Library/Application Support/axeterm.sock";
-#else
-    struct stat st{};
-    if (const char *run = getenv("XDG_RUNTIME_DIR"); run && *run && stat(run, &st) == 0 && S_ISDIR(st.st_mode)) return std::string(run) + "/axeterm.sock";
-    const char *t = getenv("TMPDIR");
-    std::string tmp = t && *t ? t : "/tmp";
-    while (tmp.size() > 1 && tmp.back() == '/') tmp.pop_back();
-    const passwd *me = getpwuid(geteuid());
-    return tmp + "/runtime-" + (me ? me->pw_name : "") + "/axeterm.sock";
-#endif
-}
-
 // Holds a second handle on every terminal of the axeTerm that started it (its end of the socket is
 // descriptor 3). Should axeTerm crash, what runs in them goes on, and the next axeTerm fetches them at path.
 static int keep(const std::string &path)
@@ -297,38 +352,14 @@ int main(int argc, char **argv)
     const std::string request = "{\"id\":1,\"method\":" + quote(method) + ",\"params\":"
         + (what == "call" && argc > 3 ? given : "{" + params + "}") + "}\n";
 
-    sockaddr_un a{};
-    a.sun_family = AF_UNIX;
-    const std::string path = socketPath();
-    if (path.size() >= sizeof a.sun_path) return hook ? 0 : 1;
-    memcpy(a.sun_path, path.c_str(), path.size() + 1);
-    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     const timeval limit{hook ? 0 : 5, hook ? 400000 : 0}; // never hold up an agent
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-    if (fd < 0 || connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) {
-        if (!hook) fprintf(stderr, "axectl: axeTerm is not running\n");
-        return hook ? 0 : 1;
-    }
-    for (size_t at = 0; at < request.size();) {
-        const ssize_t n = send(fd, request.data() + at, request.size() - at,
-#ifdef MSG_NOSIGNAL
-                               MSG_NOSIGNAL
-#else
-                               0
-#endif
-        );
-        if (n <= 0) return hook ? 0 : 1;
-        at += size_t(n);
-    }
     // Waiting for the answer keeps events in order. Hooks stay silent whatever it
     // is: what they print would end up in the conversation.
     std::string got;
     char buf[65536];
-    for (ssize_t n; (n = recv(fd, buf, sizeof buf, 0)) > 0;) {
-        got.append(buf, size_t(n));
-        if (got.find('\n') != std::string::npos) break;
-    }
+    const int fd = reach(request, limit, got);
+    if (fd < 0 && !hook) fprintf(stderr, "axectl: axeTerm is not running\n");
+    if (fd < 0) return hook ? 0 : 1;
     if (hook) return 0;
     if (const size_t nl = got.find('\n'); what == "events" && nl != std::string::npos && got.find("\"error\":") > nl) {
         // Let in. From now on it may take any time, and the first events may have come with the answer.

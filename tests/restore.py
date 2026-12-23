@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """restore.py <build folder> <scenario>: ends a real axeTerm in some way, starts the next one and
 looks at what came back. Everything happens in a folder of its own, without showing a window."""
-import json, os, shutil, signal, socket, subprocess, sys, tempfile, time
+import json, os, resource, shutil, signal, socket, subprocess, sys, tempfile, time
 
 BUILD = os.path.abspath(sys.argv[1])
 
@@ -23,10 +23,10 @@ class World:
         self.sessions = self.dir + "/state/axeterm/sessions"
         self.started = []
 
-    def start(self, *args):
+    def start(self, *args, before=None):
         main = self.run_ + "/axeterm.sock"
         taken = self.answers(main)
-        p = subprocess.Popen([BUILD + "/axeterm", "--config", self.home + "/config", *args], env=self.env, cwd="/", stdin=subprocess.DEVNULL)
+        p = subprocess.Popen([BUILD + "/axeterm", "--config", self.home + "/config", *args], env=self.env, cwd="/", stdin=subprocess.DEVNULL, preexec_fn=before)
         self.started.append(p)
         path = f"{main}-{p.pid}" if taken else main
         self.wait(lambda: self.answers(path), "a socket")
@@ -689,6 +689,55 @@ int bind(int fd, const struct sockaddr *a, socklen_t n) {
     w.wait(lambda: sum(len(Term(w, None, s).panes()) for s in w.sockets() if w.answers(s)) == 3, "all three")
 
 
+def fullDisk(w):
+    """What cannot be written down again is not thrown away."""
+    a = w.start()
+    one = a.first()
+    a.send("echo do-not-lose-me\r", one)
+    a.act("new_tab")
+    a.saved()
+    a.act("quit")
+    a.ends()
+    def full():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, resource.RLIM_INFINITY))
+    b = w.start(before=full)
+    b.shows("do-not-lose-me", one)
+    assert len(b.panes()) == 2, b.panes()
+    b.ends(signal.SIGKILL)
+    c = w.start(before=full)  # still full
+    c.shows("do-not-lose-me", one)
+    resource.prlimit(c.p.pid, resource.RLIMIT_FSIZE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+    c.act("new_tab")
+    c.saved()
+    c.ends(signal.SIGKILL)
+    d = w.start()
+    w.wait(lambda: len(d.panes()) == 3, "three tabs")
+    d.shows("do-not-lose-me", one)
+    d.act("quit")
+    d.ends()
+    records = [d for d in os.listdir(w.sessions) if os.path.exists(f"{w.sessions}/{d}/state.json")]
+    assert len(records) == 1, records  # the old ones are gone in the end
+
+
+def wrongDoor(w):
+    """A program whose axeTerm was replaced finds its pane, although somebody else has the socket it knows."""
+    a, b = w.start(), w.start()
+    a.first()
+    two = b.first()
+    def ctl(sock, *args, given=None):
+        env = dict(w.env, AXETERM_PANE=two, AXETERM_SOCKET=sock)
+        return subprocess.run([BUILD + "/axectl", *args], env=env, input=given, capture_output=True, text=True, timeout=10)
+    for sock in (a.path, a.path + "-1", w.run_ + "/axeterm.sock"):  # another one, nobody, another one
+        r = ctl(sock, "text")
+        assert r.returncode == 0 and "box$" in r.stdout, r
+        ctl(sock, "hook", "claude", given=json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "for " + sock[-3:]}))
+        assert b.panes()[0]["agent"]["task"] == "for " + sock[-3:], b.panes()
+    assert "agent" not in a.panes()[0] or not a.panes()[0]["agent"]
+    r = subprocess.run([BUILD + "/axectl", "text", "nonsense"], env=w.env, capture_output=True, text=True, timeout=10)
+    assert r.returncode == 1 and "no such pane" in r.stderr, r
+
+
 def nowhere(w):
     """Without XDG_RUNTIME_DIR everybody still looks in the same place."""
     os.mkdir(w.dir + "/tmp")
@@ -727,7 +776,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

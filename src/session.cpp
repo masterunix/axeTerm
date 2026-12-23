@@ -230,7 +230,7 @@ void Session::save()
     const QByteArray now_ = QJsonDocument(o).toJson(QJsonDocument::Compact);
     if (now_ == m_written) return;
     o["saved"] = double(now());
-    if (writeState(m_dir, o)) m_written = now_;
+    if (writeState(m_dir, o)) { m_written = now_; takeOverAll(); }
     // Texts of panes that are gone
     for (const QString &f : QDir(m_dir).entryList(QDir::Files))
         if (f != "lock" && f != "state.json" && !known.contains(f.section('.', 0, 0)) && !TerminalView::panes().contains(f.section('.', 0, 0))) QFile::remove(file(f));
@@ -373,7 +373,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
             else found.windows << w.toVariantMap();
         }
         for (const QJsonValue &w : std::as_const(rest)) m_gone << w.toObject();
-        takeOver(r.dir, r.state);
+        fetch(r.state.value("keep").toString());
         for (const QJsonValue &s : r.state.value("sockets").toArray()) if (!found.sockets.contains(s.toString())) found.sockets << s.toString();
         if (const QString s = r.state.value("socket").toString(); !s.isEmpty()) found.sockets << s; // written before 2026-12-24
     }
@@ -397,17 +397,20 @@ Session::Found Session::claim(Kind kind, const QString &only)
     // The one used last is opened last, and so in front.
     std::stable_sort(found.windows.begin(), found.windows.end(), [](const QVariant &a, const QVariant &b) { return a.toMap()["used"].toDouble() < b.toMap()["used"].toDouble(); });
 
-    // First ours is on the disk, then theirs goes. Whatever happens in between, nothing is lost.
+    // First ours is on the disk, then theirs goes. Whatever happens in between, nothing is lost. If ours cannot
+    // be written, because the disk is full, theirs stays until it can.
+    bool safe = true;
     if (!m_open.isEmpty() || !m_gone.isEmpty()) {
         QJsonArray windows;
         for (const auto *l : {&m_open, &m_gone}) for (const QJsonObject &w : *l) windows << w;
-        writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", windows}});
+        safe = writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", windows}});
     }
     for (const Record &r : std::as_const(records)) {
         const bool ours = !only.isEmpty() || (kind == Drop ? r.state.value("kind") == "drop" : r.state.value("kind") == "plain");
-        if (ours) QDir(r.dir).removeRecursively();
-        close(r.lock);
+        if (ours) m_heritage << QPair(r.dir, r.lock);
+        else close(r.lock);
     }
+    if (safe) takeOverAll();
     if (all >= 0) close(all);
     return found;
 }
@@ -439,10 +442,9 @@ QVariant Session::reopen()
                 m_gone << w;
             }
             std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
-            takeOver(dir, s);
+            fetch(s.value("keep").toString());
+            m_heritage << QPair(dir, lock);
             save();
-            QDir(dir).removeRecursively();
-            close(lock);
         }
     }
     if (all >= 0) close(all);
@@ -453,12 +455,20 @@ QVariant Session::reopen()
     return w.toVariantMap();
 }
 
-void Session::takeOver(const QString &dir, const QJsonObject &record)
+void Session::takeOver(const QString &dir, int lock)
 {
     const bool texts = Config::instance()->value("restore-lines").toInt() > 0;
-    for (const QString &f : QDir(dir).entryList(QDir::Files))
-        if (texts && f != "lock" && f != "state.json") { QFile::remove(file(f)); QFile::rename(dir + '/' + f, file(f)); }
-    fetch(record.value("keep").toString());
+    for (const QString &f : QDir(dir).entryList(QDir::Files)) // what we wrote since is newer
+        if (texts && f != "lock" && f != "state.json" && !QFile::exists(file(f))) QFile::rename(dir + '/' + f, file(f));
+    QDir(dir).removeRecursively();
+    close(lock);
+}
+
+void Session::takeOverAll()
+{
+    if (m_heritage.isEmpty()) return;
+    m_writer.waitForDone();
+    for (const auto &[dir, lock] : std::exchange(m_heritage, {})) takeOver(dir, lock);
 }
 
 // The terminals of an axeTerm that is no more
@@ -498,8 +508,13 @@ Session::Past Session::past(const QString &pane)
     if (!on() || Config::instance()->value("restore-lines").toInt() <= 0) return p;
     m_writer.waitForDone();
     auto read = [&](const QString &name) {
-        QFile f(file(name));
-        return f.open(QIODevice::ReadOnly) ? qUncompress(f.readAll()) : QByteArray();
+        QStringList places{file(name)};
+        for (const auto &h : std::as_const(m_heritage)) places << h.first + '/' + name;
+        for (const QString &p : std::as_const(places)) {
+            QFile f(p);
+            if (f.open(QIODevice::ReadOnly)) return qUncompress(f.readAll());
+        }
+        return QByteArray();
     };
     p.text = read(pane);
     p.alternate = read(pane + ".alt");

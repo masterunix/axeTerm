@@ -74,7 +74,7 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
     if (begun[0] >= 0) {
         close(begun[1]);
         pollfd p{begun[0], POLLIN, 0};
-        poll(&p, 1, 50); // a millisecond, usually; a slow disk does not hold us up
+        poll(&p, 1, 500); // a millisecond, usually; a disk that hangs does not hold us up for long
         close(begun[0]);
     }
     fcntl(master, F_SETFD, FD_CLOEXEC);
