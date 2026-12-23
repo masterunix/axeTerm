@@ -389,6 +389,10 @@ private slots:
         t->printForTest("\r\nnothing\r\n== RUN ok\r\nunrelated\r\nlast");
         QCOMPARE(t->marks().size(), 1);
         QCOMPARE(t->marks()[0].toMap()["text"].toString(), QString("== RUN ok"));
+        QTest::qWait(1050); // once a second is enough for it
+        t->printForTest("\r\n== RUN 10%\r10%\r20%\r\nxx\r== RUN late\r\nend"); // the first is painted over, the second paints over
+        QCOMPARE(t->marks().size(), 2);
+        QCOMPARE(t->marks()[0].toMap()["text"].toString(), QString("== RUN late")); // the latest first
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(before);
         f.close();

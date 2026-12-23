@@ -464,8 +464,10 @@ void TerminalView::vt(const char *data, size_t len)
 
 QString TerminalView::plainText(const QByteArray &raw)
 {
-    static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b-\\x1f]");
-    return QString::fromUtf8(raw).remove(codes).trimmed();
+    static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]");
+    QString line = QString::fromUtf8(raw).remove(codes);
+    while (line.endsWith('\r')) line.chop(1);
+    return line.section('\r', -1).trimmed(); // what was painted over is not on the screen either
 }
 
 // Triggers see whole lines, without their escape codes.
