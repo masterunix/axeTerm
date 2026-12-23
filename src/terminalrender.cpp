@@ -357,6 +357,7 @@ void TerminalView::applyConfig()
     m_look.textBlink = cfg->value("text-blink").toBool();
     m_look.smartCursor = cfg->value("smart-cursor-color").toBool();
     m_look.lineTimes = cfg->value("line-times").toBool();
+    m_look.trail = cfg->value("cursor-trail").toBool();
     m_look.reach = cfg->value("window-padding-color").toString() != "background";
     m_look.cellOpacity = cfg->value("background-opacity-cells").toBool() ? qBound(0.0, cfg->value("background-opacity").toDouble(), 1.0) : 1;
     m_look.strike = cfg->value("strikethrough-offset").toDouble() * m_dpr;
@@ -786,7 +787,12 @@ void TerminalView::updatePolish()
         || cur.visible != m_cursor.visible || cur.viewport_has_value != m_cursor.viewport_has_value
         || cur.visual_style != m_cursor.visual_style || m_blinkOn != m_blinkDrawn;
     m_blinkDrawn = m_blinkOn;
+    const QRectF cursorWas = m_cursor.viewport_has_value && m_cursor.visible ? cursorRect() : QRectF();
     m_cursor = cur;
+    if (m_look.trail && cursorWas.isValid() && cur.visible && cur.viewport_has_value && hasActiveFocus()) {
+        const QRectF now = cursorRect();
+        if (std::abs(now.x() - cursorWas.x()) > 2.5 * now.width() || std::abs(now.y() - cursorWas.y()) > 0.5 * now.height()) emit cursorJumped(cursorWas, now);
+    }
     uint16_t rows = 0, cols = 0;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);

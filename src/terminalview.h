@@ -150,6 +150,7 @@ public:
     Q_INVOKABLE void resetTerminal();
     Q_INVOKABLE void scrollPages(double pages);
     Q_INVOKABLE void scrollTo(double fraction);
+    Q_INVOKABLE QString momentInView() const; // when what is at the top was printed, and by which command
     Q_INVOKABLE void scrollToEdge(bool top);
     Q_INVOKABLE void jumpPrompt(int delta);
     Q_INVOKABLE bool copyLastOutput();
@@ -246,6 +247,7 @@ signals:
     void softChanged();
     void displayScaleChanged();
     void preeditChanged();
+    void cursorJumped(const QRectF &from, const QRectF &to); // in this item's units
     void runningChanged();
     void finished(int code);
     void bell();
@@ -459,7 +461,7 @@ private:
         int cursorThickness = 0;
         bool textBlink = true, smartCursor = false;
         double strike = 0, cellOpacity = 1;
-        bool reach = true;
+        bool reach = true, trail = false;
         bool boldBright = false, guide = false, hideUnfocused = false, times = false, lineTimes = false;
         QColor bold, search, searchSelected, searchText, searchSelectedText, link, underline, guideColor;
         QList<Trigger> highlights;

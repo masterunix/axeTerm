@@ -292,7 +292,7 @@ Item {
         const l = order(tree).concat(floatsShown ? floats.map(f => f.pane) : [])
         focusPane(l[(l.indexOf(current) + step + l.length) % l.length])
     }
-    function focusTowards(dx, dy) {
+    function focusTowards(dx, dy, wrap) {
         // Nearest pane whose edge lies that way and that overlaps this one.
         const c = current
         let best = null, score = 1e9
@@ -306,6 +306,14 @@ Item {
             if (overlap <= 0) continue
             const s = ahead * 1000 - overlap
             if (s < score) { score = s; best = p }
+        }
+        if (!best && wrap) { // around to the far side, on the same height
+            for (const p of panes) {
+                if (p === c || !p.visible) continue
+                const overlap = dx ? Math.min(c.y + c.height, p.y + p.height) - Math.max(c.y, p.y) : Math.min(c.x + c.width, p.x + p.width) - Math.max(c.x, p.x)
+                const s = (dx > 0 ? p.x : dx < 0 ? -p.x - p.width : dy > 0 ? p.y : -p.y - p.height) * 1000 - overlap
+                if (overlap > 0 && s < score) { score = s; best = p }
+            }
         }
         focusPane(best)
     }

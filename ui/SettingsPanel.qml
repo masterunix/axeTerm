@@ -764,6 +764,8 @@ Rectangle {
                 Toggle { text: "Programs may use the mouse"; key: "mouse-reporting"; prop: "mouseReporting" }
                 Toggle { text: "Programs may ask for Shift+mouse"; key: "mouse-shift-capture"; prop: "mouseShiftCapture" }
                 Field { text: "Double-click within (ms)"; key: "click-repeat-interval"; prop: "clickRepeatInterval"; number: true }
+                Toggle { text: "The cursor leaves a trail when it jumps"; key: "cursor-trail"; prop: "cursorTrail" }
+                Toggle { text: "Going past the last pane leads to the first"; key: "split-navigation-wraps"; prop: "splitNavigationWraps" }
                 Toggle { text: "Hide the pointer while typing"; key: "mouse-hide-while-typing"; prop: "mouseHideWhileTyping" }
 
                 Heading { text: "Links" }

@@ -519,6 +519,10 @@ void TerminalView::wheelEvent(QWheelEvent *e)
     GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
     if (screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
+        if (const QString own = config()->value(n > 0 ? "wheel-up-text" : "wheel-down-text").toString(); !own.isEmpty()) {
+            for (int i = 0; i < std::abs(n); ++i) sendEscaped(own);
+            return;
+        }
         // Pagers without mouse support still expect the wheel to move.
         if (!mode(GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL)) return;
         const bool app = mode(GHOSTTY_MODE_CURSOR_KEYS);
@@ -902,6 +906,30 @@ void TerminalView::scrollTo(double fraction)
     GhosttyTerminalScrollbar b{};
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &b);
     scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, qint64(qBound(0.0, fraction, 1.0) * double(b.total)));
+}
+
+QString TerminalView::momentInView() const
+{
+    GhosttyTerminalScrollbar bar{};
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+    auto row = [](GhosttyTrackedGridRef ref) { GhosttyPointCoordinate at{}; return ghostty_tracked_grid_ref_point(ref, GHOSTTY_POINT_TAG_SCREEN, &at) == GHOSTTY_SUCCESS ? qint64(at.y) : -1; };
+    const qint64 top = qint64(bar.offset);
+    qint64 when = 0;
+    QString command;
+    // The command whose output is there, or the first one below
+    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
+        if (it->manual || !it->at) continue;
+        const qint64 y = row(it->ref);
+        if (y < 0 || (y > top + m_rows / 2 && when)) continue;
+        when = it->at;
+        command = it->command;
+        if (y <= top) break;
+    }
+    for (auto it = m_times.rbegin(); it != m_times.rend(); ++it)
+        if (const qint64 y = row(it->ref); y >= 0 && y <= top) { when = it->at; break; } // every line has its time
+    if (!when) return {};
+    const QDateTime at = QDateTime::fromMSecsSinceEpoch(when);
+    return at.toString(at.date() == QDate::currentDate() ? "HH:mm:ss" : "d MMM HH:mm") + (command.isEmpty() ? QString() : "   " + command.simplified().left(60));
 }
 
 void TerminalView::clearScreen()

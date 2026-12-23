@@ -292,7 +292,9 @@ void App::toggleDropDown()
     auto *cfg = Config::instance();
     const QString edge = cfg->value("drop-down-edge").toString();
     const bool across = edge == "top" || edge == "bottom";
-    QScreen *screen = QGuiApplication::screenAt(QCursor::pos());
+    const QString where = cfg->value("drop-down-screen").toString();
+    QScreen *screen = where == "primary" ? QGuiApplication::primaryScreen() : where == "mouse" ? QGuiApplication::screenAt(QCursor::pos()) : nullptr;
+    for (QScreen *s : QGuiApplication::screens()) if (s->name() == where) screen = s;
     if (!screen) screen = QGuiApplication::primaryScreen();
     const QSize all = screen->size();
     const int part = qBound(10, cfg->value("drop-down-size").toInt(), 100);
@@ -310,7 +312,8 @@ void App::toggleDropDown()
         a |= edge == "top" ? L::AnchorTop : edge == "bottom" ? L::AnchorBottom : edge == "left" ? L::AnchorLeft : L::AnchorRight;
         l->setAnchors(a);
         l->setDesiredSize(across ? QSize(0, size.height()) : QSize(size.width(), 0));
-        l->setWantsToBeOnActiveScreen(true);
+        l->setWantsToBeOnActiveScreen(where == "mouse"); // only the compositor knows where that is
+        if (where != "mouse") w->setScreen(screen);
         w->show();
         w->requestActivate();
         return;

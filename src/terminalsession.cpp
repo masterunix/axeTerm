@@ -473,8 +473,16 @@ QString TerminalView::openLog(const QString &wanted)
     if (dir.startsWith('~')) dir.replace(0, 1, QDir::homePath());
     QDir().mkpath(dir);
     static int count = 0; // several panes may start in the same second
-    m_log.setFileName(dir + "/axeterm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-")
-                      + QString::number(QCoreApplication::applicationPid()) + '-' + QString::number(++count) + (config()->value("log-format").toString() == "asciinema" ? ".cast" : ".log"));
+    const QDateTime now = QDateTime::currentDateTime();
+    QString name = config()->value("log-name").toString();
+    for (const auto &[key, value] : std::initializer_list<std::pair<const char *, QString>>{{"{date}", now.toString("yyyyMMdd")}, {"{time}", now.toString("HHmmss")},
+             {"{id}", QString::number(QCoreApplication::applicationPid()) + '-' + QString::number(++count)}, {"{folder}", folder()}, {"{process}", m_process},
+             {"{title}", title()}, {"{host}", m_sshHost.isEmpty() ? QSysInfo::machineHostName() : m_sshHost}}) name.replace(key, value);
+    static const QRegularExpression odd("[/\\x00-\\x1f]");
+    name = name.replace(odd, "-").left(180);
+    while (name.startsWith('.')) name.remove(0, 1); // neither hidden nor somewhere else
+    if (name.isEmpty()) name = "axeterm";
+    m_log.setFileName(dir + '/' + name + (config()->value("log-format").toString() == "asciinema" ? ".cast" : ".log"));
     if (!m_log.open(QIODevice::WriteOnly | QIODevice::Append)) return {};
     m_logLine.clear();
     m_logText.resetState();

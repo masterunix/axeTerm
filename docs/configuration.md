@@ -122,6 +122,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `tab-inherit-directory` `split-inherit-directory` `window-inherit-directory` | `true` | Start in the folder of the pane you came from |
 | `wait-after-command` | `false` | Keep a pane open when its program ends |
 | `term` | `xterm-256color` | |
+| `log-name` | `axeterm-{date}-{time}-{id}` | Name of the file, also with `{folder}` `{process}` `{title}` `{host}` |
 | `log-directory` | | Record every pane into a file there |
 | `open-with` | | Opens files you Ctrl+click: `code -g {file}:{line}`. Without it their folder is shown |
 | `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |
@@ -161,6 +162,9 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `right-click` | `menu` | `paste` `copy` `copy-or-paste` `ignore` |
 | `middle-click` | `selection` | `clipboard` `ignore` |
 | `cursor-click-to-move` | `true` | A click in the command line moves the cursor there (needs shell integration) |
+| `wheel-up-text` `wheel-down-text` | | Typed for each line of the wheel in full-screen programs that do not use the mouse, such as `k` and `j` |
+| `cursor-trail` | `false` | A jump of the cursor leaves a trail for a moment |
+| `split-navigation-wraps` | `false` | Going left from the leftmost pane leads to the rightmost |
 | `mouse-reporting` `mouse-hide-while-typing` `wheel-zoom` | `true` | |
 | `scroll-on-keystroke` `scroll-on-output` | `true` `false` | |
 | `link-url` `link-previews` | `true` | Find links in plain text; show where they lead |
@@ -365,6 +369,7 @@ axeTerm was built with layer-shell-qt, and an ordinary window without a frame el
 |---|---|---|
 | `drop-down-edge` | `top` | `bottom` `left` `right` |
 | `drop-down-size` | `45` | Percent of the screen |
+| `drop-down-screen` | `mouse` | `primary`, or the name of a screen, such as `DP-1` |
 | `drop-down-autohide` | `true` | Hides when you go somewhere else |
 
 ## From scripts

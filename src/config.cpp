@@ -158,6 +158,7 @@ const QList<Def> &defs()
         {"drop-down-edge", QStringLiteral("top")},
         {"drop-down-size", 45},            // percent of the screen
         {"drop-down-autohide", true},
+        {"drop-down-screen", QStringLiteral("mouse")}, // mouse, primary, or the name of one, such as DP-1
         {"instant-replay", 4},           // megabytes for each pane, 0 is off
         {"paste-tab-width", 4},
         {"cursor-style", QStringLiteral("block")},
@@ -213,6 +214,11 @@ const QList<Def> &defs()
         {"bell-ignore", QString()},      // programs whose bell is not heard
         {"paste-protection", true},
         {"clipboard-write", true},
+        {"wheel-up-text", QString()},     // typed for each line in full-screen programs without mouse support, such as "k"
+        {"wheel-down-text", QString()},
+        {"cursor-trail", false},          // a jump of the cursor leaves something for the eye to follow
+        {"split-navigation-wraps", false},
+        {"log-name", QStringLiteral("axeterm-{date}-{time}-{id}")},
         {"tmux-clipboard", true},         // what is copied in an attached tmux is copied here
         {"option-as-alt", true},
         {"confirm-close", true},

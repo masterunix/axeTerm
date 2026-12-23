@@ -705,10 +705,10 @@ Window {
         case "forget_password": palette.choose("Forget a password", App.passwords().map(n => ({ title: n, hint: "", run: () => { App.forgetPassword(n); toast.show("Forgot " + n) } }))); break
         case "next_pane": page.cycle(1); break
         case "previous_pane": page.cycle(-1); break
-        case "focus_left": page.focusTowards(-1, 0); break
-        case "focus_right": page.focusTowards(1, 0); break
-        case "focus_up": page.focusTowards(0, -1); break
-        case "focus_down": page.focusTowards(0, 1); break
+        case "focus_left": page.focusTowards(-1, 0, Config.opts.splitNavigationWraps); break
+        case "focus_right": page.focusTowards(1, 0, Config.opts.splitNavigationWraps); break
+        case "focus_up": page.focusTowards(0, -1, Config.opts.splitNavigationWraps); break
+        case "focus_down": page.focusTowards(0, 1, Config.opts.splitNavigationWraps); break
         case "toggle_zoom": page.toggleZoom(); break
         case "equalize_panes": page.equalize(); break
         case "toggle_broadcast": page.broadcast = !page.broadcast; toast.show(page.broadcast ? "Typing goes to every pane" : "Typing goes to one pane"); break

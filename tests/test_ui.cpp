@@ -1723,6 +1723,56 @@ for line in sys.stdin:
         QVERIFY(term()->hasSelection());
         QCOMPARE(term()->runs(true).size(), 2);
     }
+    void smallThingsOfTheThirdKind()
+    {
+        // Around the splits
+        act("split_right");
+        TerminalView *right = term();
+        act("focus_right");
+        QCOMPARE(term(), right);
+        set("split-navigation-wraps", true);
+        act("focus_right");
+        QVERIFY(term() != right);
+        act("focus_left");
+        QCOMPARE(term(), right);
+        act("close_pane");
+        QTRY_COMPARE(panes(), 1);
+        // The scrollbar knows the command
+        print("\x1b]133;A\x07$ \x1b]133;B\x07" "make all\r\n\x1b]133;C\x07");
+        for (int i = 0; i < 100; ++i) print("line\r\n");
+        print("\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        term()->scrollTo(0.5);
+        QVERIFY2(term()->momentInView().endsWith("make all"), qPrintable(term()->momentInView()));
+        term()->scrollTo(1);
+        // A jump, but not a step
+        QSignalSpy jumps(term(), &TerminalView::cursorJumped);
+        print("\x1b[2J\x1b[5;5H");
+        QTest::qWait(60);
+        QCOMPARE(jumps.size(), 0);
+        set("cursor-trail", true);
+        print("\x1b[5;6H");
+        QTest::qWait(60);
+        QCOMPARE(jumps.size(), 0);
+        print("\x1b[9;40H");
+        QTRY_COMPARE(jumps.size(), 1);
+        QVERIFY(jumps[0][1].toRectF().x() > jumps[0][0].toRectF().x());
+        // The wheel in a pager
+        set("wheel-up-text", "up!");
+        set("scroll-multiplier", 1);
+        print("\x1b[?1049h\x1b[H");
+        QWheelEvent wheel({300, 200}, m_win->mapToGlobal(QPointF(300, 200)), {}, {0, 240}, {}, {}, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(m_win, &wheel);
+        QTRY_VERIFY(term()->screenText().contains("up!up!"));
+        print("\x1b[?1049l");
+        // Names of logs stay in their folder
+        set("log-directory", m_dir.filePath("logs"));
+        set("log-name", "../../{process}/x-{date}");
+        const QString log = term()->toggleLog();
+        QCOMPARE(QFileInfo(log).absolutePath(), m_dir.filePath("logs"));
+        QVERIFY2(log.endsWith(QDateTime::currentDateTime().toString("yyyyMMdd") + ".log"), qPrintable(log));
+        term()->toggleLog();
+        for (const char *k : {"split-navigation-wraps", "cursor-trail", "wheel-up-text", "scroll-multiplier", "log-directory", "log-name"}) m_cfg->unset(k);
+    }
     void tabsAreDraggedOut()
     {
         act("new_tab");

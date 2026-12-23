@@ -226,8 +226,39 @@ FocusScope {
             onPressed: m => { grab = m.y >= thumb.y && m.y <= thumb.y + thumb.height ? m.y - thumb.y : thumb.height / 2; go(m.y) }
             onPositionChanged: m => { if (pressed) go(m.y) }
         }
+        Rectangle { // what one is passing by
+            id: moment
+            readonly property string said: { term.scrollPosition; return area.pressed ? term.momentInView() : "" }
+            visible: said !== ""
+            anchors { right: parent.right; rightMargin: 16 }
+            y: Math.max(0, Math.min(bar.height - height, thumb.y + thumb.height / 2 - height / 2))
+            width: momentText.implicitWidth + 16; height: momentText.implicitHeight + 8
+            color: pane.cfg.background
+            border { width: 1; color: Qt.alpha(pane.cfg.foreground, 0.5) }
+            Text { id: momentText; anchors.centerIn: parent; text: moment.said; textFormat: Text.PlainText; color: pane.cfg.foreground; font { family: pane.cfg.opts.fontFamily; pixelSize: 12 } }
+        }
     }
 
+    Rectangle { // on its way behind a cursor that jumped
+        id: trail
+        property rect from
+        property rect to
+        property real way: 1 // both ends move, the front one first
+        readonly property real front: Math.min(1, way * 2)
+        readonly property real back: Math.max(0, way * 2 - 1)
+        readonly property real fx: from.x + (to.x - from.x) * front
+        readonly property real bx: from.x + (to.x - from.x) * back
+        readonly property real fy: from.y + (to.y - from.y) * front
+        readonly property real by: from.y + (to.y - from.y) * back
+        visible: way < 1
+        x: Math.min(fx, bx) * term.zx; y: term.y + Math.min(fy, by) * term.pixelZoom
+        width: (Math.abs(fx - bx) + to.width) * term.zx; height: (Math.abs(fy - by) + to.height) * term.pixelZoom
+        color: pane.cfg.foreground
+        opacity: 0.3 * (1 - way)
+        onWayChanged: term.painted() // for effects that only look when something changes
+        NumberAnimation { id: trailing; target: trail; property: "way"; from: 0; to: 1; duration: 160; easing.type: Easing.OutCubic }
+        Connections { target: term; function onCursorJumped(from, to) { trail.from = from; trail.to = to; trailing.restart() } }
+    }
     Rectangle { // where the cursor is
         id: target
         readonly property real cx: (term.cursorRect.x + term.cursorRect.width / 2) * term.zx
