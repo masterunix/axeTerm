@@ -66,7 +66,7 @@ Window {
         ["Clear scrollback", "clear"], ["Reset terminal", "reset"],
         ["Larger text", "increase_font"], ["Smaller text", "decrease_font"], ["Default text size", "reset_font"],
         ["Next look", "next_look"], ["Text color…", "pick_text_color"], ["Screen color…", "pick_screen_color"],
-        ["Toggle effects", "toggle_effects"], ["Toggle status bar", "toggle_status_bar"], ["Toggle tab bar", "toggle_tab_bar"], ["Time of every line", "toggle_line_times"],
+        ["Toggle effects", "toggle_effects"], ["Toggle status bar", "toggle_status_bar"], ["Toggle tab bar", "toggle_tab_bar"], ["Toolbelt: notes, folders, jobs", "toggle_toolbelt"], ["Open a web page beside this…", "browser"], ["Time of every line", "toggle_line_times"],
         ["Toggle title bar", "toggle_decoration"], ["Toggle see-through background", "toggle_opacity"],
         ["Read-only pane", "toggle_read_only"], ["Mouse for programs", "toggle_mouse_reporting"], ["Maximize", "toggle_maximize"], ["Inspector", "inspector"], ["Fullscreen", "toggle_fullscreen"], ["Command palette", "command_palette"],
         ["Settings", "settings"], ["Keyboard shortcuts…", "settings:keys"], ["Edit configuration file", "open_config"], ["Reload configuration", "reload_config"]]
@@ -87,6 +87,7 @@ Window {
         if (term && !term.busyProcess() && !term.sshHost) { term.sendEscaped("\\x15"); term.pasteText("cd '" + dir.replace(/'/g, "'\\''") + "'", true); term.sendEscaped("\\r") }
         else newTab(dir, "")
     }
+    function showCaught(c) { if (reveal(c.pane)) { search.show(c.pane.term); search.look(c.text) } }
     function movePane(to) { // a page, or nothing for a new tab
         const from = page, q = from.current
         if (from.tmux) { say("tmux decides where its panes are"); return }
@@ -209,6 +210,7 @@ Window {
         if (pane.unwire) pane.unwire()
         pane.unwire = () => { for (const [signal, f] of held) signal.disconnect(f); pane.unwire = null }
         on(t.captured, line => win.caught = [{ text: line, pane: pane }].concat(win.caught).slice(0, 500))
+        on(t.pageWanted, url => p.openUrl(url))
         on(t.passwordDoubtful, name => ask("Type the password " + name + " here?", "Nothing here seems to ask for one, so it may show on the screen.", "Type it", () => t.typePassword(name, true)))
         on(t.cwdChanged, () => { if (!t.sshHost) App.visited(t.cwd) })
         on(t.tmuxStarted, tm => attachTmux(tm))
@@ -517,6 +519,8 @@ Window {
         case "toggle_read_only": t.readOnly = !t.readOnly; break
         case "toggle_mouse_reporting": t.mouseReporting = !t.mouseReporting; toast.show(t.mouseReporting ? "Programs get the mouse" : "The mouse only selects"); break
         case "toggle_status_bar": Config.set("status-bar", !Config.opts.statusBar); break
+        case "toggle_toolbelt": Config.set("toolbelt", !Config.opts.toolbelt); if (!Config.opts.toolbelt) refocus(); break
+        case "browser": if (page.tmux) { say("tmux decides what its panes are"); break } if (arg) page.openUrl(arg.includes("://") ? arg : "https://" + arg); else palette.type("Address of the page", q => page.openUrl(q.includes("://") ? q : /^(localhost|127\.)/.test(q) ? "http://" + q : "https://" + q)); break
         case "toggle_line_times": Config.set("line-times", !Config.opts.lineTimes); break
         case "toggle_tab_bar": Config.set("tab-bar", Config.opts.tabBar === "never" ? "always" : "never"); break
         case "toggle_decoration": Config.set("window-decoration", !Config.opts.windowDecoration); break
@@ -610,8 +614,15 @@ Window {
                 topMargin: strip.edge === "top" ? strip.reserved : 0
                 bottomMargin: (strip.edge === "bottom" ? strip.reserved : 0) + (status.visible ? status.height : 0)
                 leftMargin: strip.edge === "left" ? strip.reserved : 0
-                rightMargin: strip.edge === "right" ? strip.reserved : 0
+                rightMargin: (strip.edge === "right" ? strip.reserved : 0) + (belt.visible ? belt.width : 0)
             }
+        }
+        Toolbelt {
+            id: belt
+            win: win
+            visible: Config.opts.toolbelt
+            width: Math.max(120, Math.min(Config.opts.toolbeltWidth, parent.width / 2))
+            x: area.x + area.width; y: area.y; height: area.height
         }
         TabStrip {
             id: strip

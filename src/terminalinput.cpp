@@ -462,6 +462,7 @@ void TerminalView::openLink(const QString &link)
     const QUrl url = QUrl::fromUserInput(link, currentDirectory(), QUrl::AssumeLocalFile);
     static const QStringList safe = {"http", "https", "mailto", "file"};
     if (!safe.contains(url.scheme())) return;
+    if (url.scheme().startsWith("http") && config()->value("open-links-in").toString() == "pane") { emit pageWanted(url.toString()); return; }
     const QString file = url.isLocalFile() ? url.toLocalFile() : QString();
     if (file.isEmpty() || QFileInfo(file).isDir()) { QDesktopServices::openUrl(url); return; }
     // Files go to the chosen editor, or are shown in their folder; never run.

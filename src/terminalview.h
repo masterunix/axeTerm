@@ -173,6 +173,8 @@ public:
     Q_INVOKABLE bool copyAs(const QString &how);     // styled, html, codes, line, base64
     Q_INVOKABLE QString pasteAs(const QString &how, const QString &file = {}); // line, spaces, base64, decoded, plain, file; what went wrong
     Q_INVOKABLE void restart();
+    Q_INVOKABLE void listJobs();        // answers with jobsListed: pid, cpu, name
+    Q_INVOKABLE void endJob(int pid);   // one of those
     Q_INVOKABLE bool startCoprocess(const QString &command);
     Q_INVOKABLE void stopCoprocess();
     bool coprocess() const { return m_co; }
@@ -219,6 +221,8 @@ signals:
     void painted();
     void typed(const QByteArray &bytes);
     void captured(const QString &line);
+    void jobsListed(const QVariantList &jobs);
+    void pageWanted(const QString &url);
     void passwordDoubtful(const QString &name);
     void contextMenuRequested(double x, double y);
     void pasteNeedsConfirmation(const QString &text);
@@ -383,6 +387,8 @@ private:
     QByteArray m_line;           // the line of output that triggers wait for
     QHash<QString, qint64> m_pulled; // when each trigger last did something
     class QProcess *m_co = nullptr;
+    QSet<int> m_jobs;                // as last listed
+    bool m_listing = false;
     int m_run = 0;                   // counts restarts
     std::deque<Frame> m_frames;
     qsizetype m_framesSize = 0;

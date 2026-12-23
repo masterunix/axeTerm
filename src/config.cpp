@@ -130,6 +130,10 @@ const QList<Def> &defs()
         {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
         {"command-times", false},
         {"line-times", false},
+        {"toolbelt", false},
+        {"toolbelt-width", 240},
+        {"toolbelt-items", QStringLiteral("notes folders commands jobs")},
+        {"open-links-in", QStringLiteral("browser")},
         {"font-codepoint-map", QString()}, // U+E000-U+F8FF=Symbols Nerd Font, ...
         {"key-remap", QString()},          // super=ctrl, ctrl=super
         {"drop-down-edge", QStringLiteral("top")},
@@ -237,7 +241,7 @@ const QHash<QString, QStringList> &choices()
         {"tab-new-position", {"end", "current"}}, {"tab-close-focus", {"right", "left"}},
         {"cursor-style", {"block", "bar", "underline"}}, {"scanline-style", {"lines", "pixels", "subpixels"}},
         {"window-state", {"normal", "maximized", "fullscreen"}}, {"resize-overlay", {"always", "after-first", "never"}},
-        {"scrollbar", {"auto", "always", "never"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
+        {"scrollbar", {"auto", "always", "never"}}, {"open-links-in", {"browser", "pane"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
         {"right-click", {"menu", "paste", "copy", "copy-or-paste", "ignore"}},
         {"middle-click", {"selection", "clipboard", "ignore"}}};
     return c;

@@ -201,6 +201,17 @@ void App::newWindow(const QString &dir, const QString &command, const QVariant &
     m_windows.append(w);
 }
 
+QObject *App::webProfile()
+{
+    if (!m_webProfile) {
+        QQmlComponent c(m_pane.engine(), QUrl("qrc:/axeterm/ui/WebProfile.qml"));
+        m_webProfile = c.create();
+        if (!m_webProfile) { qWarning("%s", qPrintable(c.errorString())); return nullptr; }
+        m_webProfile->setParent(this);
+    }
+    return m_webProfile;
+}
+
 QQuickItem *App::createPane(QQuickItem *page, const QVariantMap &properties)
 {
     if (m_pane.status() == QQmlComponent::Null) m_pane.loadUrl(QUrl("qrc:/axeterm/ui/TabPane.qml"));

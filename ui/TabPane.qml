@@ -15,6 +15,7 @@ Pane {
     res: page ? page.res : 1
     ratio: page ? page.ratio : 1
     onActivated: if (page.tmux) page.focusPane(p); else page.current = p
+    onNoBrowser: { if (host) host.say("Pages in panes need Qt WebEngine. It opened in your browser"); Qt.callLater(() => { if (page) page.closePane(p) }) }
     term.onFinished: page.closePane(p)
     term.onPainted: { if (page.visible) page.painted(); else page.attention = true }
     term.onAgentChanged: if (page) page.look()

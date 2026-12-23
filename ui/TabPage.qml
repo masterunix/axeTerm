@@ -67,6 +67,19 @@ Item {
         paneCreated(p)
         return p
     }
+    // A web page beside the current pane
+    function openUrl(url) {
+        zoomed = null
+        const p = webPane(url)
+        if (!tree) tree = { pane: p }
+        else {
+            const at = find(tree, current, null).node, old = at.pane
+            delete at.pane
+            Object.assign(at, { across: true, ratio: 0.5, a: { pane: old }, b: { pane: p } })
+        }
+        relayout()
+        focusPane(p)
+    }
     function open(dir, command, profile) {
         const p = makePane(dir, command, profile)
         tree = { pane: p }
@@ -264,13 +277,14 @@ Item {
         dividers = zoomed ? [] : lines
     }
     function save() {
-        const walk = n => n.pane ? { cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
+        const walk = n => n.pane && n.pane.url ? { url: n.pane.url } : n.pane ? { cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
                                  : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
         if (tmux) return null // tmux keeps those
         return tree ? { title: customTitle, tint: ownTint, tree: walk(tree) } : null
     }
+    function webPane(url) { const p = App.createPane(page, { url: url, tmuxPane: "web" }); panes = panes.concat([p]); paneCreated(p); return p }
     function restore(s) {
-        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : { pane: makePane(n.cwd, n.ssh || "", n.profile || "") }
+        const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : n.url ? { pane: webPane(n.url) } : { pane: makePane(n.cwd, n.ssh || "", n.profile || "") }
         customTitle = s.title || ""
         ownTint = s.tint || ""
         tree = walk(s.tree)

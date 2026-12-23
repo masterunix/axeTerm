@@ -55,6 +55,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationVersion(AXETERM_VERSION);
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QQuickWindow::setDefaultAlphaBuffer(true); // for background-opacity
+    QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts); // for web pages in panes, should there be any
     QGuiApplication app(argc, argv);
 
     QCommandLineParser cli;

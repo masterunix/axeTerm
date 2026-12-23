@@ -9,7 +9,9 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QDesktopServices>
 #include <QTimer>
+#include <QUrl>
 #include <QQuickWindow>
 
 // The scale a window is really drawn at. With fractional scaling, the screen's
@@ -79,6 +81,10 @@ public:
     // Folders worked in, the latest first
     Q_INVOKABLE void visited(const QString &dir);
     Q_INVOKABLE QStringList folders();
+    Q_INVOKABLE QString notes() const;
+    Q_INVOKABLE void setNotes(const QString &text);
+    Q_INVOKABLE QObject *webProfile(); // for web pages in panes
+    Q_INVOKABLE void openOutside(const QString &url) { QDesktopServices::openUrl(QUrl(url)); }
     // In the system's keychain; only their names are known here
     Q_INVOKABLE QStringList passwords() const;
     Q_INVOKABLE void storePassword(const QString &name, const QString &secret, QObject *asker);
@@ -106,6 +112,7 @@ private:
     void remote(const QString &line);
     QQuickWindow *front() const;
     QQmlComponent m_component, m_pane;
+    QObject *m_webProfile = nullptr;
     QStringList m_folders;
     QTimer m_foldersTimer;
     QList<QPointer<QQuickWindow>> m_windows;

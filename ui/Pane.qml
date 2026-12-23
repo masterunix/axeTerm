@@ -13,6 +13,8 @@ FocusScope {
     property alias tmuxPane: term.tmuxPane
     property alias tmux: term.tmux
     property alias fixedGrid: term.fixedGrid
+    property string url: ""       // shows this page instead of a terminal
+    readonly property alias browser: web.item
     property bool current: false  // the pane its tab remembers
     property bool alone: true
     property bool broadcasting: false
@@ -67,7 +69,7 @@ FocusScope {
 
     TerminalView {
         id: term
-        focus: true
+        focus: pane.url === ""
         Accessible.role: Accessible.Terminal
         Accessible.name: title
         opaque: pane.opaque
@@ -222,6 +224,25 @@ FocusScope {
             }
         }
     }
+    Loader {
+        id: web
+        anchors.fill: parent
+        property bool due: false // the first one takes seconds to load: say so before
+        active: pane.url !== "" && due
+        focus: active
+        onLoaded: item.pane = pane
+        source: active ? "BrowserView.qml" : ""
+        onStatusChanged: if (status === Loader.Error) { App.openOutside(pane.url); pane.noBrowser() }
+    }
+    Text {
+        visible: pane.url !== "" && web.status !== Loader.Ready
+        anchors.centerIn: parent
+        text: "Starting the browser…"
+        color: pane.cfg.foreground
+        font { family: pane.cfg.opts.fontFamily; pixelSize: 13 }
+    }
+    Timer { interval: 120; running: pane.url !== ""; onTriggered: web.due = true }
+    signal noBrowser()
     Text { // what is unusual about this pane
         visible: text !== ""
         anchors { right: parent.right; bottom: parent.bottom; margins: 8 }

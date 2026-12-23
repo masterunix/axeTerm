@@ -8,6 +8,9 @@
 #include <QMimeData>
 #include <QProcess>
 #include <QSaveFile>
+#include <cmath>
+#include <csignal>
+#include <cstdlib>
 #include <termios.h>
 
 // ---- marks and notes --------------------------------------------------------------
@@ -195,6 +198,35 @@ void TerminalView::tellCoprocess(const char *data, size_t len)
     if (m_co && m_co->bytesToWrite() < 4 * 1024 * 1024) m_co->write(data, qint64(len));
 }
 
+void TerminalView::listJobs()
+{
+    if (!m_pty || m_listing) { if (!m_pty) emit jobsListed({}); return; }
+    QString tty = QString::fromLocal8Bit(ptsname(m_pty->fd()));
+    if (tty.startsWith("/dev/")) tty.remove(0, 5);
+    if (tty.isEmpty()) return;
+    m_listing = true;
+    auto *p = new QProcess(this);
+    const int shell = int(m_pty->pid());
+    connect(p, &QProcess::finished, this, [this, p, shell] {
+        m_listing = false;
+        p->deleteLater();
+        QVariantList l;
+        m_jobs.clear();
+        for (const QString &line : QString::fromLocal8Bit(p->readAllStandardOutput()).split('\n', Qt::SkipEmptyParts)) {
+            const QStringList w = line.simplified().split(' ');
+            const int pid = w.value(0).toInt();
+            if (pid <= 1 || pid == shell || w.size() < 3) continue;
+            m_jobs << pid;
+            l << QVariantMap{{"pid", pid}, {"cpu", int(std::lround(w[1].toDouble()))}, {"name", w.mid(2).join(' ').left(200)}};
+        }
+        emit jobsListed(l);
+    });
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) { m_listing = false; p->deleteLater(); } });
+    p->start("ps", {"-o", "pid=,pcpu=,args=", "-t", tty});
+}
+
+void TerminalView::endJob(int pid) { if (m_jobs.contains(pid)) kill(pid, SIGTERM); }
+
 // ---- passwords --------------------------------------------------------------------
 // They live in the system's keychain. Only their names are in a file of ours.
 
@@ -216,6 +248,23 @@ QStringList App::passwords() const
     QStringList l = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
     l.sort(Qt::CaseInsensitive);
     return l;
+}
+
+QString App::notes() const
+{
+    QFile f(QFileInfo(sessionFile()).absolutePath() + "/notes.txt");
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+
+void App::setNotes(const QString &text)
+{
+    const QString file = QFileInfo(sessionFile()).absolutePath() + "/notes.txt";
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    QSaveFile f(file);
+    if (!f.open(QIODevice::WriteOnly)) return;
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    f.write(text.toUtf8());
+    f.commit();
 }
 
 static bool writeNames(const QStringList &l)

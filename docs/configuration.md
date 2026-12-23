@@ -121,6 +121,8 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `log-directory` | | Record every pane into a file there |
 | `open-with` | | Opens files you Ctrl+click: `code -g {file}:{line}`. Without it their folder is shown |
 | `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |
+| `open-links-in` | `browser` | `pane` opens web links beside the terminal |
+| `toolbelt` | `false` | A panel at the side. `toolbelt-items` says what is in it: `notes folders commands jobs caught snippets marks`; `toolbelt-width` how wide |
 | `line-times` | `false` | When each line was printed, at the right edge |
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
@@ -189,6 +191,8 @@ A rule holds while the pane's `folder:`, `process:`, `title:` or `host:` fits, a
 - **Passwords** are kept in the system's keychain (libsecret on Linux, Keychain on macOS); axeTerm only stores their names. A password is
   typed where a program asks for one; anywhere else you are asked first. "Save a password…" adds one.
 - **Hidden tabs** keep running out of sight: "Hide tab, keep it running" and "Hidden tabs…".
+- **Web pages** open beside the terminal with "Open a web page beside this…". Logins stay, and pages get no permissions such as camera or
+  location. This needs Qt WebEngine to be installed; without it the page opens in your browser.
 - **Coprocess**: a command that reads what the pane prints, and whose output is typed into it.
 
 ## Profiles
@@ -286,7 +290,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
 `pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
-`toggle_line_times`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
+`toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 

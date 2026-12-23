@@ -692,6 +692,7 @@ Rectangle {
                 Toggle { text: "Shell integration"; key: "shell-integration"; prop: "shellIntegration" }
                 Toggle { text: "Marks beside prompts"; key: "command-marks"; prop: "commandMarks" }
                 Toggle { text: "Time and duration of commands"; key: "command-times"; prop: "commandTimes" }
+                Toggle { text: "Toolbelt at the side"; key: "toolbelt"; prop: "toolbelt" }
                 Toggle { text: "Time of every line"; key: "line-times"; prop: "lineTimes" }
 
                 Heading { text: "Servers" }

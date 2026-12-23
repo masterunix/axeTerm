@@ -1030,6 +1030,28 @@ for line in sys.stdin:
         drop->close();
         QTest::qWait(50);
     }
+    void toolbeltHelps()
+    {
+        ghosttyFolder("/usr/lib");
+        QTRY_COMPARE(m_app->folders().value(0), QString("/usr/lib"));
+        const double wide = js("page.width").toDouble();
+        act("toggle_toolbelt");
+        QTRY_COMPARE(js("page.width").toDouble(), wide - 240);
+        auto entries = [&](const char *name) { QStringList l; for (const QVariant &v : js(QString("belt.entries('%1').map(e => e.text)").arg(name)).toList()) l << v.toString(); return l; };
+        QCOMPARE(entries("folders").value(0), QString("/usr/lib"));
+        js(QString("newTab('', '%1')").arg(script("busy", "#!/bin/sh\nsleep 4321\necho was-ended\nsleep 30\n")));
+        QTRY_VERIFY_WITH_TIMEOUT(entries("jobs").contains("sleep 4321"), 6000);
+        term()->endJob(1); // not one of its own
+        const int pid = js("belt.jobs.find(j => j.name === 'sleep 4321').pid").toInt();
+        QVERIFY(pid > 1);
+        term()->endJob(pid);
+        QTRY_VERIFY(term()->screenText().contains("was-ended"));
+        m_app->setNotes("remember");
+        QCOMPARE(m_app->notes(), QString("remember"));
+        act("toggle_toolbelt");
+        QTRY_COMPARE(js("page.width").toDouble(), wide);
+        QTRY_VERIFY(term()->hasActiveFocus());
+    }
     void foldersAreRemembered()
     {
         ghosttyFolder("/usr/share");
