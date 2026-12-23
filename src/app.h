@@ -58,6 +58,7 @@ public:
     void restoreOrOpen(const QString &dir, const QString &command, const QJsonObject &start = {}, bool special = false);
     bool takeOver(const QString &id);        // the windows of an axeTerm that has ended
     void rememberDropDown();
+    QStringList sockets() const;             // every one we answer on
     void remember();                         // from now on, without bringing anything back
     void alsoListen(const QStringList &sockets); // where programs we took over expect us
     QVariantList allWindows() const { QVariantList l; for (const auto &w : m_windows) if (w) l << QVariant::fromValue(w.data()); return l; }

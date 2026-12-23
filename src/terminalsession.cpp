@@ -618,7 +618,7 @@ void TerminalView::childExited(int code)
     if (m_readable) m_readable->setEnabled(false);
     if (m_writable) m_writable->setEnabled(false);
     // A shell that dies at once deserves an explanation, not a vanished window.
-    if (code != 0 && m_age.elapsed() < 1500) {
+    if (code > 0 && m_age.elapsed() < 1500) {
         const QByteArray msg = "\r\n\x1b[0;2m[process exited with code " + QByteArray::number(code) + " - press any key to close]\x1b[0m";
         vt(msg.constData(), size_t(msg.size()));
         m_waitKey = true;
@@ -626,13 +626,15 @@ void TerminalView::childExited(int code)
         return;
     }
     if (m_hold || config()->value("wait-after-command").toBool() || config()->value("after-exit").toString() == "keep") {
-        const QByteArray msg = "\r\n\x1b[0;2m[finished with code " + QByteArray::number(code) + " - press any key to close]\x1b[0m";
+        const QByteArray msg = "\r\n\x1b[0;2m[finished" + (code < 0 ? QByteArray() : " with code " + QByteArray::number(code)) + " - press any key to close]\x1b[0m";
         vt(msg.constData(), size_t(msg.size()));
         m_waitKey = true;
         damage();
         return;
     }
     if (config()->value("after-exit").toString() == "restart" && m_age.elapsed() > 1500) { restart(); return; }
+    // Unknown, and nobody has just typed "exit": then the system ended it, as when it shuts down.
+    if (code < 0) code = m_lastInput.isValid() && m_lastInput.elapsed() < 3000 ? 0 : 143;
     emit finished(code);
 }
 

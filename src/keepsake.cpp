@@ -48,6 +48,7 @@ bool TerminalView::harmless(const QString &command)
 
 void TerminalView::setBefore(const QVariantMap &pane)
 {
+    m_hold = pane["hold"].toBool();
     m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["reports"].toList()};
 }
 
@@ -73,7 +74,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     if (*alternate) return QJsonDocument(h).toJson(QJsonDocument::Compact) + '\n' + format(m_term, GHOSTTY_FORMATTER_EXTRAS_ALL & ~GHOSTTY_FORMATTER_EXTRA_PALETTE, false, nullptr);
 
     const uint32_t total = uint32_t(get(GHOSTTY_TERMINAL_DATA_SCROLLBAR, GhosttyTerminalScrollbar{}).total);
-    const uint32_t most = uint32_t(limit > 0 ? limit : qBound(1, config()->value("restore-lines").toInt(), 1000000)), from = total > most ? total - most : 0;
+    const uint32_t most = uint32_t(limit > 0 ? limit : qBound(1, config()->value("restore-lines").toInt(), 1000000)), used = total - qMin(total, uint32_t(m_rows - 1 - lastRowWithText())), from = used > most ? used - most : 0; // rows below the last text do not count
     auto at = [&](GhosttyPointTag tag, int x, uint32_t y, GhosttyGridRef *r) {
         GhosttyPoint p{};
         p.tag = tag;
@@ -209,6 +210,11 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
     showReports();
 }
 
+void TerminalView::holdAgain()
+{
+    if (auto *s = Session::instance(); s && m_pty && !m_exited) s->hold(m_id, m_pty->fd(), m_pty->pid());
+}
+
 // A program that has kept running while nobody looked
 void TerminalView::takeUp(int fd, pid_t pid)
 {
@@ -238,6 +244,7 @@ QVariantMap TerminalView::keepsake() const
     if (!m_givenBadge.isEmpty()) m["givenBadge"] = m_givenBadge;
     if (!m_givenColor.isEmpty()) m["givenColor"] = m_givenColor;
     if (m_direct) m["direct"] = true;
+    if (m_hold) m["hold"] = true;
     if (!m_title.isEmpty()) m["shown"] = m_title;
     QVariantList reports;
     for (const auto &e : m_reports) reports << QVariantMap{{"id", e.first}, {"state", e.second.state}, {"kind", e.second.kind}, {"app", e.second.app}, {"title", e.second.title}, {"message", e.second.message}, {"progress", e.second.progress}};

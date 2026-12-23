@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QQuickWindow>
+#include <QSet>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVariant>
@@ -71,6 +72,8 @@ private:
     void takeOver(const QString &dir, const QJsonObject &record);
     void fetch(const QString &path);
     void end(bool forget);
+    void dropTexts();
+    bool m_begun = false, m_again = false;
     QString file(const QString &name) const { return m_dir + '/' + name; }
 
     static Session *s_self;
@@ -82,6 +85,7 @@ private:
     QList<QJsonObject> m_open, m_gone;      // windows as last seen; the closed ones, the latest last
     QByteArray m_written;
     QHash<QString, Alive> m_alive;
+    QSet<QString> m_held;                   // the keeper has these
     QTimer m_tick;
     QElapsedTimer m_lastSave, m_lastPlaces;
     QHash<QQuickWindow *, QJsonObject> m_places;

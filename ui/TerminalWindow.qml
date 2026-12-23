@@ -567,7 +567,7 @@ Window {
         case "close_window": close(); break
         case "quit": App.quitAll(); break
         case "reopen_window": if (!App.reopenWindow()) toast.show("No closed window to bring back"); break
-        case "restart_axeterm": Qt.callLater(() => { if (!App.restartApp()) toast.show("This needs restore-session = true") }); break // whoever asked gets an answer first
+        case "restart_axeterm": Qt.callLater(() => { if (!App.restartApp()) toast.show(Config.opts.restoreSession ? "Not now: what runs here could not be kept running" : "This needs restore-session = true") }); break // whoever asked gets an answer first
         case "next_tab": selectTab((current + 1) % tabs.count); break
         case "previous_tab": selectTab((current + tabs.count - 1) % tabs.count); break
         case "goto_tab": selectTab(Number(arg) - 1); break

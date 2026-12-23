@@ -93,7 +93,17 @@ Session::Session(App *app) : QObject(app), m_app(app)
     m_tick.setInterval(500);
     connect(&m_tick, &QTimer::timeout, this, &Session::tick);
     connect(Config::instance(), &Config::changed, this, [this] {
-        if (on() && !Config::instance()->value("restore-session").toBool()) end(true);
+        const bool wanted = Config::instance()->value("restore-session").toBool();
+        if (on() && !wanted) end(true);
+        else if (!on() && wanted && m_begun) { // from here on, with everything that is open
+            m_open.clear();
+            m_gone.clear();
+            m_written.clear();
+            begin(m_kind, m_start);
+            if (!on()) return;
+            for (TerminalView *t : std::as_const(TerminalView::panes())) { t->holdAgain(); t->touchSaved(); }
+            touch();
+        } else if (on() && Config::instance()->value("restore-lines").toInt() <= 0) dropTexts();
     });
 }
 
@@ -105,6 +115,7 @@ Session::~Session()
 
 void Session::begin(Kind kind, const QJsonObject &start)
 {
+    m_begun = true;
     m_kind = kind;
     m_start = start;
     if (on()) return;
@@ -123,7 +134,13 @@ void Session::begin(Kind kind, const QJsonObject &start)
     QString run = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (run.isEmpty()) run = QDir::tempPath();
     m_keepPath = run + "/axeterm-keep-" + m_id.left(12);
-    if (size_t(m_keepPath.toUtf8().size()) >= sizeof(sockaddr_un::sun_path)) m_keepPath.clear();
+    if (size_t(m_keepPath.toUtf8().size()) >= sizeof(sockaddr_un::sun_path)) { // a folder of our own where names are short
+        const QByteArray mine = "/tmp/axeterm-" + QByteArray::number(getuid());
+        mkdir(mine.constData(), 0700);
+        struct stat st{};
+        const bool safe = lstat(mine.constData(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 077);
+        m_keepPath = safe ? QString::fromLatin1(mine) + "/keep-" + m_id.left(12) : QString();
+    }
     // Whoever starts in the next moment has to see that we are here.
     writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", QJsonArray()}});
 }
@@ -141,6 +158,7 @@ void Session::end(bool forget)
         close(m_keeper);
         m_keeper = -1;
     }
+    m_held.clear();
     if (forget || (m_open.isEmpty() && m_gone.isEmpty())) QDir(m_dir).removeRecursively();
     close(m_lock);
     m_lock = -1;
@@ -207,7 +225,7 @@ void Session::save()
     QSet<QString> known;
     for (const auto *l : {&m_open, &m_gone})
         for (const QJsonObject &w : *l) { windows << w; eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); }); }
-    QJsonObject o{{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"socket", App::ownSocket()}, {"keep", m_keepPath}, {"windows", windows}};
+    QJsonObject o{{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"sockets", QJsonArray::fromStringList(m_app->sockets())}, {"keep", m_keepPath}, {"windows", windows}};
     const QByteArray now_ = QJsonDocument(o).toJson(QJsonDocument::Compact);
     if (now_ == m_written) return;
     o["saved"] = double(now());
@@ -221,7 +239,7 @@ void Session::saveText(TerminalView *t)
 {
     if (!on() || !t->tmuxPane().isEmpty()) { if (t) t->setSaved(); return; }
     t->setSaved();
-    if (Config::instance()->value("restore-lines").toInt() <= 0) return;
+    if (Config::instance()->value("restore-lines").toInt() <= 0) { dropTexts(); return; }
     bool alternate = false;
     const QByteArray text = t->contents(&alternate);
     const QString to = file(t->paneId()) + (alternate ? ".alt" : "");
@@ -230,8 +248,15 @@ void Session::saveText(TerminalView *t)
         if (!f.open(QIODevice::WriteOnly)) return;
         f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
         f.write(qCompress(text, 3));
-        f.commit();
+        if (f.commit() && !to.endsWith(".alt")) QFile::remove(to + ".alt"); // that program is gone
     });
+}
+
+// All of it, that of closed windows as well
+void Session::dropTexts()
+{
+    m_writer.waitForDone();
+    for (const QString &f : QDir(m_dir).entryList(QDir::Files)) if (f != "lock" && f != "state.json") QFile::remove(file(f));
 }
 
 void Session::flush(bool texts)
@@ -268,6 +293,7 @@ void Session::closed(QQuickWindow *w, bool ended, bool killed)
 bool Session::leave()
 {
     if (!on()) return false;
+    for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->tmuxPane().isEmpty() && t->alive() && !m_held.contains(t->paneId())) return false; // it would not survive
     for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->tmuxPane().isEmpty()) t->touchSaved();
     flush(true);
     return true;
@@ -347,7 +373,8 @@ Session::Found Session::claim(Kind kind, const QString &only)
         }
         for (const QJsonValue &w : std::as_const(rest)) m_gone << w.toObject();
         takeOver(r.dir, r.state);
-        if (const QString s = r.state.value("socket").toString(); !s.isEmpty()) found.sockets << s;
+        for (const QJsonValue &s : r.state.value("sockets").toArray()) if (!found.sockets.contains(s.toString())) found.sockets << s.toString();
+        if (const QString s = r.state.value("socket").toString(); !s.isEmpty()) found.sockets << s; // written before 2026-12-24
     }
     std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
     while (m_gone.size() > kGone) m_gone.removeFirst();
@@ -427,8 +454,9 @@ QVariant Session::reopen()
 
 void Session::takeOver(const QString &dir, const QJsonObject &record)
 {
+    const bool texts = Config::instance()->value("restore-lines").toInt() > 0;
     for (const QString &f : QDir(dir).entryList(QDir::Files))
-        if (f != "lock" && f != "state.json") { QFile::remove(file(f)); QFile::rename(dir + '/' + f, file(f)); }
+        if (texts && f != "lock" && f != "state.json") { QFile::remove(file(f)); QFile::rename(dir + '/' + f, file(f)); }
     fetch(record.value("keep").toString());
 }
 
@@ -466,7 +494,7 @@ void Session::fetch(const QString &path)
 Session::Past Session::past(const QString &pane)
 {
     Past p;
-    if (!on()) return p;
+    if (!on() || Config::instance()->value("restore-lines").toInt() <= 0) return p;
     m_writer.waitForDone();
     auto read = [&](const QString &name) {
         QFile f(file(name));
@@ -522,11 +550,16 @@ void Session::hold(const QString &pane, int fd, pid_t pid)
     m.op = 'a';
     m.pid = int32_t(pid);
     qstrncpy(m.id, pane.toLatin1().constData(), sizeof m.id);
-    keepSend(m_keeper, m, fd);
+    if (keepSend(m_keeper, m, fd)) m_held << pane;
+    else { close(m_keeper); m_keeper = -1; m_held.clear(); // it is gone
+        if (!std::exchange(m_again, true)) for (TerminalView *t : std::as_const(TerminalView::panes())) t->holdAgain(); // a new one, for all of them
+        m_again = false;
+    }
 }
 
 void Session::letGo(const QString &pane)
 {
+    m_held.remove(pane);
     if (m_keeper < 0) return;
     KeepMessage m;
     m.op = 'd';

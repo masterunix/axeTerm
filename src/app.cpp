@@ -358,7 +358,9 @@ bool App::restartApp()
 {
     QString program = QCoreApplication::applicationFilePath();
     if (program.endsWith(" (deleted)")) program.chop(10);
-    if (!m_session->leave() || !QFileInfo(program).isExecutable()) return false;
+    if (!QFileInfo(program).isExecutable() || !m_session->leave()) return false;
+    Config::instance()->flush(); // what was changed a moment ago
+    for (Config *c : Config::instance()->findChildren<Config *>()) c->flush();
     QStringList args{"--adopt", m_session->id()};
     args << "--class=" + QGuiApplication::desktopFileName() << "--config" << Config::instance()->path();
     if (!QProcess::startDetached(program, args)) return false;
@@ -546,6 +548,13 @@ bool App::takeOver(const QString &id)
     return any || m_dropDown;
 }
 
+QStringList App::sockets() const
+{
+    QStringList l{ownSocket()};
+    for (const QLocalServer *s : m_moreServers) l << s->fullServerName();
+    return l;
+}
+
 void App::remember()
 {
     m_session->begin(Session::Plain, {{"class", QGuiApplication::desktopFileName()}});
@@ -558,6 +567,7 @@ void App::rememberDropDown()
     const Session::Found found = m_session->claim(Session::Drop);
     alsoListen(found.sockets);
     m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
+    open(found.windows); // ordinary ones that belonged to the same axeTerm
 }
 
 void App::openConfig() { QDesktopServices::openUrl(QUrl::fromLocalFile(Config::instance()->path())); }

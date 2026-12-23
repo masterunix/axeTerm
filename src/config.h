@@ -65,6 +65,7 @@ class Config : public QObject {
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
 public:
+    void flush(); // writes down what was changed, now
     static Config *instance();
     explicit Config(const QString &path, QObject *parent = nullptr);
     // A profile: its own file on top of everything the main one says.
@@ -144,7 +145,6 @@ private:
     struct Sequence { QList<QKeyCombination> keys; QString action; };
     void load();
     void readFile(const QString &path, int depth, const QHash<QString, QVariant> &kinds, QHash<QString, QVariant> &user);
-    void flush();
     void loadLooks();
     QString looksDir() const;
     const Look *look(const QString &name) const;

@@ -101,6 +101,8 @@ public:
     qint64 quietFor() const { return m_printedAt.isValid() ? m_printedAt.elapsed() : INT_MAX; }
     void setSaved() { m_unsaved = false; m_savedAt.start(); }
     void touchSaved() { m_unsaved = true; }
+    void holdAgain();
+    bool alive() const { return m_pty && !m_exited; }
     // most: how many lines, by the configuration if 0. lineOf: which line of the text each row on the screen is in
     QByteArray contents(bool *alternate, int most = 0, QList<int> *lineOf = nullptr) const;
     // Lines hidden behind one that stands for them. How many went

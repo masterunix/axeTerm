@@ -352,6 +352,148 @@ def leaving(w):
     assert any(os.path.realpath(p["folder"]) == os.path.realpath(w.work) for p in c.panes()), c.panes()
 
 
+def dropDownFirst(w):
+    """Ordinary windows of an axeTerm that began as a drop-down come back with it."""
+    a = w.start("--drop-down")
+    one = a.first()
+    a.act("new_window")
+    w.wait(lambda: len(a.panes()) == 2, "the window")
+    two = [p["pane"] for p in a.panes() if p["pane"] != one][0]
+    a.send("echo in-the-window\r", two)
+    a.shows("in-the-window", two)
+    a.saved()
+    a.act("quit")
+    a.ends()
+    b = w.start("--drop-down")
+    w.wait(lambda: {p["pane"] for p in b.panes()} == {one, two}, "both")
+    b.shows("in-the-window", two)
+
+
+def withoutText(w):
+    """restore-lines = 0 also takes away what was written before."""
+    a = w.start()
+    one = a.first()
+    a.send("echo first-text\r", one)
+    a.shows("first-text", one)
+    a.saved()
+    def texts():
+        return [f for d in os.listdir(w.sessions) if os.path.isdir(f"{w.sessions}/{d}") for f in os.listdir(f"{w.sessions}/{d}") if f not in ("lock", "state.json")]
+    assert texts()
+    with open(w.home + "/config", "a") as f:
+        f.write("restore-lines = 0\n")
+    w.wait(lambda: not texts(), "the text to go")
+    a.send("echo second-text\r", one)
+    a.saved()
+    assert not texts()
+    a.act("quit")
+    a.ends()
+    b = w.start()
+    assert b.first() == one
+    assert "-text" not in b.text(one), b.text(one)
+
+
+def screens(w):
+    """After a full-screen program has ended, a crash does not bring its picture back."""
+    a = w.start()
+    one = a.first()
+    a.send("printf '\\033[?1049h\\033[2J\\033[5;5HONLY-''ALT'; read x; printf '\\033[?1049l'; echo back-$x\r", one)
+    a.shows("ONLY-ALT", one)
+    a.saved()
+    a.send("word\r", one)
+    a.shows("back-word", one)
+    a.saved()
+    a.ends(signal.SIGKILL)
+    b = w.start()
+    b.shows("back-word", one)
+    b.send("echo on-$((6*7))\r", one)
+    b.shows("on-42", one)
+
+
+def fewLines(w):
+    """The empty rows of a tall window are not among the lines that are kept."""
+    with open(w.home + "/config", "a") as f:
+        f.write("restore-lines = 5\n")
+    a = w.start()
+    one = a.first()
+    a.send("echo short-text\r", one)
+    a.shows("\nshort-text", one)
+    a.saved()
+    a.act("quit")
+    a.ends()
+    b = w.start()
+    b.shows("\nshort-text", one)
+
+
+def switchedOn(w):
+    """Off and on again: from then on it remembers."""
+    a = w.start()
+    one = a.first()
+    a.act("set:restore-session=false")
+    w.wait(lambda: not [d for d in os.listdir(w.sessions) if os.path.isdir(f"{w.sessions}/{d}")], "it to forget")
+    a.act("set:restore-session=true")
+    a.act("new_tab")
+    a.send("export KEPT=yes\r", one)
+    a.saved()
+    names = {p["pane"] for p in a.panes()}
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    w.wait(lambda: {p["pane"] for p in b.panes()} == names, "both tabs")
+    b.send("echo kept-$KEPT\r", one)
+    b.shows("kept-yes", one)
+
+
+def twoCrashes(w):
+    """What runs in a pane reaches axeTerm at the address it was once given, however often that crashed."""
+    a = w.start()
+    b = w.start()
+    one = b.first()
+    address = b.path
+    for _ in range(2):
+        b.saved()
+        b.ends(signal.SIGKILL)
+        b = w.start()
+        w.wait(lambda: one in [p["pane"] for p in b.panes()], "the pane")
+        env = dict(w.env, AXETERM_SOCKET=address, AXETERM_PANE=one)
+        w.wait(lambda: subprocess.run([BUILD + "/axectl", "list"], env=env, capture_output=True, text=True).stdout.count(one), "an answer at the old address")
+
+
+def quickRestart(w):
+    """Settings changed right before a restart are kept, and so is what --hold was said of. How a program that
+    was taken over ended is not known, so nothing is claimed about it."""
+    a = w.start("--hold")
+    one = a.first()
+    a.saved()
+    a.answer("action", action="set:font-size=19")
+    a.answer("action", action="restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    assert "font-size = 19" in cat(w.home + "/config"), cat(w.home + "/config")
+    b = Term(w, None, a.path)
+    b.shows("box$", one)
+    time.sleep(1.6)
+    b.send("exit 42\r", one)
+    b.shows("[finished - press", one)
+
+
+def longPaths(w):
+    """Sockets have short names. Where the usual place is too long, what runs survives all the same."""
+    w.run_ = w.dir + "/" + "r" * (83 - len(w.dir) - 1)
+    os.mkdir(w.run_, 0o700)
+    w.env.update(XDG_RUNTIME_DIR=w.run_)
+    a = w.start()
+    one = a.first()
+    a.send("export KEPT=yes\r", one)
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    b.send("echo kept-$KEPT\r", one)
+    b.shows("kept-yes", one)
+
+
 def folded(w):
     """What is folded stays so, after a goodbye and after a crash, and opens again."""
     a = w.start()
@@ -443,7 +585,7 @@ def programs(w):
     e.shows(f"claude runs with: --permission-mode auto --resume {chat}", one)
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, folded, arranged, switchedOff, programs)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

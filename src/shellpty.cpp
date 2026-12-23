@@ -132,7 +132,7 @@ std::unique_ptr<Pty> Pty::adopt(int fd, pid_t pid, std::function<void(int)> onEx
         waitForStranger(pid);
         std::lock_guard<std::mutex> g(shared->lock);
         shared->reaped = true;
-        if (shared->onExit) shared->onExit(0);
+        if (shared->onExit) shared->onExit(-1);
     }).detach();
     return p;
 }
