@@ -16,6 +16,7 @@
 #include <QTemporaryFile>
 #include <QTextDocument>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -284,6 +285,29 @@ QString App::newScript(const QString &title)
 }
 
 // "commands" or "clips": the latest first, texts of several lines included.
+QStringList App::shellHistory() const
+{
+    QStringList l;
+    auto lines = [](const QString &file) {
+        QFile f(file);
+        if (!f.open(QIODevice::ReadOnly)) return QList<QByteArray>();
+        if (f.size() > (2 << 20)) f.seek(f.size() - (2 << 20)); // the end of it is enough
+        return f.readAll().split('\n');
+    };
+    const QString home = QDir::homePath(), data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString shell = qEnvironmentVariable("SHELL").section('/', -1);
+    if (shell == "fish") { for (const QByteArray &b : lines(data + "/fish/fish_history")) if (b.startsWith("- cmd: ")) l << QString::fromUtf8(b.mid(7)); }
+    else if (shell == "zsh") {
+        static const QRegularExpression stamp("^: \\d+:\\d+;");
+        const QString own = qEnvironmentVariable("HISTFILE");
+        for (const QByteArray &b : lines(own.isEmpty() ? home + "/.zsh_history" : own)) l << QString::fromUtf8(b).remove(stamp);
+    } else for (const QByteArray &b : lines(home + "/.bash_history")) if (!b.startsWith('#')) l << QString::fromUtf8(b);
+    std::reverse(l.begin(), l.end());
+    l.removeAll({});
+    l.removeDuplicates();
+    return l.mid(0, 5000);
+}
+
 QStringList App::history(const QString &kind) const
 {
     QFile f(QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json");

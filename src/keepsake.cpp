@@ -481,6 +481,11 @@ int TerminalView::fold(const QString &what)
             t.watch = -1;
             return sum;
         }
+        if (what.startsWith("at:")) { // the command in that row of the view
+            const int line = lineOf.value(qsizetype(bar.offset) + what.mid(3).toInt());
+            for (const auto &r : std::as_const(runs)) if (r.first > line) return r.first - line <= 4 ? hide(t, {r}) : 0;
+            return 0;
+        }
         // The one at the top of the view when scrolled back, otherwise the last
         qsizetype pick = runs.size() - 1;
         if (bar.offset + bar.len < bar.total) {

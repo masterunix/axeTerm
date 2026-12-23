@@ -950,7 +950,7 @@ QVariantMap TerminalView::lastRun(bool withOutput) const
 }
 
 // What was typed at the prompt that is just being left. The cells know.
-QString TerminalView::typedCommand() const
+QString TerminalView::typedCommand(bool toCursor) const
 {
     if (m_marks.empty() || m_marks.back().manual) return {};
     GhosttyPointCoordinate from{};
@@ -961,7 +961,9 @@ QString TerminalView::typedCommand() const
     for (uint32_t y = from.y; y <= to && y < uint32_t(m_rows); ++y) {
         QString line;
         bool wrapped = false;
-        for (int x = 0; x < m_cols; ++x) {
+        uint16_t end = uint16_t(m_cols);
+        if (toCursor && y == to) ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &end);
+        for (int x = 0; x < end; ++x) {
             GhosttyPoint pt{};
             pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
             pt.value.coordinate = {uint16_t(x), y};
@@ -984,9 +986,10 @@ QString TerminalView::typedCommand() const
             const char32_t u = cp >= 0x20 ? cp : U' ';
             line += QString::fromUcs4(&u, 1);
         }
-        out += wrapped ? line : line.trimmed() + '\n';
+        if (toCursor) out += wrapped || y == to ? line : line + '\n';
+        else out += wrapped ? line : line.trimmed() + '\n';
     }
-    return out.trimmed();
+    return toCursor ? out : out.trimmed();
 }
 
 QString TerminalView::title() const

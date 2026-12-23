@@ -20,7 +20,7 @@ Item {
     readonly property color base: ownBase.valid ? ownBase : bar.cfg.background
 
     // What the machine is doing goes to the right, what the pane is doing to the left.
-    readonly property var machineItems: ["plugins", "cpu", "load", "memory", "network", "battery", "clock", "host", "user"]
+    readonly property var machineItems: ["plugins", "cpu-graph", "memory-graph", "network-graph", "cpu", "load", "memory", "network", "battery", "clock", "host", "user"]
     property var changed: ({})
     function rate(n) { return n < 1000 ? Math.round(n) + " B" : n < 1e6 ? (n / 1e3).toFixed(0) + " kB" : (n / 1e6).toFixed(1) + " MB" }
     function value(item) {
@@ -53,6 +53,7 @@ Item {
         if (!items) return // still being made
         time = Qt.formatTime(new Date(), items.some(i => /^clock:.*s/.test(i)) ? "HH:mm:ss" : "HH:mm")
         system = App.system()
+        if (items.some(i => i.endsWith("-graph"))) remember()
         if (bar.pane && bar.pane.tmux && items.includes("tmux-status")) bar.pane.tmux.askStatus()
         branch = term && !term.sshHost && items.includes("git") ? App.gitBranch(term.cwd) : ""
         changed = branch || (term && items.includes("changes")) ? !term.sshHost ? App.changes(term.cwd) : {} : {}
@@ -67,6 +68,24 @@ Item {
     Rectangle { anchors.fill: parent; color: Qt.alpha(bar.base, bar.glassy ? 1 : bar.cfg.opts.backgroundOpacity) }
     Rectangle { width: parent.width; height: 1; color: Qt.tint(bar.base, Qt.alpha(bar.ink, 0.5)) }
 
+    property var past: ({})        // of the graphs: the last values, from 0 to 1
+    function remember() {
+        const add = (k, v) => { const l = (bar.past[k] || []).concat([Math.max(0, Math.min(1, v))]); return l.slice(-24) }
+        const most = Math.max(20000, ...(bar.past.rates || []), (system.received || 0) + (system.sent || 0))
+        const rates = (bar.past.rates || []).concat([(system.received || 0) + (system.sent || 0)]).slice(-24)
+        past = { "cpu-graph": add("cpu-graph", (system.cpu || 0) / 100), "memory-graph": add("memory-graph", (system.memory || 0) / 100), rates: rates, "network-graph": rates.map(r => r / most) }
+    }
+    component Graph: Row {
+        required property string modelData
+        readonly property var values: bar.past[modelData] || []
+        visible: modelData.endsWith("-graph") && values.length > 0
+        height: 14; spacing: 1
+        Text { visible: parent.visible; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.slice(0, 3) + " "; color: bar.ink; opacity: bar.ownInk.valid ? 1 : 0.75; font { family: bar.cfg.opts.fontFamily; pixelSize: 12 } }
+        Repeater {
+            model: parent.values.length
+            Rectangle { required property int index; width: 2; height: Math.max(1, 14 * (parent.values[index] || 0)); y: 14 - height; color: bar.ink; opacity: 0.7 }
+        }
+    }
     component Part: Text {
         required property string modelData
         text: bar.value(modelData)
@@ -89,6 +108,7 @@ Item {
         id: machine
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         spacing: 18
-        Repeater { model: bar.items.filter(i => bar.machineItems.includes(i.split(":")[0])); Part {} }
+        Repeater { model: bar.items.filter(i => bar.machineItems.includes(i) && i.endsWith("-graph")); Graph {} }
+        Repeater { model: bar.items.filter(i => bar.machineItems.includes(i.split(":")[0]) && !i.endsWith("-graph")); Part {} }
     }
 }

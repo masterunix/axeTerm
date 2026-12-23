@@ -699,6 +699,8 @@ Rectangle {
                 Toggle { text: "Time and duration of commands"; key: "command-times"; prop: "commandTimes" }
                 Toggle { text: "Colors on tabs: works, waits, done, failed"; key: "tab-status-colors"; prop: "tabStatusColors" }
                 Toggle { text: "Toolbelt at the side"; key: "toolbelt"; prop: "toolbelt" }
+                Toggle { text: "Suggest how earlier commands went on"; key: "suggest-commands"; prop: "suggestCommands" }
+                Toggle { text: "Buttons on commands under the pointer"; key: "command-buttons"; prop: "commandButtons" }
                 Toggle { text: "Command stays at the top while you scroll its output"; key: "sticky-command"; prop: "stickyCommand" }
                 Toggle { text: "Remember commands and copied texts"; key: "save-history"; prop: "saveHistory" }
                 Toggle { text: "Offer saved passwords when one is asked for"; key: "offer-passwords"; prop: "offerPasswords" }

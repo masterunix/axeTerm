@@ -1911,6 +1911,48 @@ for line in sys.stdin:
         m_cfg->unset("alt-side");
 #endif
     }
+    void suggestsAndOffers()
+    {
+        QFile h(m_dir.filePath(".bash_history"));
+        QVERIFY(h.open(QIODevice::WriteOnly));
+        h.write("git push origin main\ngit commit -m x\n#123\nls\n");
+        h.close();
+        QCOMPARE(m_app->shellHistory(), QStringList({"ls", "git commit -m x", "git push origin main"}));
+        set("suggest-commands", true);
+        QSignalSpy sent(term(), &TerminalView::typed);
+        print("\x1b]133;A\x07$ \x1b]133;B\x07git p");
+        QTRY_COMPARE(term()->property("suggestion").toString(), QString("ush origin main"));
+        key(Qt::Key_Right);
+        QCOMPARE(sent.takeLast()[0].toByteArray(), QByteArray("ush origin main"));
+        QCOMPARE(term()->property("suggestion").toString(), QString());
+        print("\r\n\x1b]133;A\x07$ \x1b]133;B\x07git ");
+        QTRY_COMPARE(term()->property("suggestion").toString(), QString("commit -m x")); // the space counts
+        QTest::keyClick(m_win, Qt::Key_X);
+        QCOMPARE(sent.takeLast()[0].toByteArray(), QByteArray("x"));
+        print("\x1b[1D"); // the cursor is in the middle of something
+        QTest::qWait(80);
+        QCOMPARE(term()->property("suggestion").toString(), QString());
+        m_cfg->unset("suggest-commands");
+
+        print("\x1b[2J\x1b[3J\x1b[H\x1b]133;A\x07$ \x1b]133;B\x07" "make\r\n\x1b]133;C\x07one\r\ntwo\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        QCOMPARE(term()->runAt(0)["output"].toString(), QString("one\ntwo"));
+        QVERIFY(term()->runAt(1).isEmpty());
+        moveMouse({500, 300});
+        QCOMPARE(term()->property("commandUnderMouse").toInt(), -1);
+        const QPointF at = term()->mapToScene({200, 14 + 0.5 * term()->cellSize().height()});
+        moveMouse(at.toPoint());
+        QTRY_COMPARE(term()->property("commandUnderMouse").toInt(), 0);
+        QMetaObject::invokeMethod(js("page.current").value<QObject *>(), "commandAction", Q_ARG(QString, "output"), Q_ARG(int, 0));
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("one\ntwo"));
+        QMetaObject::invokeMethod(js("page.current").value<QObject *>(), "commandAction", Q_ARG(QString, "fold"), Q_ARG(int, 0));
+        QTRY_VERIFY(term()->screenText().contains("2 lines"));
+        set("status-bar", true);
+        set("status-bar-items", "cpu-graph network-graph clock");
+        js("status.look()");
+        QTRY_VERIFY(js("status.past['cpu-graph'].length").toInt() > 0);
+        m_cfg->unset("status-bar");
+        m_cfg->unset("status-bar-items");
+    }
     void tabsAreDraggedOut()
     {
         act("new_tab");

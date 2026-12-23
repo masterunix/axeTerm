@@ -222,6 +222,8 @@ const QList<Def> &defs()
         {"clipboard-write", true},
         {"wheel-up-text", QString()},     // typed for each line in full-screen programs without mouse support, such as "k"
         {"wheel-down-text", QString()},
+        {"suggest-commands", false},      // the rest of an earlier command, behind the cursor
+        {"command-buttons", true},        // on the line of a command, under the pointer
         {"cursor-trail", false},          // a jump of the cursor leaves something for the eye to follow
         {"split-navigation-wraps", false},
         {"log-name", QStringLiteral("axeterm-{date}-{time}-{id}")},

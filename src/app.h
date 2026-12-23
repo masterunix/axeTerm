@@ -95,6 +95,7 @@ public:
     Q_INVOKABLE QStringList folders();
     Q_INVOKABLE QString notes() const;
     Q_INVOKABLE QStringList history(const QString &kind) const;
+    Q_INVOKABLE QStringList shellHistory() const; // of bash, zsh and fish on this computer, the latest first
     Q_INVOKABLE void saveHistory(const QString &kind, const QStringList &entries);
     Q_INVOKABLE QStringList pictures(const QString &path) const; // a picture, or those in a folder
     Q_INVOKABLE void setAwake(bool on); // no sleep while this is on

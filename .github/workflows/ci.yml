@@ -3,6 +3,9 @@ on:
   push:
     branches: [master]
   pull_request:
+concurrency: # a newer push makes the older one uninteresting, and free machines are rare
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

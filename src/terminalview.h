@@ -45,6 +45,8 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(bool mouseReporting MEMBER m_mouseReporting NOTIFY flagsChanged)
     Q_PROPERTY(bool copyMode MEMBER m_copyMode NOTIFY flagsChanged)
     Q_PROPERTY(QString stickyCommand READ stickyCommand NOTIFY stickyChanged) // whose output the top of the view is in
+    Q_PROPERTY(QString suggestion MEMBER m_suggestion NOTIFY suggestionChanged) // Right or End types it
+    Q_PROPERTY(int commandUnderMouse MEMBER m_commandRow NOTIFY commandUnderMouseChanged) // its row in view, or -1
     Q_PROPERTY(bool logging READ logging NOTIFY flagsChanged)
     Q_PROPERTY(bool coprocess READ coprocess NOTIFY flagsChanged)
     Q_PROPERTY(bool bare READ bare WRITE setBare NOTIFY flagsChanged) // leaves its background to what is behind
@@ -122,6 +124,8 @@ public:
     Q_INVOKABLE QVariantMap lastRun(bool withOutput = true) const;
     // Every finished command in the scrollback, or those the selection touches: command, output
     Q_INVOKABLE QVariantList runs(bool selected) const;
+    Q_INVOKABLE QVariantMap runAt(int row) const; // the one whose prompt is there in view
+    Q_INVOKABLE QString typedNow() const;         // at the prompt, up to a cursor with nothing behind it
     QString folder() const;
     QString process() const { return m_process; }
     bool logging() const { return m_log.isOpen(); }
@@ -146,6 +150,7 @@ public:
     void setDisplayScale(double s);
     QString preedit() const { return m_preedit; }
     QRectF cursorRect() const;
+    Q_INVOKABLE double rowTop(int row) const { return m_padY / m_dpr + row * cellSize().height(); }
     bool running() const { return m_commandRunning; }
 
     Q_INVOKABLE void copy();
@@ -265,6 +270,8 @@ signals:
     void pageWanted(const QString &url);
     void passwordDoubtful(const QString &name);
     void secretWanted();
+    void suggestionChanged();
+    void commandUnderMouseChanged();
     void commandDoubtful(const QString &command); // nothing was sent yet
     void stickyChanged();
     void contextMenuRequested(double x, double y);
@@ -345,7 +352,7 @@ private:
     void copyModeKey(QKeyEvent *e);
     bool lastOutput(GhosttySelection &s) const;
     bool outputOf(const Mark &m, GhosttySelection &s) const;
-    QString typedCommand() const;
+    QString typedCommand(bool toCursor = false) const;
     void changeAgent(const Agent &to);
     void watchAgent();
     void showReports();
@@ -485,6 +492,9 @@ private:
     } m_look;
     QHash<int, QString> m_rowTimes;
     Qt::MouseButtons m_pressed;
+    QString m_suggestion;
+    int m_commandRow = -1, m_hoverRow = -1;
+    void lookForCommand(QPointF pos);
     bool m_rightAlt = false;         // the one held down
     double m_wheel = 0;
     QString m_link, m_preedit;

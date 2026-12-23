@@ -152,6 +152,11 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
     if (e->key() == Qt::Key_Control && !m_lastMouse.isNull()) // ctrl reveals links
         updateLink(m_lastMouse, action == GHOSTTY_KEY_ACTION_RELEASE ? Qt::KeyboardModifiers() : Qt::ControlModifier);
 
+    if (action != GHOSTTY_KEY_ACTION_RELEASE && !modifier && !m_suggestion.isEmpty()) {
+        const QString rest = std::exchange(m_suggestion, {});
+        emit suggestionChanged();
+        if ((e->key() == Qt::Key_Right || e->key() == Qt::Key_End) && !(e->modifiers() & ~Qt::KeypadModifier)) { if (writeUser(rest.toUtf8())) emit typed(rest.toUtf8()); return; }
+    }
     const char32_t base = baseChar(e);
     GhosttyMods mods = toMods(e->modifiers());
     if (e->key() == Qt::Key_Alt || e->key() == Qt::Key_AltGr) m_rightAlt = action != GHOSTTY_KEY_ACTION_RELEASE && isRightAlt(e);
@@ -497,6 +502,7 @@ void TerminalView::openLink(const QString &link)
 
 void TerminalView::hoverMoveEvent(QHoverEvent *e)
 {
+    if (const int row = cellAt(e->position(), false).y(); row != m_hoverRow) { m_hoverRow = row; lookForCommand(e->position()); }
     if (e->position() == m_lastMouse) return;
     m_lastMouse = e->position();
     updateLink(e->position(), e->modifiers());
@@ -509,6 +515,8 @@ void TerminalView::hoverMoveEvent(QHoverEvent *e)
 
 void TerminalView::hoverLeaveEvent(QHoverEvent *)
 {
+    m_hoverRow = -1;
+    lookForCommand({-1, -1});
     m_lastMouse = {};
     updateLink({-1, -1}, {});
 }
@@ -847,6 +855,52 @@ bool TerminalView::lastOutput(GhosttySelection &out) const
     for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it)
         if (!it->manual && skip-- <= 0) return outputOf(*it, out);
     return false;
+}
+
+QString TerminalView::typedNow() const
+{
+    if (m_commandRunning || m_marks.empty() || !busyProcess().isEmpty()) return {};
+    uint16_t x = 0, y = 0;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+    for (int i = x; i < m_cols; ++i) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+        pt.value.coordinate = {uint16_t(i), y};
+        GhosttyGridRef r{};
+        GhosttyCell c = 0;
+        uint32_t cp = 0;
+        if (ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_cell(&r, &c) == GHOSTTY_SUCCESS) ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+        if (cp > 0x20) return {}; // in the middle of it, or the shell suggests something itself
+    }
+    return typedCommand(true);
+}
+
+QVariantMap TerminalView::runAt(int row) const
+{
+    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
+        GhosttyPointCoordinate at{};
+        if (it->manual || it->command.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_VIEWPORT, &at) != GHOSTTY_SUCCESS) continue;
+        // Prompts of several lines: the command is somewhere below.
+        if (row < int(at.y) || row > int(at.y) + 3) continue;
+        if (row != int(at.y) && !rowText(row).contains(it->command.section('\n', 0, 0).left(m_cols / 2))) continue;
+        GhosttySelection s{};
+        GhosttyPointCoordinate a{}, b{};
+        const bool own = outputOf(*it, s) && ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a) == GHOSTTY_SUCCESS
+            && (it == m_marks.rbegin() || std::none_of(m_marks.rbegin(), it, [&](const Mark &m) { return !m.manual && ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &b) == GHOSTTY_SUCCESS && b.y <= a.y; }));
+        return {{"command", it->command}, {"output", own ? selectionText(&s) : QString()}, {"exit_code", it->exit}, {"nth", int(std::distance(it, m_marks.rend()))}};
+    }
+    return {};
+}
+
+void TerminalView::lookForCommand(QPointF pos)
+{
+    int row = -1;
+    if (pos.x() >= 0 && config()->value("command-buttons").toBool() && !m_selecting) {
+        const QPoint c = cellAt(pos, false);
+        if (c.y() >= 0 && c.y() < m_rows && !runAt(c.y()).isEmpty()) row = c.y();
+    }
+    if (row != m_commandRow) { m_commandRow = row; emit commandUnderMouseChanged(); }
 }
 
 QVariantList TerminalView::runs(bool selected) const

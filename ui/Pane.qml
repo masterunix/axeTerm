@@ -194,6 +194,59 @@ FocusScope {
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: term.showSticky() }
     }
 
+    Text { // how an earlier command went on
+        visible: term.suggestion !== "" && term.activeFocus
+        property rect at // of the cursor, when it was looked up
+        id: ghost
+        x: at.x * term.zx; y: term.y + at.y * term.pixelZoom
+        width: Math.max(0, parent.width - x - 6); height: at.height * term.pixelZoom
+        text: term.suggestion; textFormat: Text.PlainText; elide: Text.ElideRight
+        verticalAlignment: Text.AlignVCenter
+        color: pane.cfg.foreground; opacity: 0.4
+        font { family: pane.cfg.opts.fontFamily; pixelSize: Math.max(6, pane.cfg.fontPixels * (term.fontSize / Math.max(1, pane.cfg.opts.fontSize))); letterSpacing: term.cellSize.width * term.zx - suggestionWidth.advanceWidth / 10 }
+    }
+    TextMetrics { id: suggestionWidth; text: "0000000000"; font { family: pane.cfg.opts.fontFamily; pixelSize: Math.max(6, pane.cfg.fontPixels * (term.fontSize / Math.max(1, pane.cfg.opts.fontSize))) } }
+    property var suggest: null     // the window knows what was run: typed text -> the whole command
+    Connections {
+        target: pane.cfg.opts.suggestCommands && term.activeFocus && pane.suggest ? term : null
+        function onPainted() { suggesting.restart() }
+    }
+    Timer {
+        id: suggesting
+        interval: 25
+        onTriggered: {
+            const typed = term.typedNow(), all = typed.trim().length > 1 && !typed.includes("\n") ? pane.suggest(typed) : ""
+            const rest = all ? all.slice(typed.length) : ""
+            ghost.at = term.cursorRect
+            if (rest !== term.suggestion) { term.suggestion = rest; term.painted() }
+        }
+    }
+    Row { // what can be done with a command
+        id: buttons
+        property int row: -1
+        readonly property int under: term.commandUnderMouse
+        onUnderChanged: { if (under >= 0) { row = under; leaving.stop() } else leaving.restart() }
+        Timer { id: leaving; interval: 160; onTriggered: if (!onButtons.hovered) buttons.row = -1 }
+        HoverHandler { id: onButtons; onHoveredChanged: if (!hovered) leaving.restart() }
+        Connections { target: term; function onScrollChanged() { buttons.row = -1 } }
+        visible: row >= 0
+        anchors { right: parent.right; rightMargin: 16 }
+        y: term.y + (term.rowTop(row) + term.cellSize.height / 2) * term.pixelZoom - height / 2
+        spacing: 2
+        Repeater {
+            model: [["copy", "Copy the command"], ["output", "Copy its output"], ["fold", "Fold its output"], ["again", "Type it again"]]
+            Rectangle {
+                id: one
+                required property var modelData
+                width: words.implicitWidth + 12; height: Math.max(16, words.implicitHeight + 4)
+                color: press.containsMouse ? pane.cfg.foreground : pane.cfg.background
+                border { width: 1; color: Qt.alpha(pane.cfg.foreground, 0.4) }
+                Text { id: words; anchors.centerIn: parent; text: one.modelData[0]; color: press.containsMouse ? pane.cfg.background : pane.cfg.foreground; font { family: pane.cfg.opts.fontFamily; pixelSize: 11 } }
+                MouseArea { id: press; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { const r = buttons.row; buttons.row = -1; pane.commandAction(one.modelData[0], r); term.forceActiveFocus() } }
+            }
+        }
+    }
+    signal commandAction(string what, int row)
     Item { // scrollbar
         id: bar
         readonly property bool scrolled: term.scrollPosition + term.scrollSize < 0.9999

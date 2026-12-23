@@ -176,6 +176,7 @@ Window {
     readonly property alias finished: picture
     property var clips: []         // copied here, the latest first; only in memory
     property var commands: []      // run here, likewise
+    property var earlier: null     // what the shell remembers, once somebody wants suggestions
     // Everything found in any pane of any tab
     function searchAll() {
         palette.choose("Find in every tab", [], q => {
@@ -282,6 +283,19 @@ Window {
         pane.unwire = () => { for (const [signal, f] of held) signal.disconnect(f); pane.unwire = null }
         on(t.captured, line => win.caught = [{ text: line, pane: pane }].concat(win.caught).slice(0, 500))
         on(t.secretWanted, () => { if (p === win.page && pane === p.current && !palette.open && App.passwords().length) win.perform("password") })
+        pane.suggest = typed => {
+            if (t.sshHost) return ""
+            if (!earlier) earlier = App.shellHistory()
+            return commands.find(c => c.length > typed.length && c.startsWith(typed)) || earlier.find(c => c.length > typed.length && c.startsWith(typed)) || ""
+        }
+        on(pane.commandAction, (what, row) => {
+            const r = t.runAt(row)
+            if (!r.command) return
+            if (what === "copy") { App.copyText(r.command); say("Copied " + r.command) }
+            else if (what === "output") { if (r.output) App.copyText(r.output); say(r.output ? "Copied the output" : "It printed nothing") }
+            else if (what === "fold") { const n = t.fold("at:" + row); say(n ? "Folded " + n + " lines. A click on what is left opens them" : "Nothing to fold here") }
+            else if (what === "again") { if (t.busyProcess() || t.running) say("Something is running"); else { t.scrollToEdge(false); t.pasteText(r.command, true) } }
+        })
         on(t.commandDoubtful, c => dialog.show("Really run this?", c, "Run it", () => t.sendBytes("\r"), true))
         on(t.pageWanted, url => p.openUrl(url))
         on(t.passwordDoubtful, name => ask("Type the password " + name + " here?", "Nothing here seems to ask for one, so it may show on the screen.", "Type it", () => t.typePassword(name, true)))

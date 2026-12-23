@@ -91,7 +91,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `tab-title` | `title` | `title` `folder` `process` |
 | `tab-numbers` `tab-activity` | `true` | Numbers; the spinner and the dot for new output |
 | `tab-new-position` `tab-close-focus` | `end` `right` | New tabs at the `end` or after the `current` one; which neighbor follows a closed tab |
-| `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git changes agent process tmux tmux-status size plugins cpu load memory network battery clock host user`; `clock:ddd_HH:mm:ss` for a format of your own; other words are shown as they are |
+| `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git changes agent process tmux tmux-status size plugins cpu cpu-graph load memory memory-graph network network-graph battery clock host user`; `clock:ddd_HH:mm:ss` for a format of your own; other words are shown as they are |
 | `status-bar-panes` | `false` | One below each pane instead |
 | `badge` `badge-opacity` `badge-size` | | Large faint text in the corner: `{title} {folder} {path} {process} {host} {user} {size}` |
 | `window-title` | the tab's | The same placeholders |
@@ -164,6 +164,8 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `middle-click` | `selection` | `clipboard` `ignore` |
 | `cursor-click-to-move` | `true` | A click in the command line moves the cursor there (needs shell integration) |
 | `wheel-up-text` `wheel-down-text` | | Typed for each line of the wheel in full-screen programs that do not use the mouse, such as `k` and `j` |
+| `suggest-commands` | `false` | Shows behind the cursor how an earlier command went on; Right or End takes it. From this window and the history of your shell, nothing leaves the computer |
+| `command-buttons` | `true` | On a command under the pointer: copy it, copy or fold its output, type it again |
 | `cursor-trail` | `false` | A jump of the cursor leaves a trail for a moment |
 | `split-navigation-wraps` | `false` | Going left from the leftmost pane leads to the rightmost |
 | `mouse-reporting` `mouse-hide-while-typing` `wheel-zoom` | `true` | |
