@@ -17,6 +17,13 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+// Qt swaps the two on a Mac: there its Control is the command key.
+#ifdef Q_OS_MACOS
+static constexpr auto kCtrl = Qt::MetaModifier;
+#else
+static constexpr auto kCtrl = Qt::ControlModifier;
+#endif
+
 class TestTerminal : public QObject {
     Q_OBJECT
     QTemporaryDir m_dir;
@@ -205,7 +212,11 @@ private slots:
         QTRY_VERIFY(t->screenText().contains("readable text"));
         auto *a = QAccessible::queryAccessibleInterface(t);
         QVERIFY(a && a->isValid());
+        #ifdef Q_OS_MACOS
+        QCOMPARE(a->role(), QAccessible::EditableText);
+#else
         QCOMPARE(a->role(), QAccessible::Terminal);
+#endif
         QVERIFY(a->textInterface());
         QTRY_VERIFY(a->textInterface()->text(0, a->textInterface()->characterCount()).contains("readable text"));
         t->selectAll();
@@ -465,7 +476,8 @@ private slots:
     {
         QTest::addColumn<QString>("shell");
         for (const char *s : {"bash", "zsh", "fish"})
-            if (!QStandardPaths::findExecutable(s).isEmpty()) QTest::newRow(s) << QStandardPaths::findExecutable(s);
+            // Apple's own bash ignores the setting that loads the integration.
+            if (const QString p = QStandardPaths::findExecutable(s); !p.isEmpty() && (p != "/bin/bash" || QSysInfo::kernelType() != "darwin")) QTest::newRow(s) << QStandardPaths::findExecutable(s);
     }
     void shellIntegration()
     {
@@ -576,7 +588,7 @@ private slots:
             QVERIFY(g.open(QIODevice::ReadOnly));
             QVERIFY(g.readAll().contains("# bloom = 0.9"));
             QCOMPARE(c.value("bloom").toDouble(), 0.7);
-            QKeyEvent k(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+            QKeyEvent k(QEvent::KeyPress, Qt::Key_S, kCtrl | Qt::ShiftModifier);
             QCOMPARE(c.actionFor(&k), QString("split_right"));
         }
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
@@ -653,7 +665,7 @@ private slots:
         QCOMPARE(c.entries("profile").at(0).toMap()["value"].toString(), QString("ssh box"));
         QList<QKeyCombination> typed;
         bool pending = false;
-        QKeyEvent b(QEvent::KeyPress, Qt::Key_B, Qt::ControlModifier), n(QEvent::KeyPress, Qt::Key_C, Qt::NoModifier), x(QEvent::KeyPress, Qt::Key_X, Qt::NoModifier);
+        QKeyEvent b(QEvent::KeyPress, Qt::Key_B, kCtrl), n(QEvent::KeyPress, Qt::Key_C, Qt::NoModifier), x(QEvent::KeyPress, Qt::Key_X, Qt::NoModifier);
         QVERIFY(c.sequenceFor(typed, &b, &pending).isEmpty() && pending);
         QCOMPARE(c.sequenceFor(typed, &n, &pending), QString("new_tab"));
         QVERIFY(c.sequenceFor(typed, &b, &pending).isEmpty() && pending);

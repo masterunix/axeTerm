@@ -75,7 +75,7 @@ Item {
         active: fx.on
         sourceComponent: Item {
             id: root
-            function remember() { trailSource.scheduleUpdate() }
+            function remember() { if (trail) trail.scheduleUpdate() }
 
             ShaderEffectSource {
                 id: raw
@@ -111,7 +111,7 @@ Item {
                 height: Math.round(root.height * 0.5)
                 blending: false
                 property var source: raw
-                property var previous: trailSource
+                property var previous: root.trail
                 property real burnInTime: 1 / fx.fadeSeconds
                 property real burnInLastUpdate: fx.lastUpdate
                 property real prevLastUpdate: fx.prevLastUpdate
@@ -122,14 +122,27 @@ Item {
                 vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"
                 fragmentShader: "qrc:/axeterm/shaders/persist.frag.qsb"
             }
-            ShaderEffectSource {
-                id: trailSource
-                sourceItem: persist
-                recursive: true
-                live: false
-                hideSource: true
-                visible: false
-                smooth: true
+            // The afterglow reads its own last picture. Qt (6.12.1) frees the texture of such a
+            // recursive layer too early when its size changes: the frame being drawn still uses
+            // it, and the write lands in freed memory. So a layer keeps the size it was made
+            // with, and another size gets a new layer. Steps of 64 keep that rare.
+            readonly property size trailSize: Qt.size(Math.max(1, Math.ceil(width * 0.5 * fx.ratio / 64)) * 64,
+                                                      Math.max(1, Math.ceil(height * 0.5 * fx.ratio / 64)) * 64)
+            property Item trail: null
+            Repeater {
+                model: [root.trailSize]
+                ShaderEffectSource {
+                    required property size modelData
+                    textureSize: modelData
+                    sourceItem: persist
+                    recursive: true
+                    live: false
+                    hideSource: true
+                    visible: false
+                    smooth: true
+                }
+                onItemAdded: (index, item) => root.trail = item
+                onItemRemoved: (index, item) => { if (root.trail === item) root.trail = null }
             }
 
             Image { id: noiseImage; source: "qrc:/axeterm/noise.png"; width: 512; height: 512; visible: false }
@@ -150,7 +163,7 @@ Item {
                 readonly property real fontScale: fx.cfg.fontPixels / 24 // the original's idea of 100 %
                 property var source: raw
                 property var glow: glowSource
-                property var trail: trailSource
+                property var trail: root.trail
                 property var noiseSource: noiseTexture
                 property real time: fx.time
                 property real bloom: fx.o.bloom * 2.5

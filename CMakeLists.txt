@@ -132,9 +132,24 @@ if(AXETERM_TESTS)
         target_link_libraries(test_${name} PRIVATE axetermcore Qt6::Test)
         target_compile_definitions(test_${name} PRIVATE AXECTL="$<TARGET_FILE:axectl>" AXEMCP="$<TARGET_FILE:axeterm-mcp>")
         add_dependencies(test_${name} axectl axeterm-mcp)
-        add_test(NAME ${name} COMMAND test_${name})
-        # The null backend runs the full scene graph without needing a GPU.
-        set_tests_properties(${name} PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QSG_RHI_BACKEND=null;QT_FORCE_STDERR_LOGGING=1")
+        foreach(part 0 1 2)
+            add_test(NAME ${name}-${part} COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/part.sh $<TARGET_FILE:test_${name}> ${part} 3)
+            # The null backend runs the full scene graph without needing a GPU.
+            set_tests_properties(${name}-${part} PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QSG_RHI_BACKEND=null;QT_FORCE_STDERR_LOGGING=1")
+        endforeach()
     endforeach()
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # What only goes wrong when something is really drawn. Mesa draws without a GPU as well.
+        set(draw ${CMAKE_CURRENT_SOURCE_DIR}/tests/draw.sh $<TARGET_FILE:test_ui>)
+        add_test(NAME drawing COMMAND ${draw} controlsLeaveNoAfterglow linkColorOnScreen afterglowSurvivesResizing)
+        # The same resizing with an allocator that notices writes to freed memory.
+        add_library(guard SHARED tests/guard.c)
+        target_link_libraries(guard PRIVATE ${CMAKE_DL_LIBS})
+        add_test(NAME memory COMMAND ${draw} afterglowSurvivesResizing)
+        add_test(NAME memory-selftest COMMAND ${draw} afterglowSurvivesResizing)
+        set_tests_properties(drawing memory memory-selftest PROPERTIES SKIP_RETURN_CODE 77)
+        set_tests_properties(memory PROPERTIES ENVIRONMENT "GUARD=$<TARGET_FILE:guard>")
+        set_tests_properties(memory-selftest PROPERTIES WILL_FAIL TRUE ENVIRONMENT "GUARD=$<TARGET_FILE:guard>;GUARD_SELFTEST=1")
+    endif()
 endif()

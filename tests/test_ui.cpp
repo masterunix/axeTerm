@@ -17,6 +17,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+// Qt swaps the two on a Mac: there its Control is the command key.
+#ifdef Q_OS_MACOS
+static constexpr auto kCtrl = Qt::MetaModifier;
+#else
+static constexpr auto kCtrl = Qt::ControlModifier;
+#endif
 static QStringList g_warnings;
 static QtMessageHandler g_previous;
 
@@ -452,6 +458,49 @@ for line in sys.stdin:
         for (int i = 0; i < tabs(); ++i) QVERIFY(js(QString("tabModel.get(%1).page.tmuxWindow").arg(i)).toString().isEmpty());
         QTest::qWait(50);
     }
+    // How long until a typed key is drawn while an agent redraws all the time.
+    void typingStaysQuick_data()
+    {
+        QTest::addColumn<QString>("load");
+        QTest::newRow("quiet") << "0 30 1";
+        QTest::newRow("30 frames a second") << "30 30 1";
+        QTest::newRow("60, in pieces") << "60 30 3";
+        QTest::newRow("as fast as it can") << "100000 30 1";
+        QTest::newRow("as fast as it can, in pieces") << "100000 40 6";
+        QTest::newRow("long session, no full screen") << "30 20 1 100000 2000 scroll";
+        QTest::newRow("after a long session") << "30 30 1 100000 2000";
+    }
+    void typingStaysQuick()
+    {
+        QFETCH(QString, load);
+        if (qEnvironmentVariableIsSet("PROBE_LOOK")) act("look:" + qEnvironmentVariable("PROBE_LOOK"));
+        if (qEnvironmentVariableIsSet("PROBE_SIZE")) m_win->resize(1536, 864);
+        js(QString("newTab('', 'python3 %1/busy-agent.py %2')").arg(QFINDTESTDATA("busy-agent.py").section('/', 0, -2), load));
+        TerminalView *t = term();
+        QTRY_VERIFY_WITH_TIMEOUT(t->visibleRows().value(0).startsWith("keys=0."), 20000);
+        QTest::qWait(300);
+        QList<double> took;
+        double longest = 0;
+        int seen = 0;
+        QElapsedTimer clock, beat;
+        auto drawn = QObject::connect(t, &TerminalView::painted, this, [&] {
+            const QString first = t->visibleRows().value(0);
+            seen = qMax(seen, first.section('=', 1).section('.', 0, 0).toInt());
+        }, Qt::DirectConnection);
+        beat.start();
+        for (int i = 1; i <= 40; ++i) {
+            clock.start();
+            QTest::keyClick(m_win, Qt::Key_A);
+            while (seen < i && clock.elapsed() < 3000) { QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 5); }
+            took << clock.nsecsElapsed() / 1e6;
+            QTest::qWait(12);
+        }
+        QObject::disconnect(drawn);
+        std::sort(took.begin(), took.end());
+        longest = took.last();
+        qInfo().noquote() << QString("typical %1 ms, slow one %2 ms, worst %3 ms").arg(took[20], 0, 'f', 1).arg(took[37], 0, 'f', 1).arg(longest, 0, 'f', 1);
+        QVERIFY2(took[20] < 80 && longest < 400, "typing lags");
+    }
     void askingTheAi()
     {
         const QString fake = script("fake-ai", "#!/bin/sh\ncat > " + m_dir.filePath("asked").toUtf8() + "\nprintf 'Try this:\\n```sh\\necho hello\\n```\\nThat greets.'\n");
@@ -623,6 +672,43 @@ for line in sys.stdin:
             const double now = light();
             QVERIFY2(now < dark + 15, qPrintable(QString("%1 after %2").arg(now).arg(dark)));
         }
+        act("look:neon-cyan");
+    }
+    // Qt freed the afterglow's texture while the frame still used it whenever the
+    // window changed its size or scale: crashes seconds after the start. The
+    // "memory" test runs this with an allocator that notices.
+    void afterglowSurvivesResizing()
+    {
+        const auto api = m_win->rendererInterface()->graphicsApi();
+        if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        act("look:ibm-3278");
+        for (const char *k : {"noise", "flicker", "jitter", "glow-line", "bloom", "ambient"}) set(k, 0);
+        set("bloom", 0.5);
+        set("persistence", 1);
+        for (int i = 0; i < 12; ++i) {
+            m_win->resize(420 + (i * 137) % 340, 300 + (i * 91) % 280);
+            type("x");
+            QTest::qWait(60);
+        }
+        m_win->resize(760, 500);
+        QTest::qWait(700);
+        auto light = [&] {
+            const QImage f = m_win->grabWindow();
+            double sum = 0;
+            for (int y = f.height() / 2; y < f.height() * 3 / 4; ++y) for (int x = f.width() / 4; x < f.width() / 2; ++x) sum += qGray(f.pixel(x, y));
+            return sum / (f.height() / 4.0) / (f.width() / 4.0);
+        };
+        auto print = [&](const QByteArray &s) { QMetaObject::invokeMethod(term(), "printForTest", Q_ARG(QByteArray, s)); };
+        const double dark = light();
+        print("\x1b[H\x1b[7m" + QByteArray(6000, ' ') + "\x1b[0m");
+        QTest::qWait(150);
+        const double bright = light();
+        QVERIFY2(bright > dark + 50, qPrintable(QString("%1 after %2").arg(bright).arg(dark)));
+        print("\x1b[2J\x1b[H");
+        QTest::qWait(150);
+        const double glow = light(); // still fading
+        QVERIFY2(glow > dark + 8 && glow < bright, qPrintable(QString("%1 between %2 and %3").arg(glow).arg(dark).arg(bright)));
+        QTRY_VERIFY_WITH_TIMEOUT(light() < dark + 4, 5000); // and gone
         act("look:neon-cyan");
     }
     void typingAfterClickingTabs()
@@ -828,21 +914,21 @@ for line in sys.stdin:
         f.write("keybind = ctrl+b>c=new_tab\nkeybind = ctrl+c=performable:copy\n");
         f.close();
         m_cfg->reload();
-        key(Qt::Key_B, Qt::ControlModifier);
+        key(Qt::Key_B, kCtrl);
         key(Qt::Key_C);
         QCOMPARE(tabs(), 2);
-        key(Qt::Key_B, Qt::ControlModifier);
+        key(Qt::Key_B, kCtrl);
         key(Qt::Key_X); // leads nowhere, and is not typed either
         type("copied");
         QTRY_VERIFY(term()->screenText().contains("copied"));
         QVERIFY(!term()->screenText().contains("x"));
         act("select_all");
-        key(Qt::Key_C, Qt::ControlModifier);
+        key(Qt::Key_C, kCtrl);
         QVERIFY(QGuiApplication::clipboard()->text().contains("copied"));
         QCOMPARE(tabs(), 2);
         TerminalView *t = term();
         QSignalSpy sent(t, &TerminalView::typed);
-        key(Qt::Key_C, Qt::ControlModifier); // nothing selected now: goes to the program
+        key(Qt::Key_C, kCtrl); // nothing selected now: goes to the program
         QCOMPARE(sent.size(), 1);
         QCOMPARE(sent[0][0].toByteArray(), QByteArray("\x03"));
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
