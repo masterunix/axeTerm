@@ -324,7 +324,8 @@ void App::toggleDropDown()
         auto *l = L::get(w);
         l->setLayer(L::LayerTop);
         l->setScope("axeterm");
-        l->setKeyboardInteractivity(L::KeyboardInteractivityOnDemand);
+        // sway gives the keyboard to one like this only after a click, unless it insists. Hyprland does right away.
+        l->setKeyboardInteractivity(qEnvironmentVariableIsSet("SWAYSOCK") ? L::KeyboardInteractivityExclusive : L::KeyboardInteractivityOnDemand);
         l->setExclusiveZone(0);
         L::Anchors a = across ? L::Anchors(L::AnchorLeft | L::AnchorRight) : L::Anchors(L::AnchorTop | L::AnchorBottom);
         a |= edge == "top" ? L::AnchorTop : edge == "bottom" ? L::AnchorBottom : edge == "left" ? L::AnchorLeft : L::AnchorRight;

@@ -97,6 +97,11 @@ Item {
         readonly property real tabWidth: Math.max(60, Math.min(230, (width - pins * pinWidth) / Math.max(1, strip.tabs.count - pins)))
         displaced: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
         move: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
+        // Tabs on their way go where it was right to go when they left. If the size changes meanwhile, as when another
+        // window appears beside this one, they end up in the wrong place: so once more when they have arrived.
+        onTabWidthChanged: settle.restart()
+        onHeightChanged: settle.restart()
+        Timer { id: settle; interval: 170; onTriggered: { list.spacing = 0.01; list.spacing = 0 } } // changing it lays everything out again
 
         delegate: Item {
             id: tab

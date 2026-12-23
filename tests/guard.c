@@ -77,11 +77,18 @@ static void report(Block *b, const char *what, size_t at)
     busy = 0;
 }
 
-static void check(Block *b)
+static size_t touched(const Block *b) // where, or beyond its end
 {
     const unsigned char *p = (const unsigned char *)(b + 1);
-    for (size_t i = 0; i < b->size + Zone; ++i)
-        if (p[i] != Freed) { report(b, "written after it was freed", i); return; }
+    size_t i = 0;
+    while (i < b->size + Zone && p[i] == Freed) ++i;
+    return i;
+}
+
+static void check(Block *b)
+{
+    const size_t i = touched(b);
+    if (i < b->size + Zone) report(b, "written after it was freed", i);
 }
 
 static inline __attribute__((always_inline)) void *make(size_t align, size_t size)
@@ -165,8 +172,14 @@ static void *look(void *unused)
     for (;;) {
         usleep(300 * 1000);
         pthread_mutex_lock(&lock);
-        for (Block *b = head; b; b = b->next) if (b->size <= 262144) check(b);
+        Block bad;
+        size_t where = 0;
+        int any = 0;
+        for (Block *b = head; b && !any; b = b->next)
+            if (b->size <= 262144 && (where = touched(b)) < b->size + Zone) { bad = *b; any = 1; }
         pthread_mutex_unlock(&lock);
+        // Names of functions need the loader, and whoever loads something may be waiting for our lock.
+        if (any) report(&bad, "written after it was freed", where);
         if (found) _exit(99);
     }
     return 0;

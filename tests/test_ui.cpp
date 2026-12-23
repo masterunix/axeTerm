@@ -2396,6 +2396,39 @@ for line in sys.stdin:
         const QString a = term()->saveRecording(), b = term()->saveRecording();
         QVERIFY(a != b && QFileInfo(a).size() > 0 && QFileInfo(b).size() > 0);
     }
+    void tabsFindTheirPlaces()
+    {
+        // The window shrinks while tabs are on their way, as a tiling desktop does when one is dragged out
+        const QSize size = m_win->size();
+        m_win->resize(1280, 700);
+        for (int i = 0; i < 4; ++i) act("new_tab");
+        QTest::qWait(250);
+        auto placed = [&] {
+            double x = 0;
+            for (int i = 0; i < tabs(); ++i) {
+                auto *t = js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>();
+                if (!t || std::abs(t->x() - x) > 1) return false;
+                x += t->width();
+            }
+            return true;
+        };
+        QTRY_VERIFY(placed());
+        js("pagesToNewWindow([tabModel.get(0).page])");
+        QTest::qWait(40);
+        m_win->resize(640, 700);
+        QTest::qWait(400);
+        QCOMPARE(tabs(), 4);
+        QTRY_VERIFY(placed());
+        act("move_tab:1");
+        QTest::qWait(30);
+        m_win->resize(900, 700);
+        QTest::qWait(400);
+        QTRY_VERIFY(placed());
+        auto *other = m_app->windows().last().value<QQuickWindow *>();
+        other->setProperty("closing", true);
+        other->close();
+        m_win->resize(size);
+    }
     void tabsAreDraggedOut()
     {
         act("new_tab");

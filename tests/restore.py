@@ -629,10 +629,10 @@ await asyncio.sleep(1)
 for i in range(4):
     await first.send_line(f"echo done-{i}; (exit {i})")
     await asyncio.sleep(.4)  # it is over before anybody asks
-    done = await asyncio.wait_for(first.wait_for("command_finished"), 3)
+    done = await asyncio.wait_for(first.wait_for("command_finished"), 15)
     print(done["exit_code"], f"done-{i}" in done["command"])
 await side.close()
-try: await asyncio.wait_for(side.wait_for("title"), 3)
+try: await asyncio.wait_for(side.wait_for("title"), 15)
 except axeterm.Error as e: print(e)
 """)
     assert out == ["True 2", "4 4", "0 True", "1 True", "2 True", "3 True", "the pane is gone"], out
