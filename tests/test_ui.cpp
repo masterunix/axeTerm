@@ -2334,6 +2334,20 @@ for line in sys.stdin:
         QVERIFY2(seen >= 6, qPrintable(QString::number(seen)));
         js("menu.visible = false; palette.hide(); dialog.finish(false)");
     }
+    void clocksAreSetBack()
+    {
+        set("persistence", 0.05); // shorter than a blink of the cursor
+        js("effects.poke()");
+        const double was = js("effects.lastUpdate").toDouble();
+        QVERIFY(was > 0);
+        js("effects.epoch += 3600 * 1000"); // an hour ago, all at once
+        js("effects.poke()");
+        QTest::qWait(60);
+        js("effects.poke()");
+        QVERIFY(js("effects.lastUpdate").toDouble() > was);
+        QTRY_COMPARE_WITH_TIMEOUT(js("effects.fading").toBool(), false, 4000); // and it comes to rest
+        m_cfg->unset("persistence");
+    }
     void overviewOutlivesItsTab()
     {
         act("new_tab");

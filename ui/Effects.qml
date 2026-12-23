@@ -41,7 +41,13 @@ Item {
 
     // Real time, also across pauses: what faded while nothing was drawn is gone.
     property real epoch: Date.now()
-    function now() { return 1 + (Date.now() - epoch) / 1000 }
+    // But never backwards: a clock that is set back would stop the afterglow until it has caught up.
+    function now() {
+        const t = 1 + (Date.now() - epoch) / 1000
+        if (t >= lastUpdate) return t
+        epoch -= (lastUpdate - t) * 1000
+        return lastUpdate
+    }
 
     // Called for every repaint, a moved cursor included, or its trail has gaps.
     function poke() {

@@ -323,7 +323,7 @@ selected and otherwise leaves the key to the program. `key-remap = super=ctrl, c
 | `toggle_fullscreen` | F11 | ⌃⌘F |
 
 Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `toggle_effects`, `look:plasma`, `set:tab-position=left`, `reset`, `open_config`, `screenshot:/path.png`,
-`split_left`, `split_up`, `duplicate_tab`, `close_other_tabs`, `close_tabs_after`, `pick_tab_color`, `tab_color:#rrggbb`, `set_tab_title:name`,
+`split_left`, `split_up`, `duplicate_tab`, `close_other_tabs`, `close_tabs_after`, `pick_tab_color`, `pick_text_color`, `pick_screen_color`, `tab_color:#rrggbb`, `clear_history` (commands and copied texts, also on the disk), `paste_selection`, `reload_config`, `quit`, `set_tab_title:name`,
 `search_selection`, `paste_escaped`, `copy_title`, `copy_path`, `open_folder`, `save_output`, `toggle_logging`, `alert_when_done`,
 `toggle_read_only`, `toggle_mouse_reporting`, `toggle_status_bar`, `toggle_tab_bar`, `toggle_decoration`, `toggle_opacity`,
 `open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
