@@ -2334,6 +2334,25 @@ for line in sys.stdin:
         QVERIFY2(seen >= 6, qPrintable(QString::number(seen)));
         js("menu.visible = false; palette.hide(); dialog.finish(false)");
     }
+    void overviewOutlivesItsTab()
+    {
+        act("new_tab");
+        act("new_tab");
+        act("tab_overview");
+        js("overview.at = -1; overview.target = null"); // the chosen one went while another came
+        js("shut(tabModel.get(0).page)");
+        QTRY_COMPARE(tabs(), 2);
+        QCOMPARE(js("overview.open && overview.at").toInt(), 0);
+        key(Qt::Key_Return); // cleanup() looks for errors
+        QCOMPARE(current(), 0);
+        QVERIFY(term()->hasActiveFocus());
+        act("bury_tab");
+        act("tab_overview");
+        js("shut(page)"); // the last one, and the hidden one takes its place
+        QTRY_COMPARE(js("buried.length").toInt(), 0);
+        QCOMPARE(tabs(), 1);
+        js("overview.hide()");
+    }
     void askedAndGone()
     {
         set("confirm-close", true);

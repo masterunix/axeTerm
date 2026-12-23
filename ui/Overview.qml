@@ -27,10 +27,11 @@ Rectangle {
         target: overview.open ? overview.win.tabModel : null
         function onCountChanged() {
             const n = overview.win.tabModel.count
+            if (n < 1) return // the window goes, or gets its next tab in a moment
             if (n < 2 && overview.switching) { overview.hide(); return }
             overview.recent = overview.recent.filter(p => overview.win.indexOf(p) >= 0)
             const now = overview.win.indexOf(overview.target)
-            const to = now >= 0 ? now : overview.switching ? overview.win.indexOf(overview.recent[Math.min(1, overview.recent.length - 1)]) : Math.min(overview.at, n - 1)
+            const to = Math.max(0, now >= 0 ? now : overview.switching ? overview.win.indexOf(overview.recent[Math.min(1, overview.recent.length - 1)]) : Math.min(overview.at, n - 1))
             if (to === overview.at) overview.target = overview.win.tabModel.get(to).page
             else overview.at = to
             overview.forceActiveFocus()

@@ -715,7 +715,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         if (ul || link) {
             QColor c = link && m_look.link.isValid() ? m_look.link : !link && m_look.underline.isValid() ? m_look.underline : f;
             if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB) c = m_phosphor > 0 || config()->tint().on ? phosphor(st.underline_color.value.rgb, true, 0) : q(st.underline_color.value.rgb);
-            else if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE) c = q(col.palette[st.underline_color.value.palette]);
+            else if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE) c = m_phosphor > 0 && !config()->tint().on ? phosphor(col.palette[st.underline_color.value.palette], true, 0) : q(col.palette[st.underline_color.value.palette]);
             if (ul == 3 && !link) quad(row.front, lx, qMin(uy - 1, top + ch - m_font->undercurl().h), m_font->undercurl(), c);
             else if (ul == 4 && !link) for (int i = 0; i < cw; i += 2 * t) rect(row.front, lx + i, uy, qMin(t, cw - i), t, c);
             else if (ul == 5 && !link) { rect(row.front, lx, uy, cw / 3, t, c); rect(row.front, lx + cw - cw / 3, uy, cw / 3, t, c); }
