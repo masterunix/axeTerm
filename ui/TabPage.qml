@@ -40,6 +40,7 @@ Item {
     Connections { target: Config; function onChanged() { ++page.revision } }
     readonly property string title: {
         if (customTitle) return customTitle
+        if (tmux) return tmuxName
         if (current && current.term.givenTitle) return current.term.givenTitle
         if (rules.title) return rules.title
         if (Config.opts.aiTabTitles && agent.task) return agent.task
@@ -48,6 +49,10 @@ Item {
         return how === "folder" ? t.folder : how === "process" ? t.process || t.title : t.title
     }
     readonly property bool running: { for (const p of panes) if (p.term.running) return true; return false }
+    property var tmux: null        // when this is one of tmux's windows
+    property string tmuxWindow: ""
+    property string tmuxName: ""
+    property string tmuxChosen: "" // the pane tmux has made the active one, maybe before we know it
     signal emptied()
     signal painted()
     signal paneCreated(var pane)
@@ -72,8 +77,38 @@ Item {
         if (node.pane) return node.pane === pane ? { node: node, parent: parent } : null
         return find(node.a, pane, node) || find(node.b, pane, node)
     }
+    // tmux says how its window looks; panes that stay are kept.
+    function follow(layout) {
+        const left = panes.slice(), build = n => {
+            if (n.a) return { across: n.across, ratio: n.ratio, a: build(n.a), b: build(n.b) }
+            const grid = Qt.size(n.columns, n.rows), i = left.findIndex(p => p.tmuxPane === n.pane)
+            if (i >= 0) { const p = left.splice(i, 1)[0]; p.fixedGrid = grid; return { pane: p } }
+            const p = paneComponent.createObject(page, { tmux: page.tmux, tmuxPane: n.pane, fixedGrid: grid, profile: Config.opts.defaultProfile })
+            panes = panes.concat([p])
+            paneCreated(p)
+            return { pane: p }
+        }
+        const next = build(layout)
+        tree = next
+        panes = panes.filter(p => !left.includes(p))
+        zoomed = null
+        const wanted = panes.find(p => p.tmuxPane === tmuxChosen)
+        if (wanted) current = wanted
+        else if (!current || left.includes(current)) current = order(tree)[0]
+        for (const p of left) p.destroy()
+        relayout()
+        if (visible) focusPane(current)
+    }
+    // How many cells fit, if every pane has its margin and tmux's lines have theirs.
+    function cells(w, h) {
+        const wide = n => !n || n.pane ? 1 : n.across ? wide(n.a) + wide(n.b) : Math.max(wide(n.a), wide(n.b))
+        const tall = n => !n || n.pane ? 1 : n.across ? Math.max(tall(n.a), tall(n.b)) : tall(n.a) + tall(n.b)
+        const c = current ? current.term.cellSize : Qt.size(9, 18)
+        return Qt.size(Math.floor((w - 8 * wide(tree)) / c.width), Math.floor((h - 8 * tall(tree)) / c.height))
+    }
     function split(across, dir, before) {
         if (!current) return
+        if (tmux) { tmux.run("split-window " + (across ? "-h" : "-v") + (before ? " -b" : "") + " -c '#{pane_current_path}' -t " + current.tmuxPane); return }
         const keep = zoomed !== null && Config.opts.splitPreserveZoom
         zoomed = null
         const size = Config.opts.inheritFontSize ? current.term.fontSize : 0
@@ -89,6 +124,7 @@ Item {
         if (keep) toggleZoom()
     }
     function closePane(pane) {
+        if (tmux && pane.tmuxPane) { tmux.run("kill-pane -t " + pane.tmuxPane); return } // tmux tells us when it is gone
         const hit = find(tree, pane, null)
         if (!hit) return
         if (zoomed) zoomed = null
@@ -109,6 +145,7 @@ Item {
     }
     function focusPane(p) {
         if (!p) return
+        if (tmux && p.tmuxPane && tmuxChosen !== p.tmuxPane) { tmuxChosen = p.tmuxPane; tmux.run("select-pane -t " + p.tmuxPane) }
         current = p
         if (zoomed && zoomed !== p) { zoomed = null; relayout() }
         p.forceActiveFocus()
@@ -135,8 +172,9 @@ Item {
         }
         focusPane(best)
     }
-    function toggleZoom() { if (panes.length > 1) { zoomed = zoomed ? null : current; relayout() } }
+    function toggleZoom() { if (tmux) { tmux.run("resize-pane -Z -t " + current.tmuxPane); return } if (panes.length > 1) { zoomed = zoomed ? null : current; relayout() } }
     function equalize() {
+        if (tmux) { tmux.run("select-layout -E -t " + tmuxWindow); return }
         const weigh = (n, across) => n.pane ? 1 : n.across === across ? weigh(n.a, across) + weigh(n.b, across) : 1
         const walk = n => {
             if (n.pane) return
@@ -149,6 +187,7 @@ Item {
     }
     // Moves the nearest divider that lies across the given direction.
     function resize(dx, dy) {
+        if (tmux) { tmux.run("resize-pane -" + (dx < 0 ? "L" : dx > 0 ? "R" : dy < 0 ? "U" : "D") + " -t " + current.tmuxPane + " " + Math.max(1, Math.round(Math.abs(dx || dy) / (dx ? current.term.cellSize.width : current.term.cellSize.height)))); return }
         let n = tree, best = null
         while (n && !n.pane) {
             if (n.across === (dx !== 0)) best = n
@@ -184,6 +223,7 @@ Item {
     function save() {
         const walk = n => n.pane ? { cwd: n.pane.term.currentDirectory(), profile: n.pane.term.profile, ssh: n.pane.term.sshCommand() }
                                  : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
+        if (tmux) return null // tmux keeps those
         return tree ? { title: customTitle, tint: ownTint, tree: walk(tree) } : null
     }
     function restore(s) {
@@ -212,7 +252,7 @@ Item {
             soft: page.soft
             res: page.res
             ratio: page.ratio
-            onActivated: page.current = p
+            onActivated: page.tmux ? page.focusPane(p) : page.current = p
             term.onFinished: page.closePane(p)
             term.onPainted: { if (page.visible) page.painted(); else page.attention = true }
             term.onAgentChanged: page.look()
@@ -249,11 +289,18 @@ Item {
                 id: drag
                 target: null
                 property var held: null // the layout is rebuilt while dragging
+                property int asked: 0
                 onActiveChanged: if (active) held = grip.modelData
                 onCentroidChanged: {
                     if (!active || !held) return
                     const at = grip.mapToItem(page, centroid.position.x, centroid.position.y)
                     const v = ((held.across ? at.x : at.y) - held.from) / held.size
+                    if (page.tmux) { // it decides; we only say where the line should be
+                        const first = page.order(held.node.a)[0], c = first.term.cellSize
+                        const n = Math.max(1, Math.round(v * held.size / (held.across ? c.width : c.height)))
+                        if (n !== asked) { asked = n; page.tmux.run("resize-pane -t " + first.tmuxPane + (held.across ? " -x " : " -y ") + n) }
+                        return
+                    }
                     held.node.ratio = Math.max(0.08, Math.min(0.92, v))
                     page.relayout()
                 }

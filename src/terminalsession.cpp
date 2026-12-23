@@ -27,7 +27,8 @@ void TerminalView::installCallbacks()
     // All of these run inside ghostty_terminal_vt_write(), so none of them may
     // touch the terminal. They only record what happened.
     set(GHOSTTY_TERMINAL_OPT_WRITE_PTY, +[](GhosttyTerminal, void *u, const uint8_t *d, size_t n) {
-        self(u)->writePty(QByteArray(reinterpret_cast<const char *>(d), qsizetype(n)));
+        if (self(u)->m_tmuxPane.isEmpty()) // tmux answers for its panes
+            self(u)->writePty(QByteArray(reinterpret_cast<const char *>(d), qsizetype(n)));
     });
     set(GHOSTTY_TERMINAL_OPT_BELL, +[](GhosttyTerminal, void *u) {
         QMetaObject::invokeMethod(self(u), &TerminalView::bell, Qt::QueuedConnection);
@@ -134,8 +135,18 @@ static QString findProgram(const QString &name)
     return QStandardPaths::findExecutable(name);
 }
 
+void TerminalView::printed(const QByteArray &b)
+{
+    feed(b.constData(), size_t(b.size()));
+    if (m_metaDirty) updateMeta();
+    else if (!m_agent.name.isEmpty()) watchAgent();
+    if (!m_metaTimer.isActive()) m_metaTimer.start();
+    damage();
+}
+
 void TerminalView::start()
 {
+    if (!m_tmuxPane.isEmpty()) return;
     auto *cfg = config();
     QString command = m_command.isEmpty() ? cfg->value("command").toString() : m_command;
     const bool custom = !command.isEmpty();
@@ -229,7 +240,17 @@ void TerminalView::readPty()
 // They are lifted out of the stream here and handed over as Kitty images.
 void TerminalView::feed(const char *data, size_t len)
 {
-    static const QByteArray intro = "\x1b]1337;";
+    static const QByteArray intro = "\x1b]1337;", control = "\x1bP1000p";
+    if (m_gate) { // tmux speaks, not a program
+        const QByteArray rest = m_gate->read(QByteArray(data, qsizetype(len)));
+        if (!m_gate->ended()) return;
+        m_gate->deleteLater();
+        m_gate = nullptr;
+        static const char bye[] = "\x1b[0;2m[detached from tmux]\x1b[0m\r\n";
+        vt(bye, sizeof bye - 1);
+        if (!rest.isEmpty()) feed(rest.constData(), size_t(rest.size()));
+        return;
+    }
     QByteArray joined;
     if (!m_tail.isEmpty()) {
         joined = m_tail + QByteArray(data, qsizetype(len));
@@ -239,13 +260,23 @@ void TerminalView::feed(const char *data, size_t len)
     }
     const QByteArrayView all(data, qsizetype(len));
     qsizetype pos = 0;
+    if (const qsizetype at = m_tmuxPane.isEmpty() ? all.indexOf(control) : -1; at >= 0) {
+        const QByteArray rest = all.sliced(at + control.size()).toByteArray();
+        if (at > 0) vt(data, size_t(at));
+        static const char hello[] = "\r\n\x1b[0;1mtmux is attached.\x1b[0m Its windows are tabs now. Close this one, or press Ctrl+C here, to detach.\r\n";
+        vt(hello, sizeof hello - 1);
+        m_gate = new Tmux(this);
+        emit tmuxStarted(m_gate); // whoever shows the windows listens from the start
+        if (!rest.isEmpty()) feed(rest.constData(), size_t(rest.size()));
+        return;
+    }
     while (pos < all.size()) {
         const qsizetype at = all.indexOf(intro, pos);
         if (at < 0) {
             // An introducer may be split across two reads.
             qsizetype keep = 0;
             for (qsizetype k = qMin(intro.size() - 1, all.size() - pos); k > 0 && !keep; --k)
-                if (intro.startsWith(all.last(k))) keep = k;
+                if (intro.startsWith(all.last(k)) || (m_tmuxPane.isEmpty() && control.startsWith(all.last(k)))) keep = k;
             vt(data + pos, size_t(all.size() - pos - keep));
             m_tail = all.last(keep).toByteArray();
             return;
@@ -327,7 +358,7 @@ void TerminalView::inlineImage(const QByteArray &args, const QByteArray &base64)
 void TerminalView::vt(const char *data, size_t len)
 {
     const auto *p = reinterpret_cast<const uint8_t *>(data);
-    if (m_log.isOpen()) m_log.write(data, qint64(len));
+    if (m_log.isOpen()) { m_log.write(data, qint64(len)); m_log.flush(); } // a log is for when things go wrong
     if (!config()->triggers().isEmpty()) watchOutput(data, len);
     // Prompt marks have to be handled with the cursor exactly where the shell
     // put it, so only chunks that contain one are fed step by step.
@@ -523,6 +554,7 @@ void TerminalView::childExited(int code)
 
 void TerminalView::writePty(const QByteArray &b)
 {
+    if (!m_tmuxPane.isEmpty()) { if (m_tmux) m_tmux->type(m_tmuxPane, b); return; }
     if (m_exited || b.isEmpty()) return;
     m_out += b;
     if (m_pty) flushPty();

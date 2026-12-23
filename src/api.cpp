@@ -107,7 +107,7 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
     if (method == "text") {
         const QString what = p.value("what").toString("all");
         QString out = what == "selection" ? t->selectedText() : t->screenText();
-        if (what == "screen") out = out.split('\n').last(qMin<qsizetype>(out.count('\n') + 1, t->gridSize().height())).join('\n');
+        if (what == "screen") out = t->visibleRows().join('\n');
         return {{"text", hide(out)}};
     }
     if (method == "last_run") {

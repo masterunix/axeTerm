@@ -4,6 +4,7 @@
 #include "config.h"
 #include "glyphs.h"
 #include "shellpty.h"
+#include "tmux.h"
 #include <QElapsedTimer>
 #include <QFile>
 #include <QPointer>
@@ -27,6 +28,10 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(QString profile READ profile WRITE setProfile NOTIFY profileChanged)
     Q_PROPERTY(QString ruleProfile READ ruleProfile WRITE setRuleProfile NOTIFY profileChanged) // goes before, while its rule holds
     Q_PROPERTY(Config *config READ config NOTIFY profileChanged)
+    // One of tmux's panes: no process of its own, and as large as tmux says.
+    Q_PROPERTY(QString tmuxPane MEMBER m_tmuxPane NOTIFY tmuxChanged)
+    Q_PROPERTY(Tmux *tmux READ tmux WRITE setTmux NOTIFY tmuxChanged)
+    Q_PROPERTY(QSize fixedGrid READ fixedGrid WRITE setFixedGrid NOTIFY gridChanged)
     Q_PROPERTY(QString paneId READ paneId CONSTANT)
     Q_PROPERTY(QVariantMap agent READ agent NOTIFY agentChanged)  // empty while there is none
     // Given by scripts and plugins
@@ -62,6 +67,12 @@ public:
     ~TerminalView() override;
 
     QString title() const;
+    Tmux *tmux() const { return m_tmux; }
+    void setTmux(Tmux *t) { m_tmux = t; emit tmuxChanged(); }
+    QSize fixedGrid() const { return m_fixedGrid; }
+    void setFixedGrid(QSize s) { if (s == m_fixedGrid) return; m_fixedGrid = s; if (isComponentComplete()) updateGrid(); }
+    void printed(const QByteArray &bytes);   // by the program in the pane, wherever that runs
+    void toGateway(const QByteArray &bytes) { writePty(bytes); }
     QString profile() const { return m_profile; }
     QString ruleProfile() const { return m_ruleProfile; }
     void setProfile(const QString &name) { if (name != m_profile) { m_profile = name; followProfile(); } }
@@ -149,6 +160,7 @@ public:
     Q_INVOKABLE QString busyProcess() const; // empty while the shell is idle
     Q_INVOKABLE QString currentDirectory() const;
     Q_INVOKABLE QString screenText() const;
+    QStringList visibleRows() const; // exactly what is in view, empty rows included
 
 signals:
     void titleChanged();
@@ -160,6 +172,8 @@ signals:
     void agentChanged();
     void sshChanged();
     void profileChanged();
+    void tmuxChanged();
+    void tmuxStarted(Tmux *tmux);
     void uploadAsked(const QStringList &files);
     void said(const QString &text);
     void agentTurned(const QString &from, const QString &to); // a new state
@@ -321,6 +335,10 @@ private:
     QString m_profile, m_ruleProfile;
     QPointer<Config> m_config;
     void followProfile();
+    QString m_tmuxPane;
+    QPointer<Tmux> m_tmux;  // whose pane this is
+    Tmux *m_gate = nullptr; // whose gateway this is
+    QSize m_fixedGrid;
     QList<QByteArray> m_unknown;
     int m_lastExit = -1;
     QString m_id, m_givenTitle, m_givenBadge, m_givenColor;

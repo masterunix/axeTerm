@@ -10,6 +10,9 @@ FocusScope {
     property alias startDirectory: term.startDirectory
     property alias command: term.command
     property alias profile: term.profile
+    property alias tmuxPane: term.tmuxPane
+    property alias tmux: term.tmux
+    property alias fixedGrid: term.fixedGrid
     property bool current: false  // the pane its tab remembers
     property bool alone: true
     property bool broadcasting: false

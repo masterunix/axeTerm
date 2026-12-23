@@ -157,6 +157,22 @@ private slots:
         QTest::qWait(400);
         QCOMPARE(t->agent()["task"].toString(), QString("Stay"));
     }
+    void tmuxLayouts()
+    {
+        const QVariantMap one = Tmux::parseLayout("b25d,80x24,0,0,7");
+        QCOMPARE(one["pane"].toString(), QString("%7"));
+        QCOMPARE(one["columns"].toInt(), 80);
+        const QVariantMap m = Tmux::parseLayout("4f3a,120x40,0,0{40x40,0,0,1,79x40,41,0[79x20,41,0,2,79x9,41,21,3,79x9,41,31,4]}");
+        QCOMPARE(m["across"].toBool(), true);
+        QCOMPARE(m["a"].toMap()["pane"].toString(), QString("%1"));
+        const QVariantMap right = m["b"].toMap();
+        QCOMPARE(right["across"].toBool(), false);
+        QCOMPARE(right["a"].toMap()["pane"].toString(), QString("%2"));
+        QCOMPARE(right["b"].toMap()["b"].toMap()["pane"].toString(), QString("%4"));
+        QCOMPARE(right["b"].toMap()["a"].toMap()["rows"].toInt(), 9);
+        for (const char *junk : {"", "x", "1,", "1,2x3,0,0{", "1,2x3,0,0{{{{", "1,9x9,0,0[1x1", "%%%"}) Tmux::parseLayout(junk); // must only end
+        QCOMPARE(Tmux::unescape("a\\033[1mb\\134c\\012"), QByteArray("a\x1b[1mb\\c\n"));
+    }
     void secretsStayHere()
     {
         const QString t = Ai::redact("export AWS=AKIAIOSFODNN7EXAMPLE\npassword: hunter22\nhttps://me:s3cret@host/x\n"

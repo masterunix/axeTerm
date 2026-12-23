@@ -26,7 +26,7 @@ Window {
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
-        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Last tab", "last_tab"],
+        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Last tab", "last_tab"],
         ["Rename tab", "rename_tab"], ["Color of tab…", "pick_tab_color"], ["Remove color of tab", "tab_color:"],
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
@@ -122,8 +122,35 @@ Window {
         else { tabs.insert(at, { page: p }); if (current >= at) ++current }
         return p
     }
+    // ---- tmux
+    function pageOf(tm, id) { for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p.tmux === tm && p.tmuxWindow === id) return i } return -1 }
+    property var gates: []
+    function fitTmux() { for (const tm of gates) { for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p.tmux === tm && (p.visible || !page || page.tmux !== tm)) { const c = p.cells(area.width, area.height); tm.resize(c.width, c.height); break } } } }
+    function attachTmux(tm) {
+        gates = gates.concat([tm])
+        tm.windowAdded.connect((id, name, layout, active) => {
+            const before = current
+            const p = addPage()
+            p.tmux = tm; p.tmuxWindow = id; p.tmuxName = name
+            p.follow(layout)
+            selectTab(active || before < 0 ? tabs.count - 1 : before)
+            Qt.callLater(fitTmux)
+        })
+        tm.windowChanged.connect((id, layout) => { const i = pageOf(tm, id); if (i >= 0) { tabs.get(i).page.follow(layout); Qt.callLater(fitTmux) } })
+        tm.windowRenamed.connect((id, name) => { const i = pageOf(tm, id); if (i >= 0) tabs.get(i).page.tmuxName = name })
+        tm.windowChosen.connect(id => { const i = pageOf(tm, id); if (i >= 0 && i !== current && page && page.tmux === tm) selectTab(i) })
+        tm.paneChosen.connect((id, pane) => { const i = pageOf(tm, id); if (i < 0) return; const p = tabs.get(i).page, q = p.panes.find(q => q.tmuxPane === pane); p.tmuxChosen = pane; if (q && p.current !== q) { p.current = q; if (p.visible) q.forceActiveFocus() } })
+        const drop = i => { const p = tabs.get(i).page; p.tmux = null; removePage(p) }
+        tm.windowClosed.connect(id => { const i = pageOf(tm, id); if (i >= 0) drop(i) })
+        tm.finished.connect(reason => {
+            gates = gates.filter(g => g !== tm)
+            for (let i = tabs.count - 1; i >= 0; --i) if (tabs.get(i).page.tmux === tm) drop(i)
+            say(reason ? "tmux: " + reason : "Detached from tmux")
+        })
+    }
     function wire(p, pane) {
         const t = pane.term
+        t.tmuxStarted.connect(tm => attachTmux(tm))
         t.notification.connect((title, body) => notify(p, title || "axeTerm", body))
         t.commandFinished.connect((code, secs) => {
             const limit = Config.opts.notifyAfter
@@ -216,6 +243,8 @@ Window {
         }
     }
     function closeTab(i) {
+        const tm = tabs.get(i).page.tmux
+        if (tm) { tm.run("kill-window -t " + tabs.get(i).page.tmuxWindow); return }
         const p = tabs.get(i).page, go = () => { if (!part(p)) shut(p) }
         const busy = busyList(p.panes)
         if (Config.opts.confirmClose && busy.length) ask("Close this tab?", "Still running: " + busy.join(", "), "Close", go)
@@ -262,6 +291,7 @@ Window {
         if (i < 0 || i >= tabs.count) return
         search.hide()
         current = i
+        if (tabs.get(i).page.tmux) tabs.get(i).page.tmux.run("select-window -t " + tabs.get(i).page.tmuxWindow)
         for (let k = 0; k < tabs.count; ++k) tabs.get(k).page.visible = k === i
         refocus()
     }
@@ -287,7 +317,9 @@ Window {
         const name = cut < 0 ? spec : spec.slice(0, cut), arg = cut < 0 ? "" : spec.slice(cut + 1)
         const t = term
         switch (name) {
-        case "new_tab": newTab(arg, !arg && t && Config.opts.sshSplits ? t.sshCommand() : ""); break
+        case "tmux_detach": { const tm = page.tmux || gates[0]; if (tm) tm.detach(); else toast.show("tmux is not attached"); break }
+        case "tmux": newTab("", arg ? "tmux -CC new-session -A -s \"" + arg.replace(/["\\]/g, "") + "\"" : "tmux -CC new-session -A -s main"); break
+        case "new_tab": if (page && page.tmux && !arg) page.tmux.run("new-window -c '#{pane_current_path}'"); else newTab(arg, !arg && t && Config.opts.sshSplits ? t.sshCommand() : ""); break
         case "profile": newTab("", "", arg); break
         case "set_profile": t.profile = arg; toast.show(arg ? "This pane uses the profile " + arg : "This pane uses the main settings"); break
         case "profiles": palette.choose("Open a tab with a profile", [["Main settings", ""]].concat(Config.profiles().map(n => [n, n])).map(([title, n]) => ({ title: title, hint: "", run: () => newTab("", "", n) }))); break
@@ -461,6 +493,8 @@ Window {
 
         Item {
             id: area
+            onWidthChanged: Qt.callLater(win.fitTmux)
+            onHeightChanged: Qt.callLater(win.fitTmux)
             anchors {
                 fill: parent
                 topMargin: strip.edge === "top" ? strip.reserved : 0

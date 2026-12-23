@@ -132,6 +132,10 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
         return;
     }
     if (e->key() == Qt::Key_unknown) return;
+    if (m_gate) { // what is typed here would be a command to tmux
+        if (action == GHOSTTY_KEY_ACTION_PRESS && ((e->key() == Qt::Key_C && (e->modifiers() & kCtrl)) || e->key() == Qt::Key_Escape)) m_gate->detach();
+        return;
+    }
     if (m_copyMode) {
         if (action != GHOSTTY_KEY_ACTION_RELEASE && !modifier) copyModeKey(e);
         return;
@@ -225,7 +229,7 @@ void TerminalView::focusInEvent(QFocusEvent *e)
 {
     QQuickItem::focusInEvent(e);
     m_lastFocus = QDateTime::currentMSecsSinceEpoch();
-    if (mode(GHOSTTY_MODE_FOCUS_EVENT)) writePty("\x1b[I");
+    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && m_tmuxPane.isEmpty()) writePty("\x1b[I");
     m_blinkOn = true;
     m_lastInput.start();
     m_blink.start();
@@ -235,7 +239,7 @@ void TerminalView::focusInEvent(QFocusEvent *e)
 void TerminalView::focusOutEvent(QFocusEvent *e)
 {
     QQuickItem::focusOutEvent(e);
-    if (mode(GHOSTTY_MODE_FOCUS_EVENT)) writePty("\x1b[O");
+    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && m_tmuxPane.isEmpty()) writePty("\x1b[O");
     m_blink.stop();
     m_blinkOn = true;
     damage(true);
@@ -758,7 +762,7 @@ void TerminalView::pasteSelection()
 void TerminalView::pasteText(const QString &text, bool confirmed)
 {
     if (text.isEmpty()) return;
-    if (m_readOnly) { emit inputBlocked(); return; }
+    if (m_readOnly || m_gate) { emit inputBlocked(); return; }
     QByteArray in = text.toUtf8();
     const bool bracketed = mode(GHOSTTY_MODE_BRACKETED_PASTE);
     if (!confirmed && !bracketed && config()->value("paste-protection").toBool()
@@ -814,6 +818,14 @@ bool TerminalView::copyLastOutput()
     setSelection(&s);
     copy();
     return true;
+}
+
+QStringList TerminalView::visibleRows() const
+{
+    static const QRegularExpression blank(" +$");
+    QStringList l;
+    for (int y = 0; y < m_rows; ++y) l << rowText(y).remove(blank);
+    return l;
 }
 
 QString TerminalView::screenText() const

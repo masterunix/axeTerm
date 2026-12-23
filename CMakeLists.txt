@@ -28,6 +28,7 @@ qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/glyphs.cpp src/glyphs.h
     src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
+    src/tmux.cpp src/tmux.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
 target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
 target_compile_definitions(axetermcore PUBLIC AXETERM_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)

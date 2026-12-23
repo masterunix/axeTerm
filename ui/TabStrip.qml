@@ -235,7 +235,8 @@ Item {
                         font { family: strip.cfg.opts.fontFamily; pixelSize: strip.letters }
                         function done(keep) {
                             if (strip.renaming < 0) return
-                            if (keep) tab.page.customTitle = text.trim() // empty: automatic again
+                            if (keep && tab.page.tmux) tab.page.tmux.rename(tab.page.tmuxWindow, text.trim())
+                            else if (keep) tab.page.customTitle = text.trim() // empty: automatic again
                             strip.renaming = -1
                             strip.win.refocus()
                         }

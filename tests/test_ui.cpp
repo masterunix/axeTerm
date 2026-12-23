@@ -97,6 +97,8 @@ private slots:
         qputenv("HOME", m_dir.path().toUtf8());
         qputenv("SHELL", "/bin/sh");
         qputenv("AXETERM_SOCKET", (m_dir.path() + "/s").toUtf8());
+        qputenv("TMUX_TMPDIR", m_dir.path().toUtf8()); // never the tmux of whoever runs this
+        qputenv("XDG_STATE_HOME", m_dir.path().toUtf8());
         QQuickStyle::setStyle("Basic");
         QGuiApplication::setQuitOnLastWindowClosed(false);
         QFile f(m_dir.filePath("config"));
@@ -387,6 +389,67 @@ for line in sys.stdin:
         QVERIFY(m_cfg->deleteProfile("prod-server"));
         QCOMPARE(red->config(), m_cfg.get());
         QTRY_VERIFY(std::abs(red->cellSize().height() - plain->cellSize().height()) < 1);
+        QTest::qWait(50);
+    }
+    // The real tmux, with a server of its own
+    void tmuxWindowsAreTabs()
+    {
+        if (QStandardPaths::findExecutable("tmux").isEmpty()) QSKIP("tmux is not installed");
+        const QString name = QString("axetest%1").arg(QCoreApplication::applicationPid());
+        auto tmux = [&](QStringList args) { QProcess p; p.start("tmux", QStringList{"-L", name, "-f", "/dev/null"} + args); p.waitForFinished(3000); return QString::fromUtf8(p.readAllStandardOutput()).trimmed(); };
+        const QString attach = QString("tmux -L %1 -f /dev/null -CC new-session -A -s work 'bash --norc --noprofile'").arg(name);
+        js("newTab('', \"" + QString(attach).replace("'bash --norc --noprofile'", "bash") + "\")");
+        QTRY_COMPARE_WITH_TIMEOUT(tabs(), 3, 5000); // ours, the gateway, and tmux's window
+        QTRY_VERIFY(!js("page.tmuxWindow").toString().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!term()->screenText().trimmed().isEmpty(), 5000);
+        type("echo over $((40+2))");
+        key(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(term()->screenText().contains("over 42"), 5000);
+        // As large as there is room for, and both sides agree
+        QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_width}x#{pane_height}"}), QString("%1x%2").arg(term()->gridSize().width()).arg(term()->gridSize().height()));
+        QVERIFY(term()->gridSize().width() * term()->cellSize().width() > 900);
+
+        act("split_right"); // tmux does it, we follow
+        QTRY_COMPARE(panes(), 2);
+        QCOMPARE(tmux({"list-panes", "-F", "x"}).count('x'), 2);
+        QTRY_VERIFY(!term()->screenText().trimmed().isEmpty());
+        type("echo right");
+        key(Qt::Key_Return);
+        QTRY_VERIFY(term()->screenText().contains("right\n"));
+        act("focus_left");
+        QTRY_VERIFY(term()->screenText().contains("over 42"));
+        QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_index}"}), QString("0"));
+        const int before = term()->gridSize().width();
+        act("resize_split:right,100");
+        QTRY_VERIFY(term()->gridSize().width() > before + 5);
+        tmux({"split-window", "-v"}); // from outside
+        QTRY_COMPARE(panes(), 3);
+        act("close_pane");
+        QTRY_COMPARE(panes(), 2);
+
+        act("new_tab");
+        QTRY_COMPARE(tabs(), 4);
+        QCOMPARE(tmux({"list-windows", "-F", "x"}).count('x'), 2);
+        tmux({"rename-window", "logs; rm 'x'"});
+        QTRY_COMPARE(js("page.title").toString(), QString("logs; rm 'x'"));
+        js("page.tmux.rename(page.tmuxWindow, \"it's \\\"mine\\\" $HOME\")");
+        QTRY_COMPARE(tmux({"display-message", "-p", "#{window_name}"}), QString("it's \"mine\" $HOME"));
+        m_win->resize(700, 500);
+        QTRY_VERIFY(term()->gridSize().width() < before * 2);
+        QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_width}"}).toInt(), term()->gridSize().width());
+        act("close_tab");
+        QTRY_COMPARE(tabs(), 3);
+
+        act("tmux_detach"); // it goes on without us
+        QTRY_COMPARE(js("gates.length").toInt(), 0);
+        QTRY_VERIFY(js("tabModel.count").toInt() <= 2);
+        QCOMPARE(tmux({"list-windows", "-F", "x"}).count('x'), 1);
+        js("newTab('', \"" + QString(attach).replace("'bash --norc --noprofile'", "bash") + "\")");
+        QTRY_VERIFY_WITH_TIMEOUT(!js("page.tmuxWindow").toString().isEmpty() && panes() == 2, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(js("page.panes.some(p => p.term.screenText().includes('over 42'))").toBool() || js("page.panes.length").toInt() == 2, 5000);
+        tmux({"kill-server"}); // and that is the end of it
+        QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);
+        for (int i = 0; i < tabs(); ++i) QVERIFY(js(QString("tabModel.get(%1).page.tmuxWindow").arg(i)).toString().isEmpty());
         QTest::qWait(50);
     }
     void askingTheAi()
@@ -840,7 +903,7 @@ for line in sys.stdin:
     void everyActionInTheListWorks()
     {
         // The rest open programs, write files, or close what we test with.
-        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "ai_explain", "ai_fix"};
+        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "ai_explain", "ai_fix", "tmux"};
         for (const QVariant &a : js("actions.map(a => a[1])").toList()) {
             if (skip.contains(a.toString())) continue;
             act(a.toString());

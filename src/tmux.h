@@ -1,0 +1,63 @@
+// axeTerm - tmux's control mode: its windows are our tabs, its panes our panes. GPL-3.0-or-later.
+#pragma once
+#include <QHash>
+#include <QObject>
+#include <QPointer>
+#include <QSize>
+#include <QVariantMap>
+#include <functional>
+
+class TerminalView;
+
+// Lives while "tmux -CC" runs in a pane, the gateway. See "CONTROL MODE" in tmux(1).
+class Tmux : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString session READ session NOTIFY sessionChanged)
+public:
+    explicit Tmux(TerminalView *gateway);
+    QString session() const { return m_session; }
+    // Takes what the gateway prints. Returns what comes after the end, if it ended.
+    QByteArray read(const QByteArray &data);
+    bool ended() const { return m_ended; }
+
+    void adopt(const QString &pane, TerminalView *view);
+    void type(const QString &pane, const QByteArray &bytes);
+
+    Q_INVOKABLE void run(const QString &command) { send(command.toUtf8(), {}); }
+    Q_INVOKABLE void resize(int columns, int rows);
+    Q_INVOKABLE void rename(const QString &window, const QString &name);
+    Q_INVOKABLE void detach() { run("detach-client"); }
+    // { pane, columns, rows } or { across, ratio, a, b }
+    static QVariantMap parseLayout(const QByteArray &layout);
+    static QByteArray unescape(const QByteArray &text);
+
+signals:
+    void sessionChanged();
+    void windowAdded(const QString &window, const QString &name, const QVariantMap &layout, bool active);
+    void windowChanged(const QString &window, const QVariantMap &layout);
+    void windowClosed(const QString &window);
+    void windowRenamed(const QString &window, const QString &name);
+    void paneChosen(const QString &window, const QString &pane);
+    void windowChosen(const QString &window);
+    void finished(const QString &reason);
+
+private:
+    using Answer = std::function<void(const QList<QByteArray> &lines, bool ok)>;
+    void send(const QByteArray &command, Answer then);
+    void line(const QByteArray &l);
+    void notice(const QByteArray &l);
+    void listWindows(const QString &only = {});
+    void fill(const QString &pane);
+
+    TerminalView *m_gateway;
+    QByteArray m_buffer;
+    QList<Answer> m_waiting;
+    QList<QByteArray> m_block;
+    QByteArray m_blockId;
+    bool m_inBlock = false, m_ours = false, m_started = false, m_ended = false;
+    QString m_session, m_reason;
+    QSize m_size;
+    struct Pane { QPointer<TerminalView> view; bool filled = false; };
+    QHash<QString, Pane> m_panes;
+    QHash<QString, QByteArray> m_windows; // id -> layout
+};

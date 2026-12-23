@@ -215,6 +215,7 @@ void TerminalView::componentComplete()
     QQuickItem::componentComplete();
     if (auto *api = Api::instance()) api->adopt(this);
     applyConfig();
+    if (m_tmux && !m_tmuxPane.isEmpty()) m_tmux->adopt(m_tmuxPane, this);
 }
 
 void TerminalView::itemChange(ItemChange change, const ItemChangeData &data)
@@ -378,9 +379,10 @@ void TerminalView::updateGrid()
     };
     m_padX = pad("window-padding-x");
     m_padY = pad("window-padding-y");
-    const int cols = qBound(2, int((width() * m_dpr - 2 * m_padX) / m_font->cellWidth()), 2000);
-    const int rows = qBound(1, int((height() * m_dpr - 2 * m_padY) / m_font->cellHeight()), 1000);
-    if (config()->value("window-padding-balance").toBool()) { // what is left over goes to all sides
+    if (!m_tmuxPane.isEmpty()) m_padX = m_padY = qMin(m_padX, int(std::lround(4 * m_dpr))); // its cells have to fit in between
+    const int cols = m_fixedGrid.isValid() ? m_fixedGrid.width() : qBound(2, int((width() * m_dpr - 2 * m_padX) / m_font->cellWidth()), 2000);
+    const int rows = m_fixedGrid.isValid() ? m_fixedGrid.height() : qBound(1, int((height() * m_dpr - 2 * m_padY) / m_font->cellHeight()), 1000);
+    if (config()->value("window-padding-balance").toBool() && !m_fixedGrid.isValid()) { // what is left over goes to all sides
         m_padX = qMax(0, int((width() * m_dpr - cols * m_font->cellWidth()) / 2));
         m_padY = qMax(0, int((height() * m_dpr - rows * m_font->cellHeight()) / 2));
     }
