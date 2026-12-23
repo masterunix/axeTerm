@@ -141,6 +141,7 @@ const QList<Def> &defs()
         {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
         {"command-times", false},
         {"line-times", false},
+        {"grapheme-width-method", QStringLiteral("unicode")}, // or legacy: every character for itself
         {"sticky-command", true},          // whose output you scroll through, at the top
         {"pane-titles", false},
         {"double-click", QStringLiteral("word")},
@@ -283,7 +284,7 @@ const QHash<QString, QStringList> &choices()
         {"resize-overlay-position", {"center", "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"}}, {"window-padding-color", {"extend", "background"}},
         {"scrollbar", {"auto", "always", "never"}}, {"open-links-in", {"browser", "pane"}}, {"double-click", {"word", "smart"}}, {"log-format", {"raw", "plain", "asciinema"}}, {"after-exit", {"close", "keep", "restart"}}, {"alt-side", {"both", "left", "right"}}, {"drop-down-edge", {"top", "bottom", "left", "right"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
         {"right-click", {"menu", "paste", "copy", "copy-or-paste", "ignore"}},
-        {"middle-click", {"selection", "clipboard", "ignore"}}};
+        {"middle-click", {"selection", "clipboard", "ignore"}}, {"grapheme-width-method", {"unicode", "legacy"}}};
     return c;
 }
 

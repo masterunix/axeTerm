@@ -546,6 +546,23 @@ private slots:
             QCOMPARE(QString::fromStdString(Pty::processName(p->pid())), QString("sleep"));
         }
     }
+    void joinedCharactersTakeOnePlace()
+    {
+        auto *t = show("");
+        auto column = [&](const QByteArray &s) { t->printForTest("\x1b[2J\x1b[H" + s); return t->inspect()["cursor"].toString().section(',', 0, 0); };
+        const QByteArray woman = "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb", flag = "\xf0\x9f\x87\xae\xf0\x9f\x87\xb3", heart = "\xe2\x9d\xa4\xef\xb8\x8f";
+        for (const char *reset : {"", "\x1bc", "\x1b[!p"}) {
+            t->printForTest(reset);
+            QCOMPARE(column(woman), QString("column 3"));
+            QCOMPARE(column(flag), QString("column 3"));
+            QCOMPARE(column(heart), QString("column 3"));
+            QCOMPARE(column("e\xcc\x81"), QString("column 2"));
+        }
+        m_cfg->set("grapheme-width-method", "legacy");
+        QCOMPARE(column(woman), QString("column 5"));
+        m_cfg->unset("grapheme-width-method");
+        QCOMPARE(column(woman), QString("column 3"));
+    }
     void programsLearnThatWeListen()
     {
         file("ask.sh", "stty raw -echo; printf '\\033]7501;?\\007'; head -c 12 | od -An -c | tr -d ' \\n'; sleep 60");

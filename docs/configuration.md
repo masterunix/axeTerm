@@ -79,6 +79,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `cursor-guide` | `false` | Lights up the line the cursor is on |
 | `cursor-hide-unfocused` | `false` | Instead of the hollow block |
 | `font-codepoint-map` | | Fonts for some characters: `U+E000-U+F8FF=Symbols Nerd Font, U+2500-U+257F=Iosevka` |
+| `grapheme-width-method` | `unicode` | Emoji made of several characters (👩‍💻), flags and accents take the room of one. `legacy`: as old programs count, every character for itself |
 
 ## Tabs and window
 
@@ -144,7 +145,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `clipboard-codepoint-map` | | Changes characters when copying: `U+2500-U+257F=U+002D` |
 | `bell-volume` | `1` | |
 | `palette-entry` | | `palette-entry = Deploy=text:make deploy\r`, repeatable: your own lines in the command palette |
-| `line-times` | `false` | When each line was printed, at the right edge |
+| `line-times` | `false` | When each line was printed, at the right edge, also for what was there before you turn it on |
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
 | `env` | | `env = NAME=value`, repeatable |

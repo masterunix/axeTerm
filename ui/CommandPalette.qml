@@ -43,6 +43,8 @@ Item {
     // Letters in order; consecutive ones and word starts count for more.
     function score(text, q) {
         text = text.toLowerCase()
+        const whole = q.trim(), i = text.indexOf(whole)
+        if (i >= 0) return 6 * whole.length + (i === 0 ? 6 : " :-".includes(text[i - 1]) ? 4 : 0) - text.length / 100
         let at = -1, s = 0
         for (const c of q) {
             if (c === " ") continue
@@ -88,6 +90,8 @@ Item {
             selectionColor: win.cfg.accent
             font { family: win.cfg.opts.fontFamily; pixelSize: 15 }
             onTextEdited: palette.filter()
+            // Something else opened over it, by a key or from outside: one at a time.
+            onActiveFocusChanged: if (!activeFocus) Qt.callLater(() => { if (!input.activeFocus && win.activeFocusItem) palette.open = false })
             Keys.onEscapePressed: palette.hide()
             Keys.onReturnPressed: palette.run(list.currentIndex)
             Keys.onUpPressed: list.decrementCurrentIndex()

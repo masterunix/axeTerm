@@ -940,7 +940,7 @@ Window {
             visible: cfg.opts.statusBar && !(cfg.opts.statusBarPanes && win.page && win.page.panes.length > 1 && !win.page.tmux && !win.page.zoomed)
             glassy: effects.glassy
             pane: win.page ? win.page.current : null
-            x: area.x; width: area.width
+            x: area.x; width: area.width + (beltSlot.active ? beltSlot.width : 0)
             y: area.y + area.height
         }
     }

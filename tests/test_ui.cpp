@@ -1077,12 +1077,12 @@ for line in sys.stdin:
     void linesHaveTimes()
     {
         QVERIFY(term()->noteAt(0).isEmpty());
-        act("toggle_line_times");
         auto line = [&](const char *s) { type(s); key(Qt::Key_Return); QTRY_COMPARE(term()->screenText().count(s), 2); };
         const QTime from = QTime::currentTime().addSecs(-1);
         line("one");
         QTest::qWait(1200);
         line("two");
+        act("toggle_line_times"); // they were kept all the time
         QTRY_VERIFY(!term()->noteAt(2).isEmpty());
         const QTime a = QTime::fromString(term()->noteAt(0), "HH:mm:ss"), b = QTime::fromString(term()->noteAt(2), "HH:mm:ss");
         QVERIFY2(a.isValid() && a >= from && b > a, qPrintable(term()->noteAt(0) + " " + term()->noteAt(2)));
@@ -1590,6 +1590,29 @@ for line in sys.stdin:
         QTRY_VERIFY(js("page.panes[0].term.screenText()").toString().contains("typed for you"));
         QTRY_COMPARE(js("page.panes[0].term.currentDirectory()").toString(), QString("/usr/share"));
         QVERIFY(!js("page.save().tree.a.id").toString().isEmpty());
+    }
+    void oneThingAtATime()
+    {
+        act("command_palette");
+        type("sett");
+        act("settings");
+        QTRY_COMPARE(js("palette.open").toBool(), false);
+        QCOMPARE(js("settings.open").toBool(), true);
+        key(Qt::Key_Escape);
+        QCOMPARE(js("settings.open").toBool(), false);
+        QVERIFY(term()->hasActiveFocus());
+        act("command_palette");
+        QTest::qWait(30);
+        QCOMPARE(js("palette.open").toBool(), true);
+        // The word as it is typed comes before letters that are only in order
+        auto first = [&](const char *q) { js(QString("palette.hits = palette.all().map(e => ({ e: e, s: palette.score(e.title, '%1') })).filter(e => e.s >= 0).sort((a, b) => b.s - a.s).map(e => e.e)").arg(q)); return js("palette.hits[0].title").toString(); };
+        for (const char *q : {"tab", "theme", "zoom", "read-only", "notes"}) QVERIFY2(first(q).contains(q, Qt::CaseInsensitive), qPrintable(first(q)));
+        key(Qt::Key_Escape);
+        set("status-bar", true);
+        act("toggle_toolbelt");
+        QTRY_COMPARE(js("status.width").toDouble(), double(m_win->width()));
+        act("toggle_toolbelt");
+        m_cfg->unset("status-bar");
     }
     void toolbeltHelps()
     {

@@ -663,7 +663,7 @@ void TerminalView::archive() const
 // Called before something is printed. One a second is as fine as it is shown.
 void TerminalView::stampTime()
 {
-    if (!m_look.lineTimes) return;
+    // Whether they show or not: who turns them on wants to know about what is there already.
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (!m_times.empty() && now - m_times.back().at < 1000) return;
     GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
@@ -677,7 +677,7 @@ void TerminalView::stampTime()
     Stamp s{nullptr, now};
     if (ghostty_terminal_grid_ref_track(m_term, pt, &s.ref) != GHOSTTY_SUCCESS) return;
     m_times.push_back(s);
-    if (m_times.size() > 5000) { ghostty_tracked_grid_ref_free(m_times.front().ref); m_times.pop_front(); }
+    if (m_times.size() > 3000) { ghostty_tracked_grid_ref_free(m_times.front().ref); m_times.pop_front(); }
 }
 
 // asciinema's format, version 2, so that others can play it.

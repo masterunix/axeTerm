@@ -374,6 +374,7 @@ private:
     bool settleReports();
     void tellAccess();
     QPoint m_toldCursor{-1, -1};
+    int m_clusters = -1; // whether joined characters are one, as last told to the terminal
     void selectAt(GhosttySelection &s);
     void put(const QString &text);
     QColor readable(QColor f, const QColor &b) const;

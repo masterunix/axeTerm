@@ -369,6 +369,11 @@ void TerminalView::applyConfig()
     m_look.textBlink = cfg->value("text-blink").toBool();
     m_look.smartCursor = cfg->value("smart-cursor-color").toBool();
     m_look.lineTimes = cfg->value("line-times").toBool();
+    // Emoji made of several characters, flags, accents: one of them takes the room of one. Resets do not change it.
+    if (const int now = cfg->value("grapheme-width-method").toString() != "legacy"; std::exchange(m_clusters, now) != now) {
+        const GhosttyTerminalModeConfig c{GHOSTTY_MODE_GRAPHEME_CLUSTER, now != 0};
+        ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &c); // the current value as well
+    }
     m_look.trail = cfg->value("cursor-trail").toBool();
     m_look.reach = cfg->value("window-padding-color").toString() != "background";
     m_look.cellOpacity = cfg->value("background-opacity-cells").toBool() ? qBound(0.0, cfg->value("background-opacity").toDouble(), 1.0) : 1;
