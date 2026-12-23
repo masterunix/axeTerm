@@ -2020,6 +2020,18 @@ for line in sys.stdin:
         QCOMPARE(js("reader.table(term.selectedText())[1][0]").toString(), QString("a, b"));
         key(Qt::Key_Escape);
         QVERIFY(term()->hasActiveFocus());
+        auto read = [&](const QStringList &l) {
+            QStringList rows;
+            for (const QVariant &r : js(QString("(reader.table(%1.join('\\n')) || []).map(r => r.join('|'))").arg(QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(l)).toJson(QJsonDocument::Compact)))).toList()) rows << r.toString();
+            return rows;
+        };
+        QCOMPARE(read({"Filesystem      Size  Used Avail Use% Mounted on", "dev              16G     0   16G   0% /dev", "/dev/nvme0n1p2  1.9T  1.1T  800G  58% /"}),
+                 QStringList({"Filesystem|Size|Used|Avail|Use%|Mounted on", "dev|16G|0|16G|0%|/dev", "/dev/nvme0n1p2|1.9T|1.1T|800G|58%|/"}));
+        QCOMPARE(read({"total 8", "drwxr-xr-x 1 root root    104 Dec 23 21:10 .", "dr-xr-xr-x 1 root root    150 Dec 22 23:28 ..", "lrwxrwxrwx 1 root root      3 Oct 12  2025 lib64"}).value(0),
+                 QString("drwxr-xr-x|1|root|root|104|Dec|23|21:10|."));
+        QCOMPARE(read({"NAME    READY  STATUS   AGE", "web-1   1/1    Running  3d", "db-0           Pending  4s"}), QStringList({"NAME|READY|STATUS|AGE", "web-1|1/1|Running|3d", "db-0||Pending|4s"}));
+        QVERIFY(read({"This is a text of some lines, and it goes on.", "It is no table. Nobody would say that it is one,", "even if a blank stands under a blank by chance."}).isEmpty());
+        QVERIFY(read({"- one   thing", "- two   things", "- three  things"}).isEmpty());
         js("reader.show('# Title\\n\\n![x](http://127.0.0.1:9/x.png) <img src=http://127.0.0.1:9/y.png> **bold**')");
         auto *words = m_win->findChild<QObject *>("words")->property("textDocument").value<QQuickTextDocument *>();
         QVERIFY(words);
@@ -2058,6 +2070,30 @@ for line in sys.stdin:
         h.write("git push origin main\ngit commit -m x\n#123\nls\n");
         h.close();
         QCOMPARE(m_app->shellHistory(), QStringList({"ls", "git commit -m x", "git push origin main"}));
+        // The others write it in their own ways: zsh turns a bit of some bytes over, fish escapes line breaks
+        const QByteArray shell = qgetenv("SHELL");
+        const QString other = m_dir.filePath("zsh_history");
+        QFile z(other);
+        QVERIFY(z.open(QIODevice::WriteOnly));
+        z.write(": 1700000000:0;echo caf\xc3\x83\x89\n: 1700000001:0;for i in 1 2; do\\\necho $i\\\ndone\nplain\n");
+        z.close();
+        qputenv("SHELL", "/bin/zsh");
+        qputenv("HISTFILE", other.toUtf8());
+        QCOMPARE(m_app->shellHistory(), QStringList({"plain", "for i in 1 2; do\necho $i\ndone", QString::fromUtf8("echo caf\xc3\xa9")}));
+        qunsetenv("HISTFILE");
+        const QByteArray data = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", m_dir.filePath("data").toUtf8());
+        const QString fish = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/fish";
+        QVERIFY(fish.startsWith(m_dir.path())); // not that of whoever runs this
+        QDir().mkpath(fish);
+        QFile y(fish + "/fish_history");
+        QVERIFY(y.open(QIODevice::WriteOnly));
+        y.write("- cmd: printf 'a\\\\nb'\n  when: 1\n- cmd: begin\\nls\\nend\n  when: 2\n");
+        y.close();
+        qputenv("SHELL", "/usr/bin/fish");
+        QCOMPARE(m_app->shellHistory(), QStringList({"begin\nls\nend", "printf 'a\\nb'"}));
+        qputenv("SHELL", shell);
+        data.isEmpty() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", data);
         set("suggest-commands", true);
         QSignalSpy sent(term(), &TerminalView::typed);
         print("\x1b]133;A\x07$ \x1b]133;B\x07git p");

@@ -17,8 +17,28 @@ Rectangle {
             const rows = lines.map(l => cells(l, by)), n = rows[0].length
             if (rows.length > 1 && n > 1 && rows.every(r => r.length === n)) return rows
         }
+        if (lines.some(l => /^\s*(#|>|```|[-*+] )/.test(l))) return null // Markdown
         const wide = lines.map(l => l.trim().split(/\s{2,}/)) // columns of ls, ps, docker...
-        return wide.length > 1 && wide[0].length > 1 && wide.every(r => r.length === wide[0].length) ? wide : null
+        if (wide.length > 1 && wide[0].length > 1 && wide.every(r => r.length === wide[0].length)) return wide
+        return aligned(lines)
+    }
+    // Columns stand under each other: where every line is blank, one ends. df and ls leave a single space between some.
+    function aligned(all) {
+        const lines = all.filter(l => !/^total \d+$/.test(l)).map(l => l.replace(/\s+$/, "")) // ls begins like that
+        if (lines.length < 3 || lines.filter(l => /\S {2,}\S/.test(l)).length < lines.length / 2) return null
+        const width = Math.max(...lines.map(l => l.length))
+        const from = []
+        for (let x = 0, blank = true; x < width; ++x) {
+            const now = lines.every(l => x >= l.length || l[x] === " ")
+            if (blank && !now) from.push(x)
+            blank = now
+        }
+        const rows = lines.map(l => from.map((x, i) => l.slice(x, from[i + 1]).trim()))
+        // "Mounted on" is one name: what has nothing below belongs to the column before.
+        for (let c = from.length - 1; c > 0; --c)
+            if (rows.slice(1).every(r => !r[c])) for (const r of rows) { const more = r.splice(c, 1)[0]; if (more) r[c - 1] += " " + more }
+        const filled = rows.slice(1).reduce((n, r) => n + r.filter(v => v).length, 0)
+        return rows[0].length > 2 && filled > 0.6 * rows[0].length * (rows.length - 1) ? rows : null
     }
     function cells(line, by) {
         const l = []

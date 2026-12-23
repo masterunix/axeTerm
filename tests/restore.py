@@ -62,7 +62,7 @@ class World:
         for pid in filter(str.isdigit, os.listdir("/proc") if os.path.isdir("/proc") else []):
             try:
                 with open(f"/proc/{pid}/environ", "rb") as f:
-                    if self.run_.encode() in f.read() and int(pid) != os.getpid():
+                    if self.dir.encode() in f.read() and int(pid) != os.getpid():
                         os.kill(int(pid), signal.SIGKILL)
             except (OSError, ValueError):
                 pass
@@ -831,6 +831,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
     else:
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # stopped by a timeout: clean up all the same
         world = World()
         try:
             SCENARIOS[sys.argv[2]](world)

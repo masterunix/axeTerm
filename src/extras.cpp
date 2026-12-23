@@ -303,11 +303,26 @@ QStringList App::shellHistory() const
     };
     const QString home = QDir::homePath(), data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     const QString shell = qEnvironmentVariable("SHELL").section('/', -1);
-    if (shell == "fish") { for (const QByteArray &b : lines(data + "/fish/fish_history")) if (b.startsWith("- cmd: ")) l << QString::fromUtf8(b.mid(7)); }
+    if (shell == "fish") { for (const QByteArray &b : lines(data + "/fish/fish_history")) if (b.startsWith("- cmd: ")) {
+        QString c; // a line break is \\n there, and a backslash two
+        const QString raw = QString::fromUtf8(b.mid(7));
+        for (qsizetype i = 0; i < raw.size(); ++i) {
+            if (raw[i] == '\\' && i + 1 < raw.size() && (raw[i + 1] == 'n' || raw[i + 1] == '\\')) c += raw[++i] == 'n' ? QChar('\n') : QChar('\\');
+            else c += raw[i];
+        }
+        l << c;
+    } }
     else if (shell == "zsh") {
         static const QRegularExpression stamp("^: \\d+:\\d+;");
         const QString own = qEnvironmentVariable("HISTFILE");
-        for (const QByteArray &b : lines(own.isEmpty() ? home + "/.zsh_history" : own)) l << QString::fromUtf8(b).remove(stamp);
+        QString open; // a command of several lines has a backslash at the end of each
+        for (const QByteArray &b : lines(own.isEmpty() ? home + "/.zsh_history" : own)) {
+            QByteArray plain; // zsh writes some bytes as 0x83 and the byte with one bit turned over
+            for (qsizetype i = 0; i < b.size(); ++i) plain += uchar(b[i]) == 0x83 && i + 1 < b.size() ? char(b[++i] ^ 32) : b[i];
+            QString c = QString::fromUtf8(plain);
+            if (open.isEmpty()) c.remove(stamp); else c = std::exchange(open, {}) + '\n' + c;
+            if (c.endsWith('\\')) { c.chop(1); open = c; } else l << c;
+        }
     } else for (const QByteArray &b : lines(home + "/.bash_history")) if (!b.startsWith('#')) l << QString::fromUtf8(b);
     std::reverse(l.begin(), l.end());
     l.removeAll({});
