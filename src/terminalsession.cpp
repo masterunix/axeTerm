@@ -185,7 +185,7 @@ void TerminalView::start()
     }
     QString command = m_command.isEmpty() ? cfg->value("command").toString() : m_command;
     const bool custom = !command.isEmpty();
-    QStringList args = custom ? QProcess::splitCommand(command) : QStringList{Platform::loginShell()};
+    QStringList args = custom ? Platform::splitWords(command) : QStringList{Platform::loginShell()};
     PtyOptions o;
     o.program = findProgram(args.value(0)).toStdString();
     if (o.program.empty()) o.program = args.value(0).toStdString();
@@ -645,7 +645,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
             now->ms = int(qMin<qint64>(m_commandTimer.elapsed(), INT_MAX));
         }
         const int secs = int(m_commandTimer.elapsed() / 1000);
-        QMetaObject::invokeMethod(this, [this, code, secs] { emit commandFinished(code, secs); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, code, secs, command = m_lastCommand] { emit commandFinished(code, secs, command); }, Qt::QueuedConnection);
         break;
     }
     default: break;
@@ -771,8 +771,7 @@ QString TerminalView::sshCommand() const
     QStringList l{QCoreApplication::applicationDirPath() + "/axectl", "ssh"};
     if (!m_remoteDir.isEmpty()) l << "--axe-dir" << m_remoteDir;
     l << m_sshArgs;
-    for (QString &a : l) a = '"' + a.replace('"', "\"\"\"") + '"'; // undone by QProcess::splitCommand
-    return l.join(' ');
+    return Platform::joinWords(l);
 }
 
 // What scp needs to go the way our ssh went.
@@ -1089,7 +1088,7 @@ QString TerminalView::busyProcess() const
     if (!job.isEmpty() || !m_direct || !m_pty || m_exited) return job;
     // Without a shell the program itself is what would be lost.
     const QString name = QString::fromStdString(Pty::processName(m_pty->pid()));
-    return name.isEmpty() ? QFileInfo(QProcess::splitCommand(m_command).value(0)).fileName() : name;
+    return name.isEmpty() ? QFileInfo(Platform::splitWords(m_command).value(0)).fileName() : name;
 }
 
 QString TerminalView::currentDirectory() const
@@ -1102,7 +1101,7 @@ QString TerminalView::currentDirectory() const
     return m_cwd;
 }
 
-void TerminalView::sendBytes(const QByteArray &b) { writeUser(b); }
+bool TerminalView::sendBytes(const QByteArray &b) { return writeUser(b); }
 
 void TerminalView::sendEscaped(const QString &text)
 {

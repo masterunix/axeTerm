@@ -109,9 +109,13 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
         const QString what = p.value("action").toString();
         if (what.isEmpty()) return fail("needs action");
         if (!id.isEmpty() && !t) return fail("no such pane");
+        // A new pane is the answer, wherever the focus is by now: a new window gets it later.
+        m_made.clear();
+        m_found = !t;
         emit performIn(t, what);
+        if (!m_found) return fail("the pane is in no window");
         auto *now = inFront ? inFront() : nullptr;
-        return {{"ok", true}, {"pane", now ? now->paneId() : QString()}};
+        return {{"ok", true}, {"pane", !m_made.isEmpty() ? m_made : now ? now->paneId() : QString()}};
     }
     auto hide = [&](const QString &s) { return p.value("redact").toBool() && Config::instance()->value("ai-redact").toBool() ? Ai::redact(s) : s; };
     if (!t) return fail(QStringList{"text", "send", "focus", "last_run"}.contains(method) ? "no such pane" : "unknown method " + method);
@@ -127,11 +131,14 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
         return QJsonObject::fromVariantMap(r);
     }
     if (method == "send") {
-        if (p.value("paste").toBool()) t->pasteText(text, true);
-        else t->sendBytes(text.toUtf8());
+        if (!(p.value("paste").toBool() ? t->pasteText(text, true) : t->sendBytes(text.toUtf8()))) return fail("the pane takes no input: it is read-only");
         return ok;
     }
-    if (method == "focus") { emit revealPane(t); return ok; }
+    if (method == "focus") {
+        m_found = false;
+        emit revealPane(t);
+        return m_found ? ok : fail("the pane is in no window");
+    }
     return fail("unknown method " + method);
 }
 
@@ -230,6 +237,7 @@ void Api::tell(const QString &event, QJsonObject what)
 void Api::adopt(TerminalView *t)
 {
     const QString id = t->paneId();
+    m_made = id;
     tell("pane_opened", {{"pane", id}});
     connect(t, &QObject::destroyed, this, [this, id] { tell("pane_closed", {{"pane", id}}); emit agentsChanged(); });
     connect(t, &TerminalView::titleChanged, this, [this, t, id] { tell("title", {{"pane", id}, {"title", t->title()}}); });
@@ -237,8 +245,8 @@ void Api::adopt(TerminalView *t)
     connect(t, &TerminalView::processChanged, this, [this, t, id] { tell("process", {{"pane", id}, {"process", t->process()}}); });
     connect(t, &TerminalView::bell, this, [this, id] { tell("bell", {{"pane", id}}); });
     connect(t, &TerminalView::commandStarted, this, [this, id](const QString &c) { tell("command_started", {{"pane", id}, {"command", c}}); });
-    connect(t, &TerminalView::commandFinished, this, [this, t, id](int code, int secs) {
-        tell("command_finished", {{"pane", id}, {"command", t->lastRun(false).value("command").toString()}, {"exit_code", code}, {"seconds", secs}});
+    connect(t, &TerminalView::commandFinished, this, [this, id](int code, int secs, const QString &command) {
+        tell("command_finished", {{"pane", id}, {"command", command}, {"exit_code", code}, {"seconds", secs}});
     });
     connect(t, &QQuickItem::activeFocusChanged, this, [this, id](bool on) { if (on) tell("focus", {{"pane", id}}); });
     connect(t, &TerminalView::agentChanged, this, [this, t, id] {

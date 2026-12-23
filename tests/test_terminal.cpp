@@ -394,6 +394,158 @@ private slots:
         f.close();
         m_cfg->reload();
     }
+    void wordsStayWords()
+    {
+        for (const QStringList &l : {QStringList{"hello", "", "two words", "x\"y", "final"}, {"", "a", ""}, {"", "", ""}, {"\"", "\"\"", "\"\"\"", "a\"", "\"a", " ", "a \" b"}})
+            QCOMPARE(Platform::splitWords(Platform::joinWords(l)), l);
+        for (const QString &c : {QString("vim  +3 \"my file\" "), QString("a\"b c\"d"), QString("sh -c \"echo \"\"\"hi\"\"\" there\""), QString("  "), QString()})
+            QCOMPARE(Platform::splitWords(c), QProcess::splitCommand(c));
+    }
+    void screenReadersFindTheirPlace()
+    {
+        TerminalView::installAccess();
+        auto *t = show("alpha beta gamma\nagain beta here\n\xe6\x96\xb0 \xf0\x9f\x98\x80 beta\nEND");
+        QTRY_VERIFY(t->screenText().contains("END"));
+        auto *a = QAccessible::queryAccessibleInterface(t)->textInterface();
+        auto chosen = [&] { int from = -1, to = -1; a->selection(0, &from, &to); return QPair(from, to); };
+        const QString all = a->text(0, a->characterCount());
+        t->clearSelection();
+        QCOMPARE(a->selectionCount(), 0);
+        qsizetype at = -1;
+        for (const QPointF &where : {QPointF(7.5, 0.5), QPointF(7.5, 1.5), QPointF(7.5, 2.5)}) {
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+            const QPoint p = cell(t, where.x(), where.y());
+            QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, p);
+            QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, p);
+            QCOMPARE(t->selectedText(), QString("beta"));
+            at = all.indexOf("beta", at + 1);
+            QCOMPARE(chosen(), QPair(int(at), int(at + 4)));
+            QCOMPARE(a->selectionCount(), 1);
+        }
+        t->clearSelection();
+        // The cursor in the middle of a line, at its end, below the text, and far down
+        t->printForTest("\x1b[2J\x1b[Hstart here\x1b[6D");
+        QTRY_COMPARE(a->characterCount(), 10);
+        QCOMPARE(a->cursorPosition(), 4);
+        t->printForTest("\x1b[2C");
+        QCOMPARE(a->cursorPosition(), 6);
+        t->printForTest("\x1b[1;11H");
+        QCOMPARE(a->cursorPosition(), 10);
+        t->printForTest("\x1b[3;1Hthird\x1b[1;3H");
+        QTRY_VERIFY(a->text(0, 99).endsWith("third"));
+        QCOMPARE(a->cursorPosition(), 2);
+        t->printForTest("\x1b[5;1H");
+        QCOMPARE(a->cursorPosition(), a->characterCount());
+        QByteArray much;
+        for (int i = 0; i < 3000; ++i) much += "line " + QByteArray::number(i) + "\r\n";
+        t->printForTest(much + "prompt$ ab\x1b[D");
+        QTRY_VERIFY(a->text(0, a->characterCount()).endsWith("prompt$ ab"));
+        QCOMPARE(a->cursorPosition(), a->characterCount() - 1);
+        t->selectAll(); // only its end is shown
+        QCOMPARE(chosen(), QPair(0, a->characterCount()));
+    }
+    void resettingIsForTheScreen()
+    {
+        auto *t = record("");
+        t->setProperty("readOnly", true);
+        t->printForTest("example");
+        t->selectAll();
+        QVERIFY(t->hasSelection());
+        QGuiApplication::clipboard()->setText("precious");
+        t->resetTerminal();
+        QVERIFY(!t->hasSelection());
+        t->copy();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("precious"));
+        QTest::qWait(150);
+        QCOMPARE(keys(), QByteArray()); // the program hears nothing of it
+        QVERIFY(!t->sendBytes("x"));
+        QVERIFY(!t->pasteText("x", true));
+        t->setProperty("readOnly", false);
+        t->resetTerminal();
+        QTRY_COMPARE(keys(), QByteArray("\x0c"));
+    }
+    void answersArriveWhole()
+    {
+        const QByteArray text = "caf\xc3\xa9 \xe4\xbd\xa0\xe5\xa5\xbd \x1b[31mred\x1b[0m \xf0\x9f\x98\x80\nend \x1b]0;t\x1b\\ok \xe5\xa5\xbd";
+        const QString right = QString::fromUtf8("caf\xc3\xa9 \xe4\xbd\xa0\xe5\xa5\xbd red \xf0\x9f\x98\x80\nend ok \xe5\xa5\xbd");
+        // A byte at a time is every way to cut it
+        file("slow-ai.py", "import sys, time\nfor b in open(sys.argv[1], 'rb').read():\n    sys.stdout.buffer.write(bytes([b])); sys.stdout.flush(); time.sleep(.004)\n");
+        file("answer", text);
+        const QVariant was = m_cfg->value("ai-command");
+        m_cfg->set("ai-command", "python3 " + m_dir.filePath("slow-ai.py") + ' ' + m_dir.filePath("answer"));
+        Ai ai;
+        QString got;
+        QStringList ends;
+        connect(&ai, &Ai::text, this, [&](const QString &t) { got += t; });
+        connect(&ai, &Ai::finished, this, [&](const QString &e) { ends << e; });
+        ai.ask("ok");
+        QTRY_COMPARE(ends.size(), 1);
+        QCOMPARE(ends[0], QString());
+        QCOMPARE(got, right);
+        got.clear();
+        file("half.sh", "cat >/dev/null; printf 'first half'; echo 'backend ended' >&2; exit 3");
+        m_cfg->set("ai-command", "sh " + m_dir.filePath("half.sh"));
+        ai.ask("ok");
+        QTRY_COMPARE(ends.size(), 2);
+        QCOMPARE(got, QString("first half"));
+        QCOMPARE(ends[1], QString("backend ended"));
+        m_cfg->set("ai-command", was);
+        m_cfg->unset("ai-command");
+    }
+    void eachCommandHasItsOwnEnd()
+    {
+        auto *t = show("ready");
+        QTRY_VERIFY(t->screenText().contains("ready"));
+        QSignalSpy done(t, &TerminalView::commandFinished);
+        auto run = [](const QByteArray &name, int code) { return "\x1b]133;A\x07$ \x1b]133;B\x07" + name + "\r\n\x1b]133;C\x07out\r\n\x1b]133;D;" + QByteArray::number(code) + "\x07"; };
+        t->printForTest(run("first", 3) + run("second", 7));
+        QTRY_COMPARE(done.size(), 2);
+        QCOMPARE(done[0][2].toString(), QString("first"));
+        QCOMPARE(done[0][0].toInt(), 3);
+        QCOMPARE(done[1][2].toString(), QString("second"));
+        QCOMPARE(done[1][0].toInt(), 7);
+    }
+    void helpersDoNotAnswerForOthers()
+    {
+        Agent a;
+        auto on = [&](const char *json) { return a.hook(QJsonDocument::fromJson(json).object()); };
+        on(R"({"hook_event_name":"UserPromptSubmit","prompt":"x"})");
+        on(R"({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"description":"Parent"}})");
+        on(R"({"hook_event_name":"Notification","notification_type":"permission_prompt","message":"needs you"})");
+        on(R"({"hook_event_name":"PreToolUse","agent_id":"helper","tool_name":"Read"})");
+        on(R"({"hook_event_name":"PostToolUse","agent_id":"helper","tool_name":"Read"})");
+        QCOMPARE(a.state, QString("waiting"));
+        QVERIFY(a.unseen && a.message.contains("Parent"));
+        on(R"({"hook_event_name":"PermissionRequest","agent_id":"helper","tool_name":"Bash","tool_input":{"description":"Child"}})");
+        on(R"({"hook_event_name":"PostToolUse","tool_name":"Bash"})");
+        QCOMPARE(a.state, QString("waiting")); // now for the helper
+        on(R"({"hook_event_name":"PostToolUse","agent_id":"helper","tool_name":"Bash"})");
+        QCOMPARE(a.state, QString("working"));
+        on(R"({"hook_event_name":"Notification","notification_type":"permission_prompt","message":"needs you"})");
+        QCOMPARE(a.state, QString("waiting"));
+        on(R"({"hook_event_name":"PostToolUse","agent_id":"helper","tool_name":"Bash"})"); // nobody said whose it was
+        QCOMPARE(a.state, QString("working"));
+        on(R"({"hook_event_name":"PermissionRequest","tool_name":"Bash"})");
+        on(R"({"hook_event_name":"UserPromptSubmit","prompt":"never mind"})");
+        QCOMPARE(a.state, QString("working"));
+        on(R"({"hook_event_name":"PostToolUse","agent_id":"helper","tool_name":"Read"})");
+        QCOMPARE(a.state, QString("working"));
+    }
+    void aNewPaneIsWhereItBelongs()
+    {
+        // Asked at once: not our own folder and name, which the process has before the program starts
+        for (int i = 0; i < 25; ++i) {
+            PtyOptions o;
+            o.program = "/bin/sleep";
+            o.argv = {"sleep", "5"};
+            o.cwd = "/usr";
+            std::string error;
+            auto p = Pty::spawn(o, [](int) {}, error);
+            QVERIFY(p);
+            QCOMPARE(QString::fromStdString(Pty::processCwd(p->pid())), QString("/usr"));
+            QCOMPARE(QString::fromStdString(Pty::processName(p->pid())), QString("sleep"));
+        }
+    }
     void programsLearnThatWeListen()
     {
         file("ask.sh", "stty raw -echo; printf '\\033]7501;?\\007'; head -c 12 | od -An -c | tr -d ' \\n'; sleep 60");
@@ -661,6 +813,15 @@ private slots:
         QVERIFY(t->hasSelection());
         t->copy();
         QCOMPARE(QGuiApplication::clipboard()->text(), QString("beta"));
+        // Other ends of a word, and the usual ones again
+        for (const QString &stops : {QString(","), QString()}) {
+            if (stops.isEmpty()) m_cfg->unset("selection-word-chars");
+            else m_cfg->set("selection-word-chars", stops);
+            t->clearSelection();
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+            for (int i = 0; i < 2; ++i) QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, at);
+            QCOMPARE(t->selectedText(), stops.isEmpty() ? QString("beta") : QString("alpha beta gamma"));
+        }
     }
     void mouseReporting()
     {
@@ -822,6 +983,106 @@ private slots:
         qInfo("%.1f MB in %lld ms", double(d.size()) / 1e6, e.elapsed());
     }
 
+    void settingsAreNotLost()
+    {
+        auto read = [&](const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        // A file that may not be written
+        const QString p = file("firm", "look = plain\nfont-size = 11\n");
+        {
+            Config c(p);
+            QFile::setPermissions(p, QFile::ReadOwner);
+            if (QFile(p).open(QIODevice::ReadWrite)) QSKIP("permissions mean nothing to this user");
+            c.set("font-size", 20.0);
+            c.set("palette", "3=#112233");
+            QTRY_VERIFY(!c.errors().isEmpty());
+            QVERIFY(c.errors()[0].contains(p));
+            QVERIFY(!c.addLine("trigger", "notify Success").isEmpty());
+            QVERIFY(!c.setShortcut("copy", Qt::Key_X, Qt::ControlModifier));
+            c.reload();
+            QCOMPARE(c.value("font-size").toDouble(), 20.0); // it holds until we end
+            QCOMPARE(c.color("3"), QColor("#112233"));
+            QCOMPARE(read(p), QByteArray("look = plain\nfont-size = 11\n"));
+            QFile::setPermissions(p, QFile::ReadOwner | QFile::WriteOwner);
+            c.flush();
+            QCOMPARE(read(p), QByteArray("look = plain\nfont-size = 20\npalette = 3=#112233\n"));
+            QVERIFY(c.errors().isEmpty());
+            QCOMPARE(c.addLine("trigger", "notify Success"), QString());
+            QCOMPARE(c.triggers().size(), 1);
+        }
+        // One that may not even be read
+        const QString q = file("shut", "font-size = 17\n# preserve these\n");
+        {
+            Config c(q);
+            QFile::setPermissions(q, QFile::WriteOwner);
+            QVERIFY(c.addLine("trigger", "notify Success").contains(q));
+            c.set("font-size", 9.0);
+            c.flush();
+            QFile::setPermissions(q, QFile::ReadOwner | QFile::WriteOwner);
+            QCOMPARE(read(q), QByteArray("font-size = 17\n# preserve these\n"));
+        }
+        // One that is not there yet
+        {
+            Config c(m_dir.filePath("fresh"));
+            QCOMPARE(c.addLine("trigger", "notify Success"), QString());
+            QVERIFY(read(m_dir.filePath("fresh")).endsWith("\ntrigger = notify Success\n"));
+        }
+        // A file included later has the last word, so ours goes behind it
+        const QString deep = file("deep.conf", "palette = 1=#111111\n"), more = file("later.conf", "font-size = 15\nconfig-file = deep.conf\n");
+        const QString r = file("front", "font-size = 11\npalette = 1=#222222\npalette = 2=#333333\n# mine\nconfig-file = later.conf\nbold-is-bright = true\n");
+        Config c(r);
+        QCOMPARE(c.value("font-size").toDouble(), 15.0);
+        c.set("font-size", 24.0);
+        c.set("palette", "1=#abcdef");
+        c.set("palette", "2=#fedcba");
+        c.flush();
+        c.reload();
+        QCOMPARE(c.value("font-size").toDouble(), 24.0);
+        QCOMPARE(c.color("1"), QColor("#abcdef"));
+        QCOMPARE(c.color("2"), QColor("#fedcba"));
+        QCOMPARE(read(r), QByteArray("palette = 2=#fedcba\n# mine\nconfig-file = later.conf\nbold-is-bright = true\nfont-size = 24\npalette = 1=#abcdef\n"));
+        QCOMPARE(read(more), QByteArray("font-size = 15\nconfig-file = deep.conf\n"));
+        QCOMPARE(read(deep), QByteArray("palette = 1=#111111\n"));
+        c.set("font-size", 25.0); // and now it stays where it is
+        c.flush();
+        QVERIFY(read(r).endsWith("font-size = 25\npalette = 1=#abcdef\n"));
+    }
+    void shortcutsWithAConditionAreShortcuts()
+    {
+        const QString p = file("cond", "keybind = ctrl+c=performable:copy\n");
+        Config c(p);
+        QVERIFY(c.shortcutChanged("copy"));
+        QVERIFY(c.setShortcut("copy", 0, 0));
+        QCOMPARE(c.shortcutFor("copy"), QString());
+        QCOMPARE(c.actionForChord(Qt::Key_C, kCtrl), QString());
+        QVERIFY(c.setShortcut("copy", Qt::Key_X, kCtrl));
+        c.reload();
+        QCOMPARE(c.actionForChord(Qt::Key_X, kCtrl), QString("copy"));
+        QCOMPARE(c.actionForChord(Qt::Key_C, kCtrl), QString());
+        c.resetShortcut("copy");
+        QVERIFY(!c.shortcutChanged("copy"));
+    }
+    void sharedLooksKeepTheirColors()
+    {
+        Config c(file("sharing", "look = ibm-3278\nbackground = #102030\nforeground = #feddcc\npalette = 1=#abcdef\npalette = 33=#012345\ncursor-color = #ff3344\nlink-color = #09f9aa\n"));
+        const QString name = c.saveLook("Test Tube"), was = m_dir.filePath("looks/" + name + ".look"), copy = m_dir.filePath("copy.look");
+        QVERIFY(QFile::copy(was, copy));
+        c.deleteLook("none");
+        QVERIFY(QFile::remove(was));
+        c.reload();
+        c.applyLook("plain");
+        QCOMPARE(c.importLook(QUrl::fromLocalFile(copy)), name);
+        c.reload();
+        QCOMPARE(c.color("1"), QColor("#abcdef"));
+        QCOMPARE(c.color("33"), QColor("#012345"));
+        QFile a(copy), b(was);
+        QVERIFY(a.open(QIODevice::ReadOnly) && b.open(QIODevice::ReadOnly));
+        QCOMPARE(b.readAll(), a.readAll());
+        QVERIFY(!c.importLook(QUrl::fromLocalFile(file("only.look", "title = Only\nbackground = #010203\nforeground = nonsense\n"))).isEmpty());
+        QFile only(m_dir.filePath("looks/only.look"));
+        QVERIFY(only.open(QIODevice::ReadOnly));
+        const QByteArray text = only.readAll();
+        QVERIFY(text.contains("#010203") && !text.contains("nonsense"));
+    }
     void configKeepsTheFile()
     {
         const QByteArray before = "# my notes\nlook = boring\n\nbloom = 0.9   \n# keep = me\nkeybind = ctrl+shift+s=split_right\n";

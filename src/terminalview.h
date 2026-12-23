@@ -117,6 +117,7 @@ public:
     QVariantMap agent() const { return m_agent.map(); }
     static void installAccess();
     quint64 contentStamp() const { return m_stamp; }
+    qsizetype textAfter(bool cursor) const; // for screen readers
     qint64 lastFocus() const { return m_lastFocus; }
     // As if the program had printed it.
     Q_INVOKABLE void printForTest(const QByteArray &b) { feed(b.constData(), size_t(b.size())); updateMeta(); damage(); }
@@ -163,7 +164,7 @@ public:
     Q_INVOKABLE void copy();
     Q_INVOKABLE void paste();
     Q_INVOKABLE void pasteSelection();
-    Q_INVOKABLE void pasteText(const QString &text, bool confirmed = false);
+    Q_INVOKABLE bool pasteText(const QString &text, bool confirmed = false);
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearScreen();
     Q_INVOKABLE void resetTerminal();
@@ -176,7 +177,7 @@ public:
     Q_INVOKABLE void search(const QString &needle);
     Q_INVOKABLE void searchNext(bool older);
     Q_INVOKABLE void endSearch();
-    Q_INVOKABLE void sendBytes(const QByteArray &bytes);
+    Q_INVOKABLE bool sendBytes(const QByteArray &bytes); // false if the pane is read-only
     Q_INVOKABLE void sendEscaped(const QString &text); // understands \n \e \x1b
     Q_INVOKABLE void zoomFont(double delta) { setFontSize(fontSize() + delta); }
     Q_INVOKABLE void resetFont() { setFontSize(0); }
@@ -285,7 +286,7 @@ signals:
     void contextMenuRequested(double x, double y);
     void pasteNeedsConfirmation(const QString &text);
     void notification(const QString &title, const QString &body);
-    void commandFinished(int exitCode, int seconds);
+    void commandFinished(int exitCode, int seconds, const QString &command);
 
 protected:
     void componentComplete() override;
@@ -372,6 +373,7 @@ private:
     void showReports();
     bool settleReports();
     void tellAccess();
+    QPoint m_toldCursor{-1, -1};
     void selectAt(GhosttySelection &s);
     void put(const QString &text);
     QColor readable(QColor f, const QColor &b) const;

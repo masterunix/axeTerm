@@ -74,7 +74,7 @@ Rectangle {
             }
             const other = panel.target.actionForChord(key, modifiers)
             panel.record("")
-            if (!panel.target.setShortcut(action, key, modifiers)) panel.win.say("That key cannot be used")
+            if (!panel.target.setShortcut(action, key, modifiers)) panel.win.say(panel.target.errors.find(e => e.startsWith("Not saved")) || "That key cannot be used")
             else if (other && other !== action) panel.win.say("Taken from \"" + panel.titleOf(other) + "\"")
         }
     }

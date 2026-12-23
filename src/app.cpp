@@ -42,6 +42,7 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     m_notesTimer.setSingleShot(true);
     m_notesTimer.setInterval(500);
     connect(&m_notesTimer, &QTimer::timeout, this, &App::writeNotes);
+    connect(Config::instance(), &Config::changed, this, [this] { m_typed.clear(); });
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_notesTimer.isActive()) writeNotes(); });
     m_foldersTimer.setSingleShot(true);
     connect(&m_foldersTimer, &QTimer::timeout, this, [this] {
@@ -152,10 +153,12 @@ void App::remote(const QString &line)
     if (line == "drop-down") toggleDropDown();
     else if (line.startsWith("arrangement ")) saveArrangement(line.mid(12));
     else if (line == "toggle") {
-        if (m_windows.isEmpty()) { newWindow(); return; } // kept running without one
-        const bool shown = std::any_of(m_windows.cbegin(), m_windows.cend(), [](const auto &w) { return w && w->isVisible(); });
-        for (const auto &w : std::as_const(m_windows)) {
-            if (!w || w == m_dropDown) continue;
+        // The drop-down has a key of its own.
+        QList<QQuickWindow *> own;
+        for (const auto &w : std::as_const(m_windows)) if (w && w != m_dropDown) own << w;
+        if (own.isEmpty()) { newWindow(); return; } // kept running without one
+        const bool shown = std::any_of(own.cbegin(), own.cend(), [](QQuickWindow *w) { return w->isVisible(); });
+        for (QQuickWindow *w : std::as_const(own)) {
             w->setVisible(!shown);
             if (!shown) { w->raise(); w->requestActivate(); }
         }
@@ -198,6 +201,9 @@ bool App::eventFilter(QObject *o, QEvent *e)
     auto *terminal = qobject_cast<TerminalView *>(w->activeFocusItem());
     QString spec;
     if (terminal && !held.contains(k->key())) {
+        // Begun in another pane, or with keys that have changed since: that is over.
+        if (m_typedIn != terminal || !terminal->config()->hasSequences()) m_typed.clear();
+        m_typedIn = terminal;
         const bool begun = !m_typed.isEmpty();
         bool pending = false;
         spec = terminal->config()->sequenceFor(m_typed, k, &pending);

@@ -1,5 +1,6 @@
 // axeTerm - what a pane leaves for the next axeTerm, and how it takes that up again. GPL-3.0-or-later.
 #include "session.h"
+#include "platform.h"
 #include "terminalview.h"
 #include <QDateTime>
 #include <QGuiApplication>
@@ -255,7 +256,7 @@ QVariantMap TerminalView::keepsake() const
         else m["type"] = r.typed + '\r';
     } else if (m_direct) {
         if (m_command.startsWith("tmux -CC")) { m["command"] = m_command; return m; } // it only attaches again
-        QStringList words = QProcess::splitCommand(m_command);
+        QStringList words = Platform::splitWords(m_command);
         static const QRegularExpression plain("^[\\w@%+=:,./-]+$");
         if (!harmless(m_command)) return m;
         for (QString &w : words) if (!plain.match(w).hasMatch()) w = "'" + w.replace('\'', "'\\''") + "'";

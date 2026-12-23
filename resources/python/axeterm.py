@@ -14,8 +14,10 @@ Put such a file in ~/.config/axeterm/scripts and it is in the command palette; i
 scripts/autostart it starts with axeTerm. Anything else needs "api = true".
 """
 import asyncio
+import collections
 import json
 import os
+import sys
 
 __all__ = ["run", "connect", "App", "Window", "Tab", "Pane", "Error"]
 
@@ -28,7 +30,13 @@ def _socket_path():
     path = os.environ.get("AXETERM_SOCKET")
     if path:
         return path
-    base = os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("TMPDIR") or "/tmp"
+    # Where axeTerm listens: what Qt calls the runtime location.
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/axeterm.sock")
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not base or not os.path.isdir(base):
+        import pwd
+        base = os.path.join(os.environ.get("TMPDIR") or "/tmp", "runtime-" + pwd.getpwuid(os.geteuid()).pw_name)
     return os.path.join(base, "axeterm.sock")
 
 
@@ -62,12 +70,14 @@ class Pane:
 
     async def send(self, text):
         """Type text, exactly as it is."""
+        await self.app._sending(self.id)
         await self.app.call("send", pane=self.id, text=text)
 
     async def send_line(self, text):
         await self.send(text + "\r")
 
     async def paste(self, text):
+        await self.app._sending(self.id)
         await self.app.call("send", pane=self.id, text=text, paste=True)
 
     async def text(self, what="all"):
@@ -82,7 +92,7 @@ class Pane:
         await self.app.call("focus", pane=self.id)
 
     async def perform(self, action):
-        """Any action from the configuration guide. Returns the pane in front afterwards."""
+        """Any action from the configuration guide. Returns the pane it made, or the one in front afterwards."""
         return await self.app.perform(action, self)
 
     async def split(self, down=False, before=False):
@@ -105,10 +115,30 @@ class Pane:
         await self.app.call("notify", pane=self.id, title=title, body=body)
 
     async def wait_for(self, *events):
-        """The next such event about this pane."""
-        async for event in self.app.events(*events):
-            if event.get("pane") == self.id:
-                return event
+        """The next such event about this pane. After send() that is the first one since then,
+        even if it came before you asked: a quick command may be done by now."""
+        app, wanted = self.app, set(events)
+        seen = app._since.get(self.id, app._count)
+        queue = asyncio.Queue()
+        entry = (queue, wanted | {"pane_closed"} if wanted else wanted)
+        app._listeners.append(entry)
+        try:
+            await app._subscribe()
+            while True:
+                for number, event in list(app._recent):
+                    if number <= seen or event.get("pane") != self.id:
+                        continue
+                    if not wanted or event["event"] in wanted:
+                        if self.id in app._since:
+                            app._since[self.id] = number
+                        return event
+                    if event["event"] == "pane_closed":
+                        raise Error("the pane is gone")
+                seen = max(seen, app._count)
+                if await queue.get() is None:
+                    raise Error("axeTerm has ended")
+        finally:
+            app._listeners.remove(entry)
 
 
 class Tab:
@@ -125,6 +155,8 @@ class App:
     def __init__(self, reader, writer):
         self._reader, self._writer = reader, writer
         self._next, self._answers, self._listeners, self._events = 0, {}, [], None
+        self._recent, self._count, self._since = collections.deque(maxlen=1000), 0, {}  # events, numbered, and what was sent when
+        self._ended = False
         self._task = asyncio.ensure_future(self._read())
 
     async def _read(self):
@@ -132,6 +164,8 @@ class App:
             while line := await self._reader.readline():
                 message = json.loads(line)
                 if "event" in message:
+                    self._count += 1
+                    self._recent.append((self._count, message))
                     for queue, wanted in self._listeners:
                         if not wanted or message["event"] in wanted:
                             queue.put_nowait(message)
@@ -141,6 +175,7 @@ class App:
                     else:
                         waiting.set_result(message.get("result", {}))
         finally:
+            self._ended = True
             for waiting in self._answers.values():
                 if not waiting.done():
                     waiting.set_exception(Error("axeTerm has ended"))
@@ -149,11 +184,29 @@ class App:
 
     async def call(self, method, **params):
         """Any method from docs/plugins.md."""
+        if self._ended:
+            raise Error("axeTerm has ended")
         self._next += 1
         waiting = self._answers[self._next] = asyncio.get_running_loop().create_future()
         self._writer.write(json.dumps({"id": self._next, "method": method, "params": params}).encode() + b"\n")
         await self._writer.drain()
         return await waiting
+
+    async def _subscribe(self):
+        """Once for all listeners. All of them hear if it is refused, and the next one asks again."""
+        if self._events is None:
+            self._events = asyncio.ensure_future(self.call("subscribe", events=[]))
+        asked = self._events
+        try:
+            await asyncio.shield(asked)
+        except Error:
+            if self._events is asked:
+                self._events = None
+            raise
+
+    async def _sending(self, pane):
+        await self._subscribe()
+        self._since[pane] = self._count
 
     async def events(self, *names):
         """Events as they happen: async for event in app.events("bell", "agent")"""
@@ -161,9 +214,7 @@ class App:
         entry = (queue, set(names))
         self._listeners.append(entry)
         try:
-            if self._events is None:
-                self._events = True
-                await self.call("subscribe", events=[])
+            await self._subscribe()
             while (event := await queue.get()) is not None:
                 yield event
         finally:

@@ -1,6 +1,7 @@
 // axectl - talks to the axeTerm around it. GPL-3.0-or-later.
 // Deliberately without Qt: agents call it for every step they take, and it has
 // to be gone again within a millisecond or two.
+#include <pwd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -160,9 +161,11 @@ static int ssh(std::vector<std::string> args)
             perror("ssh");
             _exit(127);
         }
-        for (int s : {SIGINT, SIGQUIT}) signal(s, SIG_IGN); // for ssh, not for us
+        void (*was2[2])(int) = {signal(SIGINT, SIG_IGN), signal(SIGQUIT, SIG_IGN)}; // for ssh, not for us
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        signal(SIGINT, was2[0]); // the next ssh would inherit it
+        signal(SIGQUIT, was2[1]);
         tell("ssh", pane + ",\"host\":\"\"");
         const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
         if (code != 255 || time(nullptr) - began < 5) return code; // ended, or never got there
@@ -171,13 +174,31 @@ static int ssh(std::vector<std::string> args)
         termios was{}, raw{};
         tcgetattr(0, &was);
         raw = was;
-        raw.c_lflag &= tcflag_t(~(ICANON | ECHO));
+        raw.c_lflag &= tcflag_t(~(ICANON | ECHO | ISIG)); // Ctrl+C is an answer, too
         tcsetattr(0, TCSANOW, &raw);
         char c = 0;
         while (read(0, &c, 1) == 1 && c != '\n' && c != '\r' && c != 'q' && c != 3) {}
         tcsetattr(0, TCSANOW, &was);
         if (c != '\n' && c != '\r') return code;
     }
+}
+
+// Where axeTerm listens: what QStandardPaths::RuntimeLocation says there.
+static std::string socketPath()
+{
+    if (const char *s = getenv("AXETERM_SOCKET"); s && *s) return s;
+#ifdef __APPLE__
+    const char *home = getenv("HOME");
+    return std::string(home ? home : "") + "/Library/Application Support/axeterm.sock";
+#else
+    struct stat st{};
+    if (const char *run = getenv("XDG_RUNTIME_DIR"); run && *run && stat(run, &st) == 0 && S_ISDIR(st.st_mode)) return std::string(run) + "/axeterm.sock";
+    const char *t = getenv("TMPDIR");
+    std::string tmp = t && *t ? t : "/tmp";
+    while (tmp.size() > 1 && tmp.back() == '/') tmp.pop_back();
+    const passwd *me = getpwuid(geteuid());
+    return tmp + "/runtime-" + (me ? me->pw_name : "") + "/axeterm.sock";
+#endif
 }
 
 // Holds a second handle on every terminal of the axeTerm that started it (its end of the socket is
@@ -245,7 +266,7 @@ int main(int argc, char **argv)
     if (argc > 1 && std::string(argv[1]) == "ssh") return ssh(std::vector<std::string>(argv + 2, argv + argc));
     const std::string what = argc > 1 ? argv[1] : "";
     const auto arg = [&](int i) { return argc > i ? std::string(argv[i]) : std::string(); };
-    const char *env = getenv("AXETERM_PANE"), *sock = getenv("AXETERM_SOCKET"), *run = getenv("XDG_RUNTIME_DIR");
+    const char *env = getenv("AXETERM_PANE");
     const std::string here = env ? env : "";
     const bool hook = what == "hook";
     if (hook && here.empty()) return 0; // Claude runs somewhere else: none of our business
@@ -271,18 +292,20 @@ int main(int argc, char **argv)
     else if (what == "events") method = "subscribe";
     else if (what == "call" && argc > 2) method = arg(2);
     else return usage();
+    std::string given = arg(3);
+    for (char &c : given) if (c == '\n' || c == '\r') c = ' '; // a request is one line
     const std::string request = "{\"id\":1,\"method\":" + quote(method) + ",\"params\":"
-        + (what == "call" && argc > 3 ? arg(3) : "{" + params + "}") + "}\n";
+        + (what == "call" && argc > 3 ? given : "{" + params + "}") + "}\n";
 
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
-    const std::string path = sock ? sock : std::string(run ? run : "/tmp") + "/axeterm.sock";
+    const std::string path = socketPath();
     if (path.size() >= sizeof a.sun_path) return hook ? 0 : 1;
     memcpy(a.sun_path, path.c_str(), path.size() + 1);
     const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     const timeval limit{hook ? 0 : 5, hook ? 400000 : 0}; // never hold up an agent
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
-    if (what != "events") setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     if (fd < 0 || connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) {
         if (!hook) fprintf(stderr, "axectl: axeTerm is not running\n");
         return hook ? 0 : 1;
@@ -303,11 +326,19 @@ int main(int argc, char **argv)
     std::string got;
     char buf[65536];
     for (ssize_t n; (n = recv(fd, buf, sizeof buf, 0)) > 0;) {
-        if (what == "events") { fwrite(buf, 1, size_t(n), stdout); fflush(stdout); continue; }
         got.append(buf, size_t(n));
         if (got.find('\n') != std::string::npos) break;
     }
     if (hook) return 0;
+    if (const size_t nl = got.find('\n'); what == "events" && nl != std::string::npos && got.find("\"error\":") > nl) {
+        // Let in. From now on it may take any time, and the first events may have come with the answer.
+        const timeval ever{0, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &ever, sizeof ever);
+        fwrite(got.data(), 1, got.size(), stdout);
+        fflush(stdout);
+        for (ssize_t n; (n = recv(fd, buf, sizeof buf, 0)) > 0;) { fwrite(buf, 1, size_t(n), stdout); fflush(stdout); }
+        return 0;
+    }
     const bool failed = got.empty() || got.find("\"error\":") < got.find("\"result\":");
     if (failed || what == "list" || what == "text" || what == "call") fputs(got.c_str(), failed ? stderr : stdout);
     return failed ? 1 : 0;

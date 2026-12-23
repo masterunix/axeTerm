@@ -219,6 +219,18 @@ private slots:
         QVERIFY(lines[2].contains("visible words"));
         QVERIFY(lines[3].contains("\"isError\":false") && lines[4].contains("\"isError\":true"));
         QTRY_VERIFY(term()->screenText().contains("echo suggested"));
+        auto suggest = [&](const QByteArray &c) { return ctl({}, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"suggest_command\",\"arguments\":{\"command\":\"" + c + "\"}}}\n", nullptr, AXEMCP); };
+        QVERIFY(suggest("echo\\tmarker").contains("U+0009"));
+        term()->setProperty("readOnly", true);
+        QVERIFY(suggest("not this").contains("read-only"));
+        ctl({"send", "nor this"}, {}, &code);
+        QCOMPARE(code, 1);
+        term()->setProperty("readOnly", false);
+        QTest::qWait(60);
+        QVERIFY(!term()->screenText().contains("marker") && !term()->screenText().contains("this"));
+        // JSON over several lines is JSON
+        QVERIFY(ctl({"call", "text", "{\n  \"pane\": \"" + term()->paneId() + "\"\r\n}"}, {}, &code).contains("suggested"));
+        QCOMPARE(code, 0);
         set("api", false);
         QVERIFY(ctl({}, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_panes\"}}\n", nullptr, AXEMCP).contains("not allowed"));
         m_cfg->unset("api");
@@ -604,6 +616,12 @@ for line in sys.stdin:
         set("ai-command", script("sad-ai", "#!/bin/sh\necho 'not signed in' >&2\nexit 3\n"));
         act("ai_ask:hello");
         QTRY_VERIFY(js("aiPanel.trouble").toString().contains("not signed in"));
+        key(Qt::Key_Escape);
+        set("ai-command", script("half-ai", "#!/bin/sh\ncat >/dev/null\nprintf 'Do:\\n```sh\\nrm -r part'\necho broke >&2\nexit 3\n"));
+        act("ai_ask:again");
+        QTRY_VERIFY(js("aiPanel.trouble").toString().contains("broke"));
+        QVERIFY(js("aiPanel.turns[aiPanel.turns.length - 1].text").toString().contains("rm -r part")); // to read, not to run
+        QVERIFY(!js("aiPanel.lastCode()").toString().contains("rm"));
         key(Qt::Key_Escape);
         m_cfg->unset("ai-command");
     }
@@ -1071,6 +1089,36 @@ for line in sys.stdin:
         QVERIFY(term()->noteAt(8).isEmpty()); // nothing printed there
         act("toggle_line_times");
         QTRY_VERIFY(term()->noteAt(0).isEmpty());
+    }
+    void theDropDownKeepsToItself()
+    {
+        set("drop-down-autohide", false);
+        for (const char *state : {"maximized", "fullscreen", "normal"}) {
+            set("window-state", state);
+            const auto before = QGuiApplication::topLevelWindows();
+            m_app->toggleDropDown();
+            QQuickWindow *drop = nullptr;
+            for (QWindow *w : QGuiApplication::topLevelWindows()) if (!before.contains(w) && qobject_cast<QQuickWindow *>(w)) drop = qobject_cast<QQuickWindow *>(w);
+            QVERIFY2(drop, state);
+            QVERIFY2(drop->isVisible(), state);
+            QCOMPARE(drop->height(), drop->screen()->size().height() * 45 / 100);
+            m_app->remote("toggle");
+            QVERIFY(!m_win->isVisible() && drop->isVisible());
+            m_app->remote("toggle");
+            QVERIFY(m_win->isVisible() && drop->isVisible());
+            m_app->toggleDropDown();
+            QVERIFY(m_win->isVisible() && !drop->isVisible());
+            m_app->remote("toggle");
+            QVERIFY(!m_win->isVisible() && !drop->isVisible());
+            m_app->remote("toggle");
+            QVERIFY(m_win->isVisible() && !drop->isVisible());
+            drop->setProperty("closing", true);
+            drop->show();
+            drop->close();
+            QTest::qWait(30);
+        }
+        m_cfg->unset("window-state");
+        m_cfg->unset("drop-down-autohide");
     }
     void windowDropsDown()
     {
@@ -2123,6 +2171,32 @@ for line in sys.stdin:
         key(Qt::Key_Escape);
         QCOMPARE(js("page.floats.length").toInt(), 1);
         set("confirm-close", false);
+    }
+    void halfAKeySequenceEnds()
+    {
+        const QString file = m_cfg->path();
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray before = f.readAll();
+        f.close();
+        auto write = [&](const QByteArray &more) { m_cfg->flush(); QFile o(file); if (o.open(QIODevice::WriteOnly)) o.write(before + more); o.close(); m_cfg->reload(); };
+        write("\nkeybind = ctrl+b>c=new_tab\n");
+        QTest::keyClick(m_win, Qt::Key_B, kCtrl);
+        write("");
+        type("hello");
+        QTRY_VERIFY(term()->screenText().contains("hello"));
+        write("\nkeybind = ctrl+b>c=new_tab\n");
+        type("xy");
+        QTRY_VERIFY(term()->screenText().contains("xy"));
+        QTest::keyClick(m_win, Qt::Key_B, kCtrl); // begun here, and not meant for the next pane
+        act("split_right");
+        type("cd");
+        QTRY_VERIFY(term()->screenText().contains("cd"));
+        QCOMPARE(tabs(), 1);
+        QTest::keyClick(m_win, Qt::Key_B, kCtrl);
+        QTest::keyClick(m_win, Qt::Key_C);
+        QCOMPARE(tabs(), 2);
+        write("");
     }
     void hiddenTabsOutliveTheOthers()
     {

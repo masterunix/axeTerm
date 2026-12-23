@@ -2,6 +2,7 @@
 #pragma once
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 // Claude Code tells us through hooks (see resources/claude). For the others,
@@ -22,6 +23,7 @@ struct Agent {
     qint64 since = 0;                 // ms since the epoch: when this state began
     QString chat;                     // the number of the conversation, if the hooks told
     int helpers = 0;                  // subagents at work
+    QStringList asking;               // who waits for an answer: "" is the agent itself, otherwise a helper; "?" is not known
     bool unseen = false;              // finished or asked while nobody looked
     bool hooked = false;              // it reports by itself
     bool reported = false;            // through OSC 7501, which then has the last word about the state

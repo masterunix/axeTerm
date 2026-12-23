@@ -66,6 +66,7 @@ class Config : public QObject {
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
 public:
     void flush(); // writes down what was changed, now
+    bool hasSequences() const { return !m_sequences.isEmpty(); }
     static Config *instance();
     explicit Config(const QString &path, QObject *parent = nullptr);
     // A profile: its own file on top of everything the main one says.
@@ -79,7 +80,7 @@ public:
 
     QQmlPropertyMap *opts() const { return m_opts; }
     QString path() const { return m_path; }
-    QStringList errors() const { return m_errors; }
+    QStringList errors() const { return m_unsaved.isEmpty() ? m_errors : QStringList(m_unsaved) + m_errors; }
     const Theme &theme() const { return m_theme; }
     bool tinted() const { return m_tint.on; }
     const Tint &tint() const { return m_tint; }
@@ -167,6 +168,10 @@ private:
     QList<Look> m_looks;
     QHash<QString, QStringList> m_lists;
     QStringList m_errors;
+    QString m_unsaved;             // why the file could not be written; what was changed is still in m_pending
+    bool readOwn(QByteArray *all); // false if the file is there and cannot be read
+    bool writeOwn(const QByteArray &all);
+    static bool setsLater(const QString &file, const QString &key, const QString &prefix, int depth = 0);
     Theme m_theme;
     Tint m_tint;
     QList<QPair<QString, QString>> m_themeLines, m_lookLines, m_inherited;

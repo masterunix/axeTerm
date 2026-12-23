@@ -7,6 +7,9 @@
 
 namespace Platform {
 QString loginShell();
+// Like QProcess::splitCommand, but "" is a word as well, and the way back.
+QStringList splitWords(const QString &command);
+QString joinWords(const QStringList &words);
 // Adds what a shell needs to report prompts, exit codes and directories.
 void injectShellIntegration(const QString &shell, QStringList &args, QHash<QString, QString> &env);
 QString claudePlugin(); // the folder with the plugin for Claude Code

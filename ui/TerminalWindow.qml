@@ -197,7 +197,8 @@ Window {
 
     Component.onCompleted: {
         clips = App.recent("clips"); commands = App.recent("commands")
-        if (Config.opts.windowState === "maximized") showMaximized()
+        if (dropDown) {} // shows itself where it belongs
+        else if (Config.opts.windowState === "maximized") showMaximized()
         else if (Config.opts.windowState === "fullscreen") showFullScreen()
         if (restoreState && restoreState.page) { addPage().receive(restoreState.page); selectTab(0) }
         else if (restoreState && restoreState.pane) { addPage().adopt(restoreState.pane, true); selectTab(0) }
@@ -206,7 +207,8 @@ Window {
             if (restoreState.used) used = restoreState.used
             if (restoreState.size) { width = restoreState.size[0]; height = restoreState.size[1] }
             if (restoreState.at) { x = restoreState.at[0]; y = restoreState.at[1] }
-            if (restoreState.shown === "maximized") showMaximized()
+            if (dropDown) {}
+            else if (restoreState.shown === "maximized") showMaximized()
             else if (restoreState.shown === "fullscreen") showFullScreen()
             const hidden = []
             for (const t of restoreState.tabs) if (t) { const p = addPage(); p.restore(t); if (t.hidden) hidden.push(p) }
@@ -869,7 +871,8 @@ Window {
     Connections {
         target: Api
         function holder(pane) {
-            for (let i = 0; i < tabs.count; ++i) for (const q of tabs.get(i).page.panes) if (q.term === pane) return [i, q]
+            for (let i = 0; i < tabs.count; ++i) for (const q of tabs.get(i).page.panes) if (q.term === pane) { Api.found(); return [i, q] }
+            for (const p of buried) for (const q of p.panes) if (q.term === pane) { unbury(p); Api.found(); return [current, q] }
             return null
         }
         function onRevealPane(pane) {

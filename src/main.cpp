@@ -1,5 +1,6 @@
 // axeTerm. GPL-3.0-or-later.
 #include "api.h"
+#include "platform.h"
 #include "app.h"
 #include "config.h"
 #include "fonts.h"
@@ -152,8 +153,6 @@ int main(int argc, char *argv[])
     if (heir && axeterm.takeOver(cli.value(adopt))) return QGuiApplication::exec();
     if (cli.isSet(drop)) { axeterm.rememberDropDown(); axeterm.toggleDropDown(); return QGuiApplication::exec(); }
 
-    QStringList quoted; // back to one string that QProcess::splitCommand undoes
-    for (QString a : std::as_const(command)) quoted << '"' + a.replace('"', "\"\"\"") + '"';
     QString start = cli.isSet(dir) ? QDir(cli.value(dir)).absolutePath() : QString();
     // Typed into a shell, "axeterm" means "here"; from a launcher it means home.
     if (start.isEmpty() && isatty(STDIN_FILENO)) start = QDir::currentPath();
@@ -164,6 +163,6 @@ int main(int argc, char *argv[])
     }
     axeterm.firstWindow = {{"fixedTitle", cli.value(title)}, {"hold", cli.isSet(hold)}};
     const QJsonObject how{{"class", cli.value(cls)}, {"title", cli.value(title)}, {"hold", cli.isSet(hold)}};
-    axeterm.restoreOrOpen(start, quoted.join(' '), how, cli.isSet(title) || cli.isSet(hold) || cli.value(cls) != "axeterm");
+    axeterm.restoreOrOpen(start, Platform::joinWords(command), how, cli.isSet(title) || cli.isSet(hold) || cli.value(cls) != "axeterm");
     return QGuiApplication::exec();
 }

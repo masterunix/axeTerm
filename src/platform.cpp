@@ -69,6 +69,38 @@ void Platform::injectShellIntegration(const QString &shell, QStringList &args, Q
     }
 }
 
+QStringList Platform::splitWords(const QString &command)
+{
+    QStringList words;
+    QString word;
+    int quotes = 0;
+    bool inside = false, begun = false;
+    auto settle = [&] { // after a run of quotes: three in a row stand for one, one opens or closes, two are nothing
+        if (quotes == 1) inside = !inside;
+        if (quotes) begun = true;
+        quotes = 0;
+    };
+    for (const QChar c : command) {
+        if (c == '"') {
+            if (++quotes == 3) { word += c; quotes = 0; begun = true; }
+            continue;
+        }
+        settle();
+        if (inside || !c.isSpace()) { word += c; begun = true; }
+        else if (begun) { words << word; word.clear(); begun = false; }
+    }
+    settle();
+    if (begun) words << word;
+    return words;
+}
+
+QString Platform::joinWords(const QStringList &words)
+{
+    QStringList l;
+    for (QString w : words) l << '"' + w.replace('"', "\"\"\"") + '"';
+    return l.join(' ');
+}
+
 void Platform::notify(const QString &title, const QString &body)
 {
     // Text is passed as arguments, never spliced into a script.

@@ -370,6 +370,24 @@ def dropDownFirst(w):
     b.shows("in-the-window", two)
 
 
+def dropDownLast(w):
+    """The last ordinary window comes back, although a drop-down was open for longer."""
+    a = w.start()
+    one = a.first()
+    a.act("new_tab")
+    two = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] != one], "the tab")[0]
+    a.shows("box$", two)
+    subprocess.run([BUILD + "/axeterm", "--drop-down"], env=w.env, timeout=10)
+    drop = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] not in (one, two)], "the drop-down")[0]
+    a.shows("box$", drop)
+    a.act("close_window", one)
+    w.wait(lambda: len(a.panes()) == 1, "the window to close")
+    a.act("close_window", drop)
+    a.ends()
+    b = w.start()
+    w.wait(lambda: {one, two} <= {p["pane"] for p in b.panes()}, "both tabs")
+
+
 def withoutText(w):
     """restore-lines = 0 also takes away what was written before."""
     a = w.start()
@@ -586,7 +604,109 @@ def programs(w):
     e.shows(f"claude runs with: --permission-mode auto --resume {chat}", one)
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs)}
+def python(w, code, env=None, secs=30):
+    e = dict(w.env, PYTHONPATH=os.path.join(os.path.dirname(os.path.abspath(__file__)), "../resources/python"), PYTHONDONTWRITEBYTECODE="1", **(env or {}))
+    r = subprocess.run([sys.executable, "-c", "import asyncio, axeterm\nasync def main(app):\n" + "".join("    " + l + "\n" for l in code.strip().split("\n")) + "axeterm.run(main)"],
+                       env={k: v for k, v in e.items() if v is not None}, capture_output=True, text=True, timeout=secs, cwd="/")
+    assert r.returncode == 0, r.stderr[-1500:]
+    return r.stdout.strip().split("\n")
+
+
+def scripts(w):
+    """Python and axectl from outside get the pane they mean, and hear of what happened."""
+    a = w.start()
+    one = a.first()
+    out = python(w, """
+first = await app.pane()
+new = await app.new_window()
+print(new.id != first.id, len(await app.panes()))
+tab = await new.perform("new_tab")
+await tab.perform("bury_tab")
+await tab.focus()
+side = await tab.split()
+print(len({first.id, new.id, tab.id, side.id}), len(await app.panes()))
+await asyncio.sleep(1)
+for i in range(4):
+    await first.send_line(f"echo done-{i}; (exit {i})")
+    await asyncio.sleep(.4)  # it is over before anybody asks
+    done = await asyncio.wait_for(first.wait_for("command_finished"), 3)
+    print(done["exit_code"], f"done-{i}" in done["command"])
+await side.close()
+try: await asyncio.wait_for(side.wait_for("title"), 3)
+except axeterm.Error as e: print(e)
+""")
+    assert out == ["True 2", "4 4", "0 True", "1 True", "2 True", "3 True", "the pane is gone"], out
+    # Refused: at once, every time, and without being stuck afterwards
+    with open(w.home + "/config") as f:
+        config = f.read()
+    with open(w.home + "/config", "w") as f:
+        f.write(config.replace("api = true", "api = false"))
+    w.wait(lambda: a.answer("list") is None, "the door to shut")
+    out = python(w, """
+async def ask():
+    try: await asyncio.wait_for(anext(app.events("title")), 2)
+    except Exception as e: return type(e).__name__
+print(await ask(), await ask(), *await asyncio.gather(ask(), ask()))
+""")
+    assert out == ["Error Error Error Error"], out
+    r = subprocess.run([BUILD + "/axectl", "events"], env=w.env, capture_output=True, text=True, timeout=4)
+    assert r.returncode == 1 and not r.stdout and "not allowed" in r.stderr, r
+    with open(w.home + "/config", "w") as f:
+        f.write(config)
+    w.wait(lambda: a.answer("list") is not None, "the door to open")
+    p = subprocess.Popen([BUILD + "/axectl", "events"], env=w.env, stdout=subprocess.PIPE, text=True)
+    w.started.append(p)
+    assert '"ok":true' in p.stdout.readline()
+    time.sleep(5.5)  # longer than an answer may take
+    a.send("true news\r", one)
+    w.wait(lambda: "true news" in p.stdout.readline(), "the event")
+    # The arguments of a program, the empty ones as well
+    with open(w.home + "/args.py", "w") as f:
+        f.write("import sys\nprint('ARGS', sys.argv[1:], flush=True)\nsys.stdin.read()\n")
+    args = ["", "hello", "", "two words", 'x"y', "--flag", ""]
+    b = w.start("-e", "python3", w.home + "/args.py", *args)
+    b.shows(repr(args), w.wait(b.panes, "a pane")[0]["pane"])
+
+
+def nowhere(w):
+    """Without XDG_RUNTIME_DIR everybody still looks in the same place."""
+    os.mkdir(w.dir + "/tmp")
+    del w.env["XDG_RUNTIME_DIR"]
+    w.env["TMPDIR"] = w.dir + "/tmp/"
+    p = subprocess.Popen([BUILD + "/axeterm", "--config", w.home + "/config"], env=w.env, cwd="/", stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    w.started.append(p)
+    ctl = lambda: subprocess.run([BUILD + "/axectl", "list"], env=w.env, capture_output=True, text=True)
+    w.wait(lambda: ctl().returncode == 0, "axectl to find it")
+    assert python(w, "print(len(await app.panes()))") == ["1"]
+
+
+def reconnecting(w):
+    """ssh after a lost connection starts with the same signals as the first one."""
+    os.mkdir(w.home + "/bin")
+    with open(w.home + "/bin/ssh", "w") as f:
+        f.write("""#!/usr/bin/python3
+import os, signal, sys, time
+if "-G" in sys.argv:
+    print("host fixture\\ncontrolpath none\\nrequesttty auto"); sys.exit(0)
+print("signals", signal.getsignal(signal.SIGINT) is not signal.SIG_IGN, signal.getsignal(signal.SIGQUIT) is not signal.SIG_IGN, flush=True)
+time.sleep(5.5)
+sys.exit(255)
+""")
+    os.chmod(w.home + "/bin/ssh", 0o755)
+    w.env["PATH"] = w.home + "/bin:" + w.env["PATH"]
+    a = w.start()
+    one = a.first()
+    a.send(BUILD + "/axectl ssh fixture\r", one)
+    a.shows("signals True True", one)
+    a.shows("Enter connects again", one)
+    a.send("\r", one)
+    w.wait(lambda: a.text(one).count("signals True True") == 2, "the second one")
+    w.wait(lambda: a.text(one).count("Enter connects again") == 2, "the end of it")
+    a.send("\x03", one)
+    w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
+
+
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

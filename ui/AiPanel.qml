@@ -34,7 +34,7 @@ Rectangle {
         onText: more => { arriving += more; if (!beat.running) beat.start() }
         onFinished: error => {
             beat.stop()
-            if (arriving) panel.turns = panel.turns.concat([{ mine: false, text: arriving, sent: arriving }])
+            if (arriving) panel.turns = panel.turns.concat([{ mine: false, text: arriving, sent: arriving, cut: error !== "" }])
             arriving = panel.answer = ""
             panel.trouble = error
             panel.toEnd()
@@ -99,7 +99,7 @@ Rectangle {
         return text.split("```").map((t, i) => i % 2 ? { code: true, text: t.replace(/^[\w+-]*\n?/, "").replace(/\s+$/, "") } : { code: false, text: t.trim() }).filter(p => p.text)
     }
     function lastCode() {
-        for (const t of turns.slice().reverse()) if (!t.mine) { const c = parts(t.text).filter(p => p.code); if (c.length) return c[0].text }
+        for (const t of turns.slice().reverse()) if (!t.mine && !t.cut) { const c = parts(t.text).filter(p => p.code); if (c.length) return c[0].text }
         return ""
     }
 

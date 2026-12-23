@@ -1,5 +1,6 @@
 // axeTerm - keyboard, mouse, selection, links and search. GPL-3.0-or-later.
 #include "terminalview.h"
+#include "platform.h"
 #include <QClipboard>
 #include <QCursor>
 #include <QDateTime>
@@ -344,7 +345,8 @@ bool TerminalView::gestureEvent(GhosttySelectionGestureEventType type, QPointF p
             const GhosttyCodepoints c{reinterpret_cast<const uint32_t *>(cps.constData()), size_t(cps.size())};
             for (auto kind : {GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG})
                 ghostty_selection_gesture_event_set(m_gestureEv[kind], GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS, &c);
-        }
+        } else for (auto kind : {GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS, GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_DRAG})
+            ghostty_selection_gesture_event_set(m_gestureEv[kind], GHOSTTY_SELECTION_GESTURE_EVENT_OPT_WORD_BOUNDARY_CODEPOINTS, nullptr); // the usual ones again
         const uint64_t now = uint64_t(m_age.nsecsElapsed());
         const uint64_t gap = uint64_t(config()->value("click-repeat-interval").toInt() > 0 ? config()->value("click-repeat-interval").toInt() : QGuiApplication::styleHints()->mouseDoubleClickInterval()) * 1'000'000;
         const double dist = m_font->cellWidth();
@@ -496,7 +498,7 @@ void TerminalView::openLink(const QString &link)
     const QString file = url.isLocalFile() ? url.toLocalFile() : QString();
     if (file.isEmpty() || QFileInfo(file).isDir()) { QDesktopServices::openUrl(url); return; }
     // Files go to the chosen editor, or are shown in their folder; never run.
-    QStringList args = QProcess::splitCommand(config()->value("open-with").toString());
+    QStringList args = Platform::splitWords(config()->value("open-with").toString());
     if (args.isEmpty()) { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath())); return; }
     if (args.filter("{file}").isEmpty()) args << "{file}";
     const QString line = url.fragment().startsWith('L') ? url.fragment().mid(1) : QStringLiteral("1");
@@ -808,25 +810,26 @@ void TerminalView::pasteSelection()
     pasteText(cb->text(cb->supportsSelection() ? QClipboard::Selection : QClipboard::Clipboard));
 }
 
-void TerminalView::pasteText(const QString &text, bool confirmed)
+bool TerminalView::pasteText(const QString &text, bool confirmed)
 {
-    if (text.isEmpty()) return;
-    if (m_readOnly || m_gate) { emit inputBlocked(); return; }
+    if (text.isEmpty()) return true;
+    if (m_readOnly || m_gate) { emit inputBlocked(); return false; }
     QByteArray in = text.toUtf8();
     const bool bracketed = mode(GHOSTTY_MODE_BRACKETED_PASTE);
     if (!confirmed && !bracketed && config()->value("paste-protection").toBool()
         && !ghostty_paste_is_safe(in.constData(), size_t(in.size()))) {
         emit pasteNeedsConfirmation(text);
-        return;
+        return false;
     }
     QByteArray out(in.size() + 64, Qt::Uninitialized);
     size_t n = 0;
     if (ghostty_paste_encode(in.data(), size_t(in.size()), bracketed, reinterpret_cast<uint8_t *>(out.data()), size_t(out.size()), &n) != GHOSTTY_SUCCESS)
-        return;
+        return false;
     out.truncate(qsizetype(n));
     scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
     writePty(out);
     emit typed(out);
+    return true;
 }
 
 void TerminalView::selectAll()
@@ -1035,15 +1038,16 @@ void TerminalView::clearScreen()
     // Drop history and let the shell repaint its prompt at the top.
     static const char seq[] = "\x1b[3J";
     vt(seq, sizeof seq - 1);
-    if (shellJob().isEmpty()) writePty("\x0c");
+    if (!m_readOnly && shellJob().isEmpty()) writePty("\x0c");
     damage(true);
 }
 
 void TerminalView::resetTerminal()
 {
+    clearSelection();
     ghostty_terminal_reset(m_term);
     damage(true);
-    writePty("\x0c");
+    if (!m_readOnly) writePty("\x0c"); // the shell draws its prompt again
 }
 
 // ---- links ----------------------------------------------------------------------

@@ -49,6 +49,7 @@ public:
     void autostart();
     std::function<QVariantList()> outline;       // windows, tabs and panes
     std::function<TerminalView *()> inFront;
+    Q_INVOKABLE void found() { m_found = true; } // a window says: that pane is one of mine
     Q_INVOKABLE void setPlugin(const QString &name, bool on);
     Q_INVOKABLE void runCommand(const QString &plugin, const QString &id, const QString &pane);
     Q_INVOKABLE void reveal(const QString &pane);
@@ -81,4 +82,6 @@ private:
     QSet<QString> m_cookies;            // handed out, and not used yet
     QSet<QLocalSocket *> m_trusted;     // scripts we started
     QHash<QLocalSocket *, QSet<QString>> m_listeners; // empty set: everything
+    QString m_made;      // the pane that came last
+    bool m_found = false;
 };

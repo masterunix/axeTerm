@@ -94,6 +94,7 @@ public:
     // Folders worked in, the latest first
     Q_INVOKABLE void visited(const QString &dir);
     Q_INVOKABLE QStringList folders();
+    void remote(const QString &line); // a line from another axeTerm, or from a key of the desktop
     Q_INVOKABLE QString notes();
     Q_INVOKABLE QStringList history(const QString &kind) const;
     Q_INVOKABLE QStringList shellHistory() const; // of bash, zsh and fish on this computer, the latest first
@@ -140,7 +141,6 @@ private:
     QList<QQuickWindow *> open(const QVariantList &states, bool exactly = false);
     QJsonArray windowStates() const;
     static QString stateDir();
-    void remote(const QString &line);
     QQuickWindow *front() const;
     QQmlComponent m_component, m_pane;
     QObject *m_webProfile = nullptr;
@@ -158,6 +158,7 @@ private:
     QLocalServer m_server;
     QPointer<QQuickWindow> m_capture;
     QList<QKeyCombination> m_typed; // the first chords of a longer binding
+    QPointer<QQuickItem> m_typedIn; // and where
     QElapsedTimer m_lastBell;
     QString m_shaderError;
     class Session *m_session = nullptr;

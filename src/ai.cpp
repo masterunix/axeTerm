@@ -1,5 +1,6 @@
 // axeTerm - asks the AI program the user has chosen. GPL-3.0-or-later.
 #include "ai.h"
+#include "platform.h"
 #include "config.h"
 #include <QDir>
 #include <QFileInfo>
@@ -22,7 +23,7 @@ Ai::~Ai()
 // else, so the AI that reads it must not have any tools at hand.
 QStringList Ai::commandFor(const QString &setting)
 {
-    const QStringList own = QProcess::splitCommand(setting);
+    const QStringList own = Platform::splitWords(setting);
     if (own.size() != 1) return own;
     if (own[0] == "claude")
         return {"claude", "-p", "--safe-mode", "--tools", "", "--no-session-persistence", "--output-format", "stream-json", "--include-partial-messages", "--verbose"};
@@ -76,6 +77,8 @@ void Ai::ask(const QString &prompt)
     m_rest.clear();
     m_error.clear();
     m_any = false;
+    m_decode = QStringDecoder(QStringDecoder::Utf8);
+    m_held.clear();
     m_json = c.contains("stream-json");
     m_process = new QProcess(this);
     auto env = QProcessEnvironment::systemEnvironment();
@@ -83,10 +86,12 @@ void Ai::ask(const QString &prompt)
     m_process->setProcessEnvironment(env);
     m_process->setWorkingDirectory(QDir::tempPath()); // nothing of a project to pick up
     connect(m_process, &QProcess::readyReadStandardOutput, this, [this] { read(false); });
-    connect(m_process, &QProcess::finished, this, [this](int code) {
+    connect(m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus how) {
         read(true);
         const QString said = QString::fromUtf8(m_process->readAllStandardError()).trimmed();
-        end(!m_error.isEmpty() ? m_error : code != 0 && !m_any ? (said.isEmpty() ? tr("%1 ended with code %2").arg(name()).arg(code) : said.right(400)) : QString());
+        // Half an answer is still a failure.
+        const bool bad = code != 0 || how == QProcess::CrashExit;
+        end(!m_error.isEmpty() ? m_error : bad ? (said.isEmpty() ? tr("%1 ended with code %2").arg(name()).arg(code) : said.right(400)) : QString());
     });
     connect(m_process, &QProcess::errorOccurred, this, [this, c](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) end(tr("Could not start %1").arg(c[0]));
@@ -102,12 +107,15 @@ void Ai::read(bool last)
 {
     m_rest += m_process->readAllStandardOutput();
     if (!m_json) {
-        // Whole characters only.
-        qsizetype n = m_rest.size();
-        if (!last) while (n > 0 && n > m_rest.size() - 4 && (uchar(m_rest[n - 1]) & 0x80)) --n;
-        static const QRegularExpression codes("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\\x07]*\\x07|[\\x00-\\x08\\x0b-\\x1f]");
-        const QString t = QString::fromUtf8(m_rest.first(n)).remove(codes);
-        m_rest.remove(0, n);
+        // Characters and codes may arrive in pieces: what is not complete waits for the rest.
+        m_held += m_decode(m_rest);
+        m_rest.clear();
+        static const QRegularExpression codes("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\\x07\\x1b]*(?:\\x07|\x1b\\\\)|\x1b[ -/]*[0-Z\\\\^-~]|[\\x00-\\x08\\x0b-\\x1f]"),
+            open("\x1b(?:\\[[0-?]*[ -/]*|\\][^\\x07\\x1b]*\x1b?|[ -/]*)?$");
+        const auto rest = open.match(m_held);
+        const qsizetype n = rest.hasMatch() && (last || m_held.size() - rest.capturedStart() < 4096) ? rest.capturedStart() : m_held.size();
+        const QString t = m_held.first(n).remove(codes);
+        m_held.remove(0, n);
         if (!t.isEmpty()) { m_any = true; emit text(t); }
         return;
     }

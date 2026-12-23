@@ -1,5 +1,6 @@
 // axeTerm - remembers the windows, and brings them back. GPL-3.0-or-later.
 #include "session.h"
+#include "platform.h"
 #include "app.h"
 #include "config.h"
 #include "keep.h"
@@ -744,8 +745,6 @@ Session::Resume Session::resume(pid_t front, const QString &chat)
     for (const QString &a : std::as_const(account)) typed << a.section('=', 0, 0) + '=' + (a.section('=', 1).isEmpty() ? QString() : shellQuoted(a.section('=', 1)));
     for (const QString &w : std::as_const(words)) typed << shellQuoted(w);
     r.typed = typed.join(' ');
-    QStringList direct = account.isEmpty() ? words : QStringList{"env"} + account + words;
-    for (QString &w : direct) w = '"' + w.replace('"', "\"\"\"") + '"'; // undone by QProcess::splitCommand
-    r.direct = direct.join(' ');
+    r.direct = Platform::joinWords(account.isEmpty() ? words : QStringList{"env"} + account + words);
     return r;
 }

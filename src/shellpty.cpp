@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -17,7 +18,6 @@
 #include <util.h>
 #else
 #include <fstream>
-#include <poll.h>
 #include <pty.h>
 #include <sys/syscall.h>
 #endif
@@ -43,10 +43,14 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
     ws.ws_xpixel = static_cast<unsigned short>(o.widthPx);
     ws.ws_ypixel = static_cast<unsigned short>(o.heightPx);
 
+    // Closes by itself when the program starts. Until then the process is a copy of us, with our name and folder.
+    int begun[2] = {-1, -1};
+    if (pipe(begun) == 0) for (int f : begun) fcntl(f, F_SETFD, FD_CLOEXEC);
     int master = -1;
     const pid_t pid = forkpty(&master, nullptr, nullptr, &ws);
     if (pid < 0) {
         error = std::string("could not open a pty: ") + std::strerror(errno);
+        for (int f : begun) if (f >= 0) close(f);
         return nullptr;
     }
     if (pid == 0) {
@@ -55,7 +59,7 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
         sigprocmask(SIG_SETMASK, &none, nullptr);
         for (int s : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGCHLD, SIGTERM, SIGALRM, SIGTSTP, SIGTTIN, SIGTTOU})
             signal(s, SIG_DFL);
-        for (int i = 3; i < 1024; ++i) close(i);
+        for (int i = 3; i < 1024; ++i) if (i != begun[1]) close(i);
         if (!o.cwd.empty() && chdir(o.cwd.c_str()) != 0) {
             // Fall through: starting in the wrong folder beats not starting.
         }
@@ -67,6 +71,12 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
         _exit(127);
     }
 
+    if (begun[0] >= 0) {
+        close(begun[1]);
+        pollfd p{begun[0], POLLIN, 0};
+        poll(&p, 1, 50); // a millisecond, usually; a slow disk does not hold us up
+        close(begun[0]);
+    }
     fcntl(master, F_SETFD, FD_CLOEXEC);
     fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);
 #ifdef IUTF8

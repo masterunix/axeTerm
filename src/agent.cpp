@@ -24,6 +24,7 @@ QVariantMap Agent::map() const
 
 void Agent::to(const QString &newState)
 {
+    if (newState != "waiting") asking.clear();
     if (state == newState) return;
     state = newState;
     since = QDateTime::currentMSecsSinceEpoch();
@@ -53,6 +54,17 @@ bool Agent::hook(const QJsonObject &e)
     const QString what = e.value("hook_event_name").toString();
     const bool helper = !e.value("agent_id").toString().isEmpty(); // from inside a subagent
     const QVariantMap before = map();
+    const QString who = e.value("agent_id").toString();
+    // Somebody does something: their own question is answered, those of others are not.
+    auto goesOn = [&] {
+        asking.removeAll(who);
+        asking.removeAll("?");
+        if (asking.isEmpty()) to("working");
+    };
+    auto asks = [&](const QString &one) {
+        if (!asking.contains(one)) asking << one;
+        to("waiting");
+    };
     hooked = true;
     if (name.isEmpty()) name = QStringLiteral("claude");
     if (state.isEmpty()) to("idle");
@@ -74,22 +86,24 @@ bool Agent::hook(const QJsonObject &e)
     } else if (what == "PreToolUse") {
         const QString tool = e.value("tool_name").toString();
         if (!helper) detail = doing(tool, e.value("tool_input").toObject());
-        to(tool == "AskUserQuestion" || tool == "ExitPlanMode" ? "waiting" : "working");
+        if (tool == "AskUserQuestion" || tool == "ExitPlanMode") asks(who);
+        else goesOn();
     } else if (what == "PostToolUse" || what == "PostToolUseFailure" || what == "PermissionDenied") {
-        to("working");
+        goesOn();
     } else if (what == "PermissionRequest") {
         message = "May I? " + doing(e.value("tool_name").toString(), e.value("tool_input").toObject());
-        to("waiting");
+        asks(who);
     } else if (what == "Notification") {
         const QString type = e.value("notification_type").toString();
         if (type == "permission_prompt" || type == "elicitation_dialog" || type == "elicitation_url_dialog" || type == "agent_needs_input") {
             if (state != "waiting" || message.isEmpty()) message = oneLine(e.value("message").toString(), 200);
-            to("waiting");
+            if (asking.isEmpty()) asks("?"); // it only repeats what somebody asked, without saying who
         }
     } else if (what == "SubagentStart") {
         ++helpers;
     } else if (what == "SubagentStop") {
         helpers = qMax(0, helpers - 1);
+        if (!who.isEmpty() && asking.contains(who)) goesOn();
     } else if (what == "PreCompact") {
         detail = QStringLiteral("Condenses the conversation");
         to("working");

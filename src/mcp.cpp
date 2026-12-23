@@ -88,7 +88,12 @@ static QString run(const QString &name, const QJsonObject &args, QString *error)
         QString c;
         for (const QChar ch : args["command"].toString().trimmed()) {
             if (ch == '\n' || ch == '\r') { *error = "only one line can be put at the prompt"; return {}; }
-            if (ch.unicode() >= 0x20 && ch.unicode() != 0x7f) c += ch;
+            // Leaving it out would make another command of it.
+            if (ch.unicode() < 0x20 || (ch.unicode() >= 0x7f && ch.unicode() < 0xa0)) {
+                *error = QString("the command contains a control character (U+%1), which cannot be typed at the prompt").arg(uint(ch.unicode()), 4, 16, QChar('0'));
+                return {};
+            }
+            c += ch;
         }
         if (c.isEmpty()) { *error = "command is empty"; return {}; }
         ask("send", {{"pane", pane}, {"text", c}, {"paste", true}}, error);

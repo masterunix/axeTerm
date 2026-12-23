@@ -74,13 +74,21 @@ public:
         *from = *to = 0;
         const QString s = pane() ? pane()->selectedText() : QString();
         if (s.isEmpty()) return;
-        if (const qsizetype at = all().lastIndexOf(s); at >= 0) { *from = int(at); *to = int(at + s.size()); }
+        // Where it is, not where the same words are. The part before the text we show does not count.
+        const qsizetype size = all().size(), at = size - pane()->textAfter(false);
+        *from = int(qBound<qsizetype>(0, at, size));
+        *to = int(qBound<qsizetype>(0, at + s.size(), size));
     }
-    int selectionCount() const override { return pane() && pane()->hasSelection() ? 1 : 0; }
+    int selectionCount() const override
+    {
+        int from = 0, to = 0;
+        selection(0, &from, &to);
+        return to > from ? 1 : 0;
+    }
     void addSelection(int, int) override {}
     void removeSelection(int) override { if (pane()) pane()->clearSelection(); }
     void setSelection(int, int, int) override {}
-    int cursorPosition() const override { return characterCount(); }
+    int cursorPosition() const override { return pane() ? int(qMax<qsizetype>(0, all().size() - pane()->textAfter(true))) : 0; }
     void setCursorPosition(int) override {}
     QString text(int from, int to) const override { return all().mid(from, to - from); }
     int characterCount() const override { return int(all().size()); }
@@ -109,4 +117,48 @@ void TerminalView::tellAccess()
     if (!QAccessible::isActive() || !hasActiveFocus()) return;
     QAccessibleEvent e(this, QAccessible::VisibleDataChanged);
     QAccessible::updateAccessibility(&e);
+    const QPoint at(m_cursor.viewport_x, m_cursor.viewport_y);
+    if (std::exchange(m_toldCursor, at) == at) return;
+    auto *a = QAccessible::queryAccessibleInterface(this);
+    if (!a || !a->textInterface()) return;
+    QAccessibleTextCursorEvent moved(this, a->textInterface()->cursorPosition());
+    QAccessible::updateAccessibility(&moved);
+}
+
+// How much text there is from the cursor, or from where the selection begins, to the end. Counted from
+// there, because the end is near and the scrollback is long.
+qsizetype TerminalView::textAfter(bool cursor) const
+{
+    GhosttySelection all{}, part{};
+    if (ghostty_terminal_select_all(m_term, &all) != GHOSTTY_SUCCESS) return 0;
+    GhosttyPointCoordinate from{}, end{};
+    if (cursor) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+        uint16_t x = 0, y = 0;
+        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+        pt.value.coordinate = {x, y};
+        part = all;
+        if (ghostty_terminal_grid_ref(m_term, pt, &part.start) != GHOSTTY_SUCCESS) return 0;
+    } else {
+        GhosttySelection chosen{};
+        if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &chosen) != GHOSTTY_SUCCESS) return 0;
+        part = all;
+        part.start = chosen.start;
+        GhosttyPointCoordinate a{}, b{}; // it may have been drawn backwards
+        ghostty_terminal_point_from_grid_ref(m_term, &chosen.start, GHOSTTY_POINT_TAG_SCREEN, &a);
+        ghostty_terminal_point_from_grid_ref(m_term, &chosen.end, GHOSTTY_POINT_TAG_SCREEN, &b);
+        if (b.y < a.y || (b.y == a.y && b.x < a.x)) part.start = chosen.end;
+        if (chosen.rectangle) { // its first line begins at the left edge of it
+            GhosttyPoint pt{};
+            pt.tag = GHOSTTY_POINT_TAG_SCREEN;
+            pt.value.coordinate = {qMin(a.x, b.x), qMin(a.y, b.y)};
+            ghostty_terminal_grid_ref(m_term, pt, &part.start);
+        }
+    }
+    ghostty_terminal_point_from_grid_ref(m_term, &part.start, GHOSTTY_POINT_TAG_SCREEN, &from);
+    ghostty_terminal_point_from_grid_ref(m_term, &part.end, GHOSTTY_POINT_TAG_SCREEN, &end);
+    if (from.y > end.y || (from.y == end.y && from.x > end.x)) return 0; // behind all text
+    return selectionText(&part).size();
 }

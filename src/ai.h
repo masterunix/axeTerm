@@ -1,5 +1,6 @@
 // axeTerm - asks the AI program the user has chosen. GPL-3.0-or-later.
 #pragma once
+#include <QStringDecoder>
 #include <QObject>
 #include <QProcess>
 #include <QStringList>
@@ -32,5 +33,7 @@ private:
     QProcess *m_process = nullptr;
     QByteArray m_rest;
     QString m_error;
+    QStringDecoder m_decode{QStringDecoder::Utf8};
+    QString m_held; // text that is not complete yet
     bool m_any = false, m_json = false;
 };

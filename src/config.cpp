@@ -1,5 +1,6 @@
 // axeTerm - configuration file, themes and key bindings. GPL-3.0-or-later.
 #include "config.h"
+#include "platform.h"
 #include "fonts.h"
 #include <QCoreApplication>
 #include <QFontMetrics>
@@ -630,7 +631,7 @@ void Config::init()
     m_reloadTimer.setInterval(60);
     connect(&m_reloadTimer, &QTimer::timeout, this, [this] {
         // Unsaved changes would be undone; saving them brings us back here.
-        if (m_pending.isEmpty()) load();
+        if (m_pending.isEmpty() || !m_unsaved.isEmpty()) load();
     });
     m_flushTimer.setSingleShot(true);
     m_flushTimer.setInterval(400);
@@ -638,7 +639,7 @@ void Config::init()
     connect(qApp, &QCoreApplication::aboutToQuit, this, &Config::flush);
     // Editors usually replace the file, so watch the folder as well.
     auto poke = [this] {
-        if (m_pending.isEmpty()) m_reloadTimer.start();
+        if (m_pending.isEmpty() || !m_unsaved.isEmpty()) m_reloadTimer.start();
     };
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, poke);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, poke);
@@ -828,7 +829,7 @@ void Config::bind(const QString &spec)
 QString Config::sequenceFor(QList<QKeyCombination> &typed, const QKeyEvent *e, bool *pending) const
 {
     *pending = false;
-    if (m_sequences.isEmpty()) return {};
+    if (m_sequences.isEmpty()) { typed.clear(); return {}; }
     typed << QKeyCombination(e->modifiers() & kChordModifiers, Qt::Key(baseKey(e->key())));
     for (const Sequence &s : m_sequences) {
         if (s.keys == typed) { typed.clear(); return s.action; }
@@ -859,12 +860,15 @@ QString Config::actionFor(const QKeyEvent *e) const
     return a;
 }
 
+// "performable:copy" is copy, with a condition.
+static bool sameAction(const QString &bound, const QString &action) { return bound == action || bound == "performable:" + action; }
+
 QString Config::shortcutFor(const QString &action) const
 {
     for (const auto &b : m_bindings)
-        if (b.second == action || b.second == "performable:" + action) return QKeySequence(b.first).toString(QKeySequence::NativeText);
+        if (sameAction(b.second, action)) return QKeySequence(b.first).toString(QKeySequence::NativeText);
     for (const Sequence &s : m_sequences) {
-        if (s.action != action) continue;
+        if (!sameAction(s.action, action)) continue;
         QStringList l;
         for (const QKeyCombination &c : s.keys) l << QKeySequence(c).toString(QKeySequence::NativeText);
         return l.join(' ');
@@ -901,7 +905,8 @@ bool Config::shortcutChanged(const QString &action) const
 {
     QList<QKeyCombination> now, before;
     for (const auto &b : m_bindings)
-        if (b.second == action) now << b.first;
+        if (sameAction(b.second, action)) now << b.first;
+    for (const Sequence &s : m_sequences) if (sameAction(s.action, action)) return true; // none by default
     for (const QString &d : defaultChords(action)) before << *parseChord(d);
     return now.size() != before.size() || !std::all_of(now.cbegin(), now.cend(), [&](auto c) { return before.contains(c); });
 }
@@ -911,15 +916,10 @@ bool Config::shortcutChanged(const QString &action) const
 bool Config::replaceBindings(const QString &action, const QStringList &added)
 {
     flush();
-    QStringList lines;
-    QFile in(m_path);
-    if (in.open(QIODevice::ReadOnly)) {
-        lines = QString::fromUtf8(in.readAll()).split('\n');
-        if (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
-        in.close();
-    } else if (in.exists()) {
-        return false; // unreadable: do not replace what we cannot see
-    }
+    QByteArray all;
+    if (!readOwn(&all)) { emit changed(); return false; }
+    QStringList lines = QString::fromUtf8(all).split('\n');
+    if (lines.last().isEmpty()) lines.removeLast();
     QList<QKeyCombination> defaults;
     for (const QString &d : defaultChords(action)) defaults << *parseChord(d);
     lines.removeIf([&](const QString &line) {
@@ -929,7 +929,7 @@ bool Config::replaceBindings(const QString &action, const QStringList &added)
         const qsizetype at = spec.indexOf('=', 1);
         if (at < 0) return false;
         const QString what = spec.mid(at + 1).trimmed();
-        if (what == action) return true;
+        if (sameAction(what, action)) return true;
         const auto chord = parseChord(spec.left(at));
         return what == "unbind" && chord && defaults.contains(*chord);
     });
@@ -940,10 +940,7 @@ bool Config::replaceBindings(const QString &action, const QStringList &added)
         if (a.endsWith("=unbind")) lines.insert(first++, "keybind = " + a);
         else lines << "keybind = " + a;
     }
-    QSaveFile out(m_path);
-    if (!out.open(QIODevice::WriteOnly)) return false;
-    out.write((lines.join('\n') + '\n').toUtf8());
-    if (!out.commit()) return false;
+    if (!writeOwn((lines.join('\n') + '\n').toUtf8())) { emit changed(); return false; }
     load();
     return true;
 }
@@ -975,6 +972,14 @@ QColor Config::ink(int index) const
 
 void Config::reload() { flush(); load(); }
 
+// "?": no matter if it is missing
+static QString included(const QString &from, QString other)
+{
+    if (other.startsWith('?')) other.remove(0, 1);
+    if (other.startsWith("~/")) other.replace(0, 1, QDir::homePath());
+    return QDir(QFileInfo(from).absolutePath()).absoluteFilePath(other);
+}
+
 void Config::readFile(const QString &path, int depth, const QHash<QString, QVariant> &kinds, QHash<QString, QVariant> &user)
 {
     QFile f(path);
@@ -996,9 +1001,7 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
         if (eq < 0) m_errors << in + tr("line %1: expected \"key = value\"").arg(n);
         else if (key == "keybind") bind(val);
         else if (key == "config-file") {
-            QString other = val.startsWith('?') ? val.mid(1) : val; // "?": no matter if it is missing
-            if (other.startsWith("~/")) other.replace(0, 1, QDir::homePath());
-            other = QDir(QFileInfo(path).absolutePath()).absoluteFilePath(other);
+            const QString other = included(path, val);
             if (depth >= 8) m_errors << in + tr("line %1: too many files include each other").arg(n);
             else if (!val.startsWith('?') || QFile::exists(other)) readFile(other, depth + 1, kinds, user);
         }
@@ -1022,7 +1025,7 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
         else if (key == "plugin") { if (!m_lists[key].contains(val)) m_lists[key] << val; }
         else if (key == "rule") {
             // "process:ssh tab-color=#ff0000 badge=REMOTE"
-            QStringList words = QProcess::splitCommand(val);
+            QStringList words = Platform::splitWords(val);
             const QString test = words.isEmpty() ? QString() : words.takeFirst();
             Rule r{test.section(':', 0, 0), QRegularExpression(QRegularExpression::wildcardToRegularExpression(
                        test.section(':', 1).replace(QRegularExpression("^~(?=/|$)"), QDir::homePath()), QRegularExpression::NonPathWildcardConversion)), {}};
@@ -1067,6 +1070,7 @@ void Config::load()
 {
     if (!m_watcher.files().contains(m_path)) m_watcher.addPath(m_path);
     m_errors.clear();
+    if (m_pending.isEmpty()) m_unsaved.clear();
     loadLooks();
     m_lists.clear();
     m_bindings.clear();
@@ -1089,6 +1093,15 @@ void Config::load()
     m_themeLines.clear();
     m_lookLines.clear();
     readFile(m_path, 0, kinds, user);
+    // What could not be saved so far holds all the same.
+    for (const auto &p : std::as_const(m_pending)) {
+        const QString key = p.first.section('#', 0, 0), index = p.first.section('#', 1);
+        if (kThemeKeys.contains(key)) {
+            m_themeLines.removeIf([&](const auto &l) { return l.first == key && (index.isEmpty() || l.second.section('=', 0, 0).trimmed() == index); });
+            if (!p.second.isNull()) m_themeLines.append({key, index.isEmpty() ? p.second : index + '=' + p.second});
+        } else if (p.second.isNull()) user.remove(key);
+        else if (QVariant v(p.second); kinds.contains(key) && v.convert(kinds[key].metaType())) user.insert(key, v);
+    }
 
     // Defaults, then the preset, then whatever the file says explicitly.
     m_values = kinds;
@@ -1150,18 +1163,50 @@ void Config::set(const QString &key, const QVariant &wanted)
     m_flushTimer.start();
 }
 
+// Never write over what we could not read.
+bool Config::readOwn(QByteArray *all)
+{
+    QFile in(m_path);
+    if (!in.exists()) { all->clear(); return true; }
+    if (in.open(QIODevice::ReadOnly)) {
+        *all = in.readAll();
+        if (in.error() == QFileDevice::NoError) return true;
+    }
+    m_unsaved = tr("Not saved: %1 cannot be read").arg(m_path);
+    return false;
+}
+
+bool Config::writeOwn(const QByteArray &all)
+{
+    QSaveFile out(m_path);
+    const bool ok = out.open(QIODevice::WriteOnly) && out.write(all) == all.size() && out.commit();
+    m_unsaved = ok ? QString() : tr("Not saved: %1 cannot be written (%2)").arg(m_path, out.errorString());
+    return ok;
+}
+
+// Does this file, or one that it includes, say something about the option?
+bool Config::setsLater(const QString &file, const QString &key, const QString &prefix, int depth)
+{
+    QFile f(file);
+    if (depth > 8 || !f.open(QIODevice::ReadOnly)) return false;
+    for (const QString &raw : QString::fromUtf8(f.readAll()).split('\n')) {
+        const QString line = raw.trimmed();
+        const qsizetype eq = line.indexOf('=');
+        if (eq <= 0 || line.startsWith('#')) continue;
+        const QString k = line.left(eq).trimmed(), v = line.mid(eq + 1).trimmed();
+        if (k == key && unquote(v).startsWith(prefix)) return true;
+        if (k == "config-file" && setsLater(included(file, unquote(v)), key, prefix, depth + 1)) return true;
+    }
+    return false;
+}
+
 void Config::flush()
 {
     if (m_pending.isEmpty()) return;
-    QStringList lines;
-    QFile in(m_path);
-    if (in.open(QIODevice::ReadOnly)) {
-        lines = QString::fromUtf8(in.readAll()).split('\n');
-        if (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
-        in.close();
-    } else if (in.exists()) {
-        return; // unreadable: do not replace what we cannot see
-    }
+    QByteArray all;
+    if (!readOwn(&all)) { emit changed(); return; }
+    QStringList lines = QString::fromUtf8(all).split('\n');
+    if (lines.last().isEmpty()) lines.removeLast();
     for (const auto &p : std::as_const(m_pending)) {
         const qsizetype hash = p.first.indexOf('#'); // "palette#3" is the line "palette = 3=..."
         const QString key = p.first.left(hash < 0 ? p.first.size() : hash);
@@ -1170,7 +1215,15 @@ void Config::flush()
         qsizetype at = -1;
         for (qsizetype i = 0; i < lines.size(); ++i) {
             const qsizetype eq = lines[i].indexOf('=');
-            if (eq <= 0 || lines[i].left(eq).trimmed() != key || !lines[i].mid(eq + 1).trimmed().startsWith(prefix)) continue;
+            if (eq <= 0) continue;
+            const QString k = lines[i].left(eq).trimmed(), v = lines[i].mid(eq + 1).trimmed();
+            // A file included further down would have the last word: ours moves behind it.
+            if (at >= 0 && !p.second.isNull() && k == "config-file" && setsLater(included(m_path, unquote(v)), key, prefix)) {
+                lines.removeAt(at);
+                at = -1;
+                --i;
+            }
+            if (k != key || !v.startsWith(prefix)) continue;
             at = i;
             if (p.second.isNull()) lines[i].prepend("# ");
         }
@@ -1179,11 +1232,9 @@ void Config::flush()
         if (at >= 0) lines[at] = line;
         else lines << line;
     }
-    m_pending.clear();
-    QSaveFile out(m_path);
-    if (!out.open(QIODevice::WriteOnly)) return;
-    out.write((lines.join('\n') + '\n').toUtf8());
-    out.commit();
+    // What was not saved stays with us, for the next try.
+    if (writeOwn((lines.join('\n') + '\n').toUtf8())) m_pending.clear();
+    else emit changed();
 }
 
 void Config::applyLook(const QString &name)
@@ -1458,6 +1509,7 @@ QString Config::importLook(const QUrl &url)
     const QByteArray data = f.readAll();
     QString title = QFileInfo(f).completeBaseName();
     QHash<QString, QVariant> v;
+    QList<QPair<QString, QString>> colors; // in their order; there may be many of the palette
     const QJsonObject o = QJsonDocument::fromJson(data).object();
     if (!o.isEmpty()) {
         v = fromCrtProfile(o);
@@ -1471,11 +1523,12 @@ QString Config::importLook(const QUrl &url)
             const QString key = line.left(eq).trimmed(), val = unquote(line.mid(eq + 1));
             if (key == "title") title = val;
             else if (lookKeys().contains(key)) v.insert(key, val);
+            else if (kThemeKeys.contains(key) && parseColor((key == "palette" ? val.section('=', 1) : val).trimmed()).isValid()) colors.append({key, val});
         }
-        if (v.isEmpty()) return {};
+        if (v.isEmpty() && colors.isEmpty()) return {};
     }
     const QString name = slug(title);
-    if (name.isEmpty() || !writeLook(looksDir() + '/' + name + ".look", title.simplified(), v)) return {};
+    if (name.isEmpty() || !writeLook(looksDir() + '/' + name + ".look", title.simplified(), v, colors)) return {};
     load();
     applyLook(name);
     return name;
@@ -1616,14 +1669,13 @@ QString Config::addLine(const QString &key, const QString &value)
 {
     if (value.trimmed().isEmpty() || value.contains('\n')) return tr("needs a value");
     flush();
-    QFile in(m_path);
-    const QByteArray before = in.open(QIODevice::ReadOnly) ? in.readAll() : QByteArray();
-    in.close();
+    QByteArray before;
+    if (!readOwn(&before)) return m_unsaved;
     const qsizetype wrong = m_errors.size();
-    auto write = [&](const QByteArray &b) { QSaveFile out(m_path); if (out.open(QIODevice::WriteOnly)) { out.write(b); if (out.commit()) load(); } };
-    write(before + (before.isEmpty() || before.endsWith('\n') ? "" : "\n") + (key + " = " + value.trimmed() + '\n').toUtf8());
+    if (!writeOwn(before + (before.isEmpty() || before.endsWith('\n') ? "" : "\n") + (key + " = " + value.trimmed() + '\n').toUtf8())) return m_unsaved;
+    load();
     if (m_errors.size() <= wrong) return {};
     const QString why = m_errors.last(); // not something to leave behind
-    write(before);
+    if (writeOwn(before)) load();
     return why;
 }

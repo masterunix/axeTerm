@@ -94,5 +94,7 @@ axeterm.run(main)
 - A pane: `title`, `folder`, `process`, `running`, `agent`, `send(text)`, `send_line(text)`, `paste(text)`, `text("all" | "screen" | "selection")`,
   `last_run()`, `split()`, `focus()`, `close()`, `perform(action)`, `set_title()`, `set_badge()`, `set_color()`, `notify()`, `wait_for(event)`.
 
+`wait_for` after `send_line` finds the end of the command even if it was over before you asked: it looks at everything since the text was sent.
+
 Two more methods: `windows` lists windows with their tabs and panes, `option` reads an option (`name`) or sets it (`value`). `action` answers
-with the pane in front afterwards.
+with the pane it made, or with the one in front afterwards. `focus` and `action` bring back a hidden tab first. `send` fails if the pane is read-only.
