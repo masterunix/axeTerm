@@ -1,7 +1,8 @@
 # Configuration
 
-The file is `~/.config/itcrt/config` on both systems, one `key = value` per line, `#` for comments. It is applied when saved.
-Mistakes are reported in the window and at the top of the settings panel.
+The file is `~/.config/axeterm/config` on both systems, one `key = value` per line, `#` for comments. It is applied when saved.
+Mistakes are reported in the window and at the top of the settings panel, where the search field finds options by name or key.
+`config-file = other.conf` reads another file at that point (`?other.conf`: if it exists), relative to this one.
 
 ## Looks and effects
 
@@ -21,17 +22,35 @@ bezel. All scales are the same as in cool-retro-term, so its numbers can be copi
 | `scanlines` `scanline-size` | Strength, and thickness in pixels |
 | `scanlines-over-text` | `false` keeps letters solid with the lines behind them; `true` cuts through them, as cool-retro-term does |
 | `scanline-style` | `lines` `pixels` `subpixels`, when they go over the text |
+| `soft-text` | Draw text at 100 % and enlarge it with the display scale, which is where cool-retro-term's softness comes from. Shows on scaled displays; for others there is `text-blur` |
+| `text-blur` | More softness on any display, 0 to 2 pixels |
 | `noise` `flicker` `jitter` `horizontal-sync` `rgb-shift` `vignette` | 0 to 1 |
-| `theme` | `auto` uses the look's colors. Or a bundled, Ghostty or iTerm2 theme, or a path |
+| `theme` | `auto` uses the look's colors. Or a bundled, Ghostty or iTerm2 theme, or a path. `light:one,dark:other` follows the desktop |
+| `minimum-contrast` | Keeps text readable on any background: a WCAG ratio from 1 (off) to 21 |
+| `faint-opacity` | How strong faint text is (0.5) |
+| `background-image` `background-image-opacity` `background-image-fit` | A picture behind the text; fit is `cover` `contain` `stretch` `tile` `center`. Single-color looks color it too |
 | `effects` `effects-fps` | Master switch, and the frame rate of moving effects (30). A look without any draws nothing while idle |
 
 **Make your own:** change anything in the settings panel, type a name and press Save. Values can be dragged or typed, and ↺
-puts a single one back. Looks are small text files in `~/.config/itcrt/looks`, easy to share. Import reads them, and profiles
-exported from cool-retro-term. "Copy everything from my cool-retro-term", or `itcrt --import-crt`, takes over its colors, effects,
+puts a single one back. Looks are small text files in `~/.config/axeterm/looks`, easy to share. Import reads them, and profiles
+exported from cool-retro-term. "Copy everything from my cool-retro-term", or `axeterm --import-crt`, takes over its colors, effects,
 font, size and spacing; close cool-retro-term first, because it saves only then.
 
-With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `selection-background`, `selection-foreground` and
-`palette = 0=#112233` override single colors; `palette` works for looks too. Put your own themes in `~/.config/itcrt/themes`.
+### Exact colors
+
+A look colors what programs draw. A color you choose yourself is shown exactly as you chose it, in any look or theme, and saved
+looks keep it: `background` `foreground` `bold-color` `cursor-color` `cursor-text` `cursor-guide-color` `selection-background`
+`selection-foreground` `search-background` `search-foreground` `search-selected-background` `search-selected-foreground` `link-color`
+`underline-color` `accent-color` `tab-bar-background` `tab-bar-foreground` `status-bar-background` `status-bar-foreground` `badge-color`
+`split-divider-color` `unfocused-split-fill`, and `palette = 0=#112233` for 0 to 255. `palette-generate = true` derives colors 16 to 255
+from the first sixteen; `palette-harmonious` keeps their order in light themes. Choosing another look puts these lines aside as
+comments. Put your own themes in `~/.config/axeterm/themes`.
+
+### Your own shaders
+
+`custom-shader = water.glsl, glow.glsl` runs Shadertoy-style files (`mainImage`, `iChannel0`, `iTime`, `iResolution`) over the picture, one
+after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCursorChange` and color uniforms. It needs Qt's `qsb`
+(package `qt6-shadertools`). `custom-shader-animation = false` stops the clock.
 
 ## Text and cursor
 
@@ -45,9 +64,20 @@ With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `sele
 | `font-width` | `1` | Stretch |
 | `font-pixels` | `0` | For pixel fonts: their real height (Terminess 12, VGA 8x16 16...), enlarged to `font-size` |
 | `ligatures` | `true` | |
-| `bold-is-bright` | `false` | |
+| `bold-is-bright` | by look | Bold text takes the bright version of its color, as in cool-retro-term |
+| `font-family-bold` `font-family-italic` `font-family-bold-italic` | | Other families for these; empty uses `font-family` |
+| `font-feature` | | OpenType features: `ss01, cv02=3, -calt` |
+| `font-style` `font-variation` | | A style by name (`Medium`), or axes of a variable font (`wght=450`) |
+| `text-blink` `inherit-font-size` | `true` | Blinking text; new panes keep the size you zoomed to |
+| `strikethrough-offset` | `0` | Pixels |
+| `smart-cursor-color` | `false` | The cursor takes the color of the letter under it |
+| `font-thicken` | `false` | Heavier strokes |
+| `underline-offset` `underline-thickness` | `0` | Pixels; thickness 0 goes by the font size |
 | `cursor-style` | `block` | `block` `bar` `underline` |
-| `cursor-blink` | `true` | |
+| `cursor-blink` `cursor-blink-interval` | `true` `530` | Milliseconds |
+| `cursor-opacity` `cursor-thickness` | `1` `0` | Thickness of the bar and underline in pixels; 0 is automatic |
+| `cursor-guide` | `false` | Lights up the line the cursor is on |
+| `cursor-hide-unfocused` | `false` | Instead of the hollow block |
 
 ## Tabs and window
 
@@ -56,7 +86,23 @@ With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `sele
 | `tab-position` | `top` | `top` `bottom` `left` `right` |
 | `tab-expand` | `hover` | Vertical tabs: `hover` `always` `never` |
 | `tab-width` | `220` | Width of expanded vertical tabs |
-| `tab-bar` | `auto` | `auto` hides a single tab; `always` `never` |
+| `tab-bar` | `always` | Tabs, with buttons for splits, search, commands and settings. `auto` hides a single tab; `never` |
+| `tab-title` | `title` | `title` `folder` `process` |
+| `tab-numbers` `tab-activity` | `true` | Numbers; the spinner and the dot for new output |
+| `tab-new-position` `tab-close-focus` | `end` `right` | New tabs at the `end` or after the `current` one; which neighbor follows a closed tab |
+| `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git agent process size plugins load memory battery clock host user` |
+| `badge` `badge-opacity` `badge-size` | | Large faint text in the corner: `{title} {folder} {path} {process} {host} {user} {size}` |
+| `window-title` | the tab's | The same placeholders |
+| `window-state` | `normal` | `maximized` `fullscreen` |
+| `scrollbar` | `auto` | `always` `never` |
+| `resize-overlay` | `after-first` | Shows columns × rows: `always` `after-first` `never` |
+| `focus-follows-mouse` `active-pane-border` | `false` | |
+| `split-divider-width` | `1` | |
+| `split-preserve-zoom` | `false` | Stay zoomed when splitting |
+| `undo-timeout` | `5` | Seconds a closed tab keeps running, so that reopening it brings back the same shell |
+| `keep-running` | `false` | Stay in the background without a window, ready for `--toggle` |
+| `window-padding-x` `window-padding-y` | `-1` | Sides, and top and bottom; -1 goes by `window-padding` |
+| `window-padding-balance` | `false` | Centers the text in what is left over |
 | `window-width` `window-height` `window-padding` | `1040` `660` `14` | |
 | `window-decoration` | `true` | |
 | `background-opacity` | `1` | |
@@ -67,7 +113,15 @@ With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `sele
 | Option | Default | |
 |---|---|---|
 | `command` | login shell | |
-| `working-directory` | home | Starting `itcrt` from a shell uses that folder |
+| `working-directory` | home | Starting `axeterm` from a shell uses that folder |
+| `initial-command` `initial-text` | | What the first tab runs; what is typed into every new shell (`fastfetch\r`) |
+| `tab-inherit-directory` `split-inherit-directory` `window-inherit-directory` | `true` | Start in the folder of the pane you came from |
+| `wait-after-command` | `false` | Keep a pane open when its program ends |
+| `term` | `xterm-256color` | |
+| `log-directory` | | Record every pane into a file there |
+| `open-with` | | Opens files you Ctrl+click: `code -g {file}:{line}`. Without it their folder is shown |
+| `command-times` | `false` | When each command ran and how long it took, at the right edge |
+| `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
 | `env` | | `env = NAME=value`, repeatable |
 | `shell-integration` | `true` | |
 | `command-marks` | `true` | Ticks beside prompts, red after a failure |
@@ -76,16 +130,65 @@ With a `theme`, `background`, `foreground`, `cursor-color`, `cursor-text`, `sele
 | `scroll-multiplier` | `3` | |
 | `copy-on-select` | `false` | On Linux, selecting always fills the middle-click clipboard |
 | `paste-protection` | `true` | Ask before pasting several lines into a program that would run them |
-| `clipboard-write` | `true` | Let programs set the clipboard (OSC 52) |
+| `clipboard-write` `clipboard-read` | `true` `false` | Let programs set, or see, the clipboard (OSC 52) |
+| `copy-trim` | `true` | Leaves out spaces at the ends of lines |
+| `selection-clear-on-typing` `selection-clear-on-copy` | `true` `false` | |
+| `selection-word-chars` | | Characters that end a word for double-click |
+| `right-click` | `menu` | `paste` `copy` `copy-or-paste` `ignore` |
+| `middle-click` | `selection` | `clipboard` `ignore` |
+| `cursor-click-to-move` | `true` | A click in the command line moves the cursor there (needs shell integration) |
+| `mouse-reporting` `mouse-hide-while-typing` `wheel-zoom` | `true` | |
+| `scroll-on-keystroke` `scroll-on-output` | `true` `false` | |
+| `link-url` `link-previews` | `true` | Find links in plain text; show where they lead |
+| `mouse-shift-capture` `click-repeat-interval` | `false` `0` | Programs may ask for Shift+mouse; milliseconds for a double-click, 0 is the system's |
+| `idle-text` `idle-after` | `60` | Typed after that many idle seconds, to keep a connection open |
+| `title-report` | `false` | Programs may read the title back; not safe with untrusted output |
+| `notify-focused` | `false` | Notify about the tab in view, too |
+| `desktop-notifications` | `true` | Let programs notify you |
+| `bell-sound` `bell-attention` | `true` | `system` or a sound file; mark the window as urgent |
 | `confirm-close` | `true` | Ask when something is still running |
 | `restore-session` | `false` | Bring back tabs, splits and folders |
 | `visual-bell` | `true` | |
 | `option-as-alt` | `true` | macOS |
 
+## Triggers, rules, snippets, profiles
+
+Each can be repeated.
+
+```
+trigger = highlight:#ffcc00 WARN.*      # colors what matches
+trigger = notify ^Build (done|failed)   # tells you when such a line is printed
+trigger = bell panic                    # rings
+trigger = mark ^== RUN                  # marks the line, see previous_mark
+rule = process:ssh* tab-color=#ff0000 badge=REMOTE
+rule = folder:~/prod* tint=#ff0000 badge=PROD
+snippet = Last commits=git log --oneline -20\r
+profile = Server=ssh me@server
+```
+
+A rule holds while the pane's `folder:`, `process:` or `title:` fits, and sets `tab-color`, `tint`, `badge` or `title`.
+Snippets are typed and profiles open in a new tab; both are in the command palette.
+
+## AI
+
+| Option | Default | |
+|---|---|---|
+| `ai-command` | | Who answers: `claude`, `codex`, or any command that reads the question from its standard input |
+| `ai-redact` | `true` | Takes passwords and keys out of what is sent, where they can be recognized |
+| `ai-status` `ai-tab-titles` | `true` | Tabs show what an agent is doing, and are named after its task |
+| `ai-notify` | `true` | Tells you when an agent out of sight waits for you, is done, or failed |
+| `ai-agents` | `claude codex gemini ...` | Programs that count as agents |
+| `plugin` | | `plugin = name` turns on a plugin from `~/.config/axeterm/plugins`; can be repeated |
+| `api` | `false` | Lets scripts and MCP clients read and control panes |
+
+More in [ai.md](ai.md) and [plugins.md](plugins.md).
+
 ## Shortcuts
 
+Settings, Keys: click a shortcut and press the new one, which replaces all the action had. Or in the file:
 `keybind = ctrl+shift+s=split_right` adds or replaces one, `keybind = f11=unbind` frees the keys, `keybind = clear` drops
-all defaults. `text:` types something: `keybind = ctrl+shift+l=text:git log\r`.
+all defaults. `ctrl+b>c=new_tab` needs one key after the other, like tmux. `ctrl+c=performable:copy` copies when something is
+selected and otherwise leaves the key to the program. `text:` types something: `keybind = ctrl+shift+l=text:git log\r`.
 
 | Action | Linux | macOS |
 |---|---|---|
@@ -93,9 +196,11 @@ all defaults. `text:` types something: `keybind = ctrl+shift+l=text:git log\r`.
 | `close_pane` / `close_window` | Ctrl+Shift+W / Q | ⌘W / ⇧⌘W |
 | `next_tab` / `previous_tab` | Ctrl+Tab / Ctrl+Shift+Tab | same, or ⇧⌘] / ⇧⌘[ |
 | `goto_tab:1`…`8`, `last_tab` | Alt+1…8, Alt+9 | ⌘1…8, ⌘9 |
-| `rename_tab` | Ctrl+Shift+R | ⇧⌘I |
+| `rename_tab` / `reopen_tab` | Ctrl+Shift+R / Z | ⇧⌘I / ⇧⌘T |
+| `move_tab_left` / `move_tab_right` | Ctrl+Shift+PgUp / PgDn | ⌥⇧⌘← / → |
 | `split_right` / `split_down` | Ctrl+Shift+D / E | ⌘D / ⇧⌘D |
 | `focus_left` `_right` `_up` `_down` | Ctrl+Alt+arrows | ⌥⌘arrows |
+| `resize_split:left` (`right` `up` `down`; `left,80` for pixels) | Ctrl+Alt+Shift+arrows | ⌃⌘arrows |
 | `next_pane` / `previous_pane` | Ctrl+Shift+] / [ | ⌘] / ⌘[ |
 | `toggle_zoom` / `equalize_panes` | Ctrl+Shift+Enter / = | ⇧⌘Enter / ⌃⌘= |
 | `toggle_broadcast` | Ctrl+Shift+B | ⌥⌘I |
@@ -108,14 +213,24 @@ all defaults. `text:` types something: `keybind = ctrl+shift+l=text:git log\r`.
 | `increase_font` / `decrease_font` / `reset_font` | Ctrl+= / - / 0 | ⌘= / - / 0 |
 | `scroll_page_up` / `_down` / `scroll_top` / `_bottom` | Shift+PgUp / PgDn / Home / End | ⌘PgUp / PgDn / Home / End |
 | `clear` | Ctrl+Shift+K | ⌘K |
+| `copy_mode`: select with arrows or hjkl, `v`, `y` | Ctrl+Shift+Space | ⇧⌘C |
+| `ai_ask` / `agents` / `next_agent` | Ctrl+Shift+Y / L / J | ⌘Y / ⇧⌘L / ⇧⌘J |
+| `autocomplete` / `paste_history` | Ctrl+Shift+; / H | ⌘; / ⇧⌘H |
+| `composer` / `search_all` | Ctrl+Shift+. / Ctrl+Alt+F | ⇧⌘. / ⌥⌘F |
+| `set_mark` / `tab_overview` / `inspector` | Ctrl+Shift+M / \\ / I | ⇧⌘M / ⇧⌘\\ / ⌥⇧⌘I |
 | `toggle_fullscreen` | F11 | ⌃⌘F |
 
-Without a default: `toggle_effects`, `look:plasma`, `set:tab-position=left`, `reset`, `open_config`, `screenshot:/path.png`.
+Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `toggle_effects`, `look:plasma`, `set:tab-position=left`, `reset`, `open_config`, `screenshot:/path.png`,
+`split_left`, `split_up`, `duplicate_tab`, `close_other_tabs`, `close_tabs_after`, `pick_tab_color`, `tab_color:#rrggbb`, `set_tab_title:name`,
+`search_selection`, `paste_escaped`, `copy_title`, `copy_path`, `open_folder`, `save_output`, `toggle_logging`, `alert_when_done`,
+`toggle_read_only`, `toggle_mouse_reporting`, `toggle_status_bar`, `toggle_tab_bar`, `toggle_decoration`, `toggle_opacity`,
+`ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
+`restore_arrangement:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
-**Mouse:** Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
+**Mouse:** right-click a tab for its menu, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
 ## From scripts
 
-`itcrt --action new_tab` runs any action in the itCRT that is already open. `itcrt --toggle` shows or hides it, or starts it:
-bind that to a key in your desktop for a drop-down terminal. `itcrt -e htop` runs a program.
+`axeterm --action new_tab` runs any action in the axeTerm that is already open. `axeterm --toggle` shows or hides it, or starts it:
+bind that to a key in your desktop for a drop-down terminal. `axeterm -e htop` runs a program.

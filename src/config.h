@@ -1,4 +1,4 @@
-// itCRT - configuration file, themes and key bindings. GPL-3.0-or-later.
+// axeTerm - configuration file, themes and key bindings. GPL-3.0-or-later.
 #pragma once
 #include <QColor>
 #include <QFileSystemWatcher>
@@ -6,6 +6,8 @@
 #include <QKeyCombination>
 #include <QKeyEvent>
 #include <QQmlPropertyMap>
+#include <QRegularExpression>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <array>
@@ -29,7 +31,22 @@ struct Tint {
 struct Look {
     QString name, title;
     QHash<QString, QVariant> values;
+    QList<QPair<QString, QString>> colors; // background, palette and the like
     bool own = false;
+};
+
+// iTerm2-style: something to do when a line of output matches.
+struct Trigger {
+    QString kind; // highlight | notify | bell
+    QColor color;
+    QRegularExpression pattern;
+};
+
+// iTerm2 calls it automatic profile switching: how a pane looks while a condition holds.
+struct Rule {
+    QString what; // folder | process | title
+    QRegularExpression pattern;
+    QVariantMap then;
 };
 
 // The file is Ghostty-style `key = value`. Every option is mirrored in `opts`
@@ -55,18 +72,26 @@ public:
     const Theme &theme() const { return m_theme; }
     bool tinted() const { return m_tint.on; }
     const Tint &tint() const { return m_tint; }
-    QColor background() const { return m_tint.on ? m_tint.map(m_theme.background) : m_theme.background; }
-    QColor foreground() const { return m_tint.on ? m_tint.map(m_theme.foreground) : m_theme.foreground; }
+    // Colors chosen by hand, which a look leaves alone. 0 to 255 are the palette.
+    enum { Background = -1, Foreground = -2, Cursor = -3, None = -4 };
+    bool literal(int which) const { return m_literal.contains(which); }
+    QColor background() const { return m_tint.on && !literal(Background) ? m_tint.map(m_theme.background) : m_theme.background; }
+    QColor foreground() const { return m_tint.on && !literal(Foreground) ? m_tint.map(m_theme.foreground) : m_theme.foreground; }
     double fontPixels() const;
     QColor accent() const;
     bool dark() const { return background().lightnessF() < 0.5; }
     QVariant value(const QString &key) const;
     QStringList list(const QString &key) const { return m_lists.value(key); }
 
+    const QList<Trigger> &triggers() const { return m_triggers; }
+    // Bindings of several chords. `typed` collects them; pending: more must follow.
+    QString sequenceFor(QList<QKeyCombination> &typed, const QKeyEvent *e, bool *pending) const;
     // Empty when the chord is not bound.
     QString actionFor(const QKeyEvent *e) const;
 
     Q_INVOKABLE void reload();
+    void setListed(const QString &key, const QString &value, bool on);
+    Q_INVOKABLE QColor ink(int index) const;
     // Changes one line of the file and leaves every other line alone.
     Q_INVOKABLE void set(const QString &key, const QVariant &value);
     Q_INVOKABLE void applyLook(const QString &name);
@@ -74,8 +99,11 @@ public:
     Q_INVOKABLE QVariantList looks() const;
     // Back to what the look says. The line stays in the file as a comment.
     Q_INVOKABLE void unset(const QString &key);
-    Q_INVOKABLE bool isSet(const QString &key) const { return m_user.contains(key); }
+    Q_INVOKABLE bool isSet(const QString &key) const; // "palette#3" for one of the palette
     Q_INVOKABLE QColor color(const QString &which) const; // "text", "screen" or a palette index
+    Q_INVOKABLE QColor colorOption(const QString &key) const; // invalid while the option is empty
+    Q_INVOKABLE QVariantList entries(const QString &key) const; // snippet and profile: name, value
+    Q_INVOKABLE QVariantMap rulesFor(const QString &folder, const QString &process, const QString &title) const;
     Q_INVOKABLE void setPalette(int index, const QColor &color);
     Q_INVOKABLE QString saveLook(const QString &title);
     Q_INVOKABLE void deleteLook(const QString &name);
@@ -86,13 +114,20 @@ public:
     Q_INVOKABLE QStringList themes() const;
     Q_INVOKABLE QStringList monospaceFonts() const;
     Q_INVOKABLE QString shortcutFor(const QString &action) const;
+    // The shortcut editor. An action it changes has that one shortcut; key 0 is none.
+    Q_INVOKABLE bool setShortcut(const QString &action, int key, int modifiers);
+    Q_INVOKABLE void resetShortcut(const QString &action);
+    Q_INVOKABLE bool shortcutChanged(const QString &action) const;
+    Q_INVOKABLE QString actionForChord(int key, int modifiers) const;
     Q_INVOKABLE QVariantList themeSwatch(const QString &name) const;
 
 signals:
     void changed();
 
 private:
+    struct Sequence { QList<QKeyCombination> keys; QString action; };
     void load();
+    void readFile(const QString &path, int depth, const QHash<QString, QVariant> &kinds, QHash<QString, QVariant> &user);
     void flush();
     void loadLooks();
     QString looksDir() const;
@@ -100,9 +135,11 @@ private:
     void ensureFile();
     std::optional<Theme> loadTheme(const QString &name) const;
     void buildColors();
+    void setThemeColor(const QString &key, const QColor &color);
     static Tint makeTint(const QHash<QString, QVariant> &v);
     static bool applyThemeLine(Theme &t, const QString &key, const QString &value);
     void bind(const QString &spec);
+    bool replaceBindings(const QString &action, const QStringList &added);
 
     QString m_path;
     QQmlPropertyMap *m_opts;
@@ -112,8 +149,12 @@ private:
     QStringList m_errors;
     Theme m_theme;
     Tint m_tint;
-    QList<QPair<QString, QString>> m_themeLines;
+    QList<QPair<QString, QString>> m_themeLines, m_lookLines;
+    QSet<int> m_literal;
     QList<QPair<QKeyCombination, QString>> m_bindings;
+    QList<Sequence> m_sequences;
+    QList<Trigger> m_triggers;
+    QList<Rule> m_rules;
     QFileSystemWatcher m_watcher;
     QTimer m_reloadTimer, m_flushTimer;
     QList<QPair<QString, QString>> m_pending;

@@ -1,4 +1,4 @@
-// itCRT. GPL-3.0-or-later.
+// axeTerm. GPL-3.0-or-later.
 #include "app.h"
 #include "config.h"
 #include "terminalview.h"
@@ -32,10 +32,27 @@ static bool decodePng(void *, const GhosttyAllocator *a, const uint8_t *data, si
     return true;
 }
 
+// It used to be called itCRT. What was set up then comes along; the old files stay.
+static void bringOldSettings()
+{
+    auto copy = [](const QString &from, const QString &to) {
+        if (QFileInfo::exists(to) || !QFileInfo(from).isDir()) return;
+        QDirIterator it(from, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString src = it.next(), dst = to + src.mid(from.size());
+            QDir().mkpath(QFileInfo(dst).absolutePath());
+            QFile::copy(src, dst);
+        }
+    };
+    copy(QDir::homePath() + "/.config/itcrt", QDir::homePath() + "/.config/axeterm");
+    const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
+    copy(state + "/itcrt", state + "/axeterm");
+}
+
 int main(int argc, char *argv[])
 {
-    QCoreApplication::setApplicationName("itCRT");
-    QCoreApplication::setApplicationVersion(ITCRT_VERSION);
+    QCoreApplication::setApplicationName("axeTerm");
+    QCoreApplication::setApplicationVersion(AXETERM_VERSION);
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QQuickWindow::setDefaultAlphaBuffer(true); // for background-opacity
     QGuiApplication app(argc, argv);
@@ -45,10 +62,10 @@ int main(int argc, char *argv[])
     cli.addHelpOption();
     cli.addVersionOption();
     const QCommandLineOption dir({"d", "working-directory"}, "Start in <dir>.", "dir");
-    const QCommandLineOption config("config", "Use <file> instead of ~/.config/itcrt/config.", "file");
-    const QCommandLineOption cls("class", "Window class / Wayland app id.", "id", "itcrt");
-    const QCommandLineOption act("action", "Run <action> in the itCRT that is already open.", "action");
-    const QCommandLineOption toggle("toggle", "Show or hide the running itCRT; start it if there is none.");
+    const QCommandLineOption config("config", "Use <file> instead of ~/.config/axeterm/config.", "file");
+    const QCommandLineOption cls("class", "Window class / Wayland app id.", "id", "axeterm");
+    const QCommandLineOption act("action", "Run <action> in the axeTerm that is already open.", "action");
+    const QCommandLineOption toggle("toggle", "Show or hide the running axeTerm; start it if there is none.");
     const QCommandLineOption exec("e", "Run a command instead of the shell: everything after -e.");
     const QCommandLineOption importCrt("import-crt", "Copy the settings of cool-retro-term, then exit.");
     cli.addOptions({dir, config, cls, act, toggle, exec, importCrt});
@@ -71,38 +88,41 @@ int main(int argc, char *argv[])
             return 0;
         }
         if (!cli.isSet(toggle)) {
-            fprintf(stderr, "itCRT is not running\n");
+            fprintf(stderr, "axeTerm is not running\n");
             return 1;
         }
     }
 
     QGuiApplication::setDesktopFileName(cli.value(cls));
-    QGuiApplication::setWindowIcon(QIcon(":/itcrt/icon.png"));
+    QGuiApplication::setWindowIcon(QIcon(":/axeterm/icon.png"));
     QGuiApplication::setQuitOnLastWindowClosed(false);
     QQuickStyle::setStyle("Basic");
     ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, reinterpret_cast<const void *>(&decodePng));
 
     QString path = cli.value(config);
-    if (path.isEmpty()) path = QDir::homePath() + "/.config/itcrt/config"; // same place on both systems
+    if (path.isEmpty()) {
+        bringOldSettings();
+        path = QDir::homePath() + "/.config/axeterm/config"; // same place on both systems
+    }
     Config cfg(QFileInfo(path).absoluteFilePath());
     if (cli.isSet(importCrt)) {
-        for (QDirIterator it(":/itcrt/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
+        for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
         bool ok = false;
         const QString said = cfg.importCrt(&ok);
         fprintf(ok ? stdout : stderr, "%s\n", qPrintable(said));
         return ok ? 0 : 1;
     }
-    for (const QString &e : cfg.errors()) fprintf(stderr, "itCRT config: %s\n", qPrintable(e));
+    for (const QString &e : cfg.errors()) fprintf(stderr, "axeTerm config: %s\n", qPrintable(e));
 
     QQmlEngine engine;
-    App itcrt(&engine, &cfg);
-    itcrt.listen();
+    App axeterm(&engine, &cfg);
+    axeterm.listen();
 
     QStringList quoted; // back to one string that QProcess::splitCommand undoes
     for (QString a : std::as_const(command)) quoted << '"' + a.replace('"', "\"\"\"") + '"';
     QString start = cli.isSet(dir) ? QDir(cli.value(dir)).absolutePath() : QString();
-    // Typed into a shell, "itcrt" means "here"; from a launcher it means home.
+    // Typed into a shell, "axeterm" means "here"; from a launcher it means home.
     if (start.isEmpty() && isatty(STDIN_FILENO)) start = QDir::currentPath();
-    itcrt.restoreOrOpen(start, quoted.join(' '));
+    axeterm.restoreOrOpen(start, quoted.join(' '));
     return QGuiApplication::exec();
 }

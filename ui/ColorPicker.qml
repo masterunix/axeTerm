@@ -1,6 +1,6 @@
-// itCRT - pick any color: drag, or type a hex code. GPL-3.0-or-later.
+// axeTerm - pick any color: drag, or type a hex code. GPL-3.0-or-later.
 import QtQuick
-import ItCRT
+import AxeTerm
 
 Item {
     id: picker
@@ -10,12 +10,15 @@ Item {
     property real s: 0
     property real v: 1
     property var apply: null
+    property var undo: null // when putting the old color back is not the same as never having picked one
     property color before
     readonly property color value: Qt.hsva(h, s, v, 1)
     anchors.fill: parent
     visible: open
 
-    function show(title, color, then) {
+    function show(title, color, then, back) {
+        undo = back || null
+        color = Qt.color(String(color)) // a name or code will do
         heading = title
         before = color
         take(color)
@@ -31,7 +34,7 @@ Item {
         v = c.hsvValue
     }
     function send() { hex.text = String(value); if (apply) apply(value) } // shown live on the screen behind
-    function close(keep) { if (!keep && apply) apply(before); open = false; apply = null }
+    function close(keep) { if (!keep && undo) undo(); else if (!keep && apply) apply(before); open = false; apply = undo = null }
 
     MouseArea { anchors.fill: parent; onClicked: picker.close(true); onWheel: {} }
     Rectangle {

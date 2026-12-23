@@ -1,0 +1,122 @@
+// axeTerm - what an AI agent in a pane is up to. GPL-3.0-or-later.
+#include "agent.h"
+#include <QDateTime>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QUrl>
+
+static QString oneLine(QString s, qsizetype most)
+{
+    s = s.remove("```").simplified();
+    if (s.size() <= most) return s;
+    qsizetype cut = s.lastIndexOf(' ', most);
+    if (cut < most / 2) cut = most;
+    return s.left(cut) + QStringLiteral("…");
+}
+
+QVariantMap Agent::map() const
+{
+    if (name.isEmpty()) return {};
+    return {{"name", name}, {"state", state}, {"task", task()}, {"detail", detail}, {"message", message},
+            {"since", since}, {"helpers", helpers}, {"unseen", unseen}, {"hooked", hooked}};
+}
+
+void Agent::to(const QString &newState)
+{
+    if (state == newState) return;
+    state = newState;
+    since = QDateTime::currentMSecsSinceEpoch();
+    unseen = newState == "done" || newState == "waiting" || newState == "failed";
+}
+
+static QString doing(const QString &tool, const QJsonObject &in)
+{
+    auto file = [&] { return QFileInfo(in.value("file_path").toString(in.value("notebook_path").toString())).fileName(); };
+    if (tool == "Bash") {
+        const QString said = in.value("description").toString();
+        return said.isEmpty() ? "Runs " + oneLine(in.value("command").toString(), 60) : oneLine(said, 70);
+    }
+    if (tool == "Edit" || tool == "Write" || tool == "NotebookEdit" || tool == "MultiEdit") return "Edits " + file();
+    if (tool == "Read") return "Reads " + file();
+    if (tool == "Grep" || tool == "Glob") return "Searches for " + oneLine(in.value("pattern").toString(), 50);
+    if (tool == "WebSearch") return "Searches the web: " + oneLine(in.value("query").toString(), 50);
+    if (tool == "WebFetch") return "Reads " + QUrl(in.value("url").toString()).host();
+    if (tool == "Task" || tool == "Agent") return "Starts a helper: " + oneLine(in.value("description").toString(), 50);
+    if (tool == "AskUserQuestion") return QStringLiteral("Has a question");
+    if (tool.startsWith("mcp__")) return "Uses " + tool.section("__", 1, 1).replace('_', ' ');
+    return "Uses " + tool;
+}
+
+bool Agent::hook(const QJsonObject &e)
+{
+    const QString what = e.value("hook_event_name").toString();
+    const bool helper = !e.value("agent_id").toString().isEmpty(); // from inside a subagent
+    const QVariantMap before = map();
+    hooked = true;
+    if (name.isEmpty()) name = QStringLiteral("claude");
+    if (state.isEmpty()) to("idle");
+    if (const QString t = e.value("session_title").toString(); !t.isEmpty()) given = oneLine(t, 60);
+
+    if (what == "SessionStart") {
+        helpers = 0;
+        detail.clear();
+        if (e.value("source").toString() == "clear") { prompt.clear(); title.clear(); given.clear(); message.clear(); }
+        if (e.value("source").toString() != "compact") to("idle"); // compacting happens in the middle of work
+    } else if (what == "UserPromptSubmit") {
+        const QString p = e.value("prompt").toString().trimmed();
+        // Commands and notes from Claude Code itself are not what the work is about.
+        if (!p.isEmpty() && !p.startsWith('/') && !p.startsWith('<')) prompt = oneLine(p, 60);
+        detail.clear();
+        message.clear();
+        to("working");
+    } else if (what == "PreToolUse") {
+        const QString tool = e.value("tool_name").toString();
+        if (!helper) detail = doing(tool, e.value("tool_input").toObject());
+        to(tool == "AskUserQuestion" || tool == "ExitPlanMode" ? "waiting" : "working");
+    } else if (what == "PostToolUse" || what == "PostToolUseFailure" || what == "PermissionDenied") {
+        to("working");
+    } else if (what == "PermissionRequest") {
+        message = "May I? " + doing(e.value("tool_name").toString(), e.value("tool_input").toObject());
+        to("waiting");
+    } else if (what == "Notification") {
+        const QString type = e.value("notification_type").toString();
+        if (type == "permission_prompt" || type == "elicitation_dialog" || type == "elicitation_url_dialog" || type == "agent_needs_input") {
+            if (state != "waiting" || message.isEmpty()) message = oneLine(e.value("message").toString(), 200);
+            to("waiting");
+        }
+    } else if (what == "SubagentStart") {
+        ++helpers;
+    } else if (what == "SubagentStop") {
+        helpers = qMax(0, helpers - 1);
+    } else if (what == "PreCompact") {
+        detail = QStringLiteral("Condenses the conversation");
+        to("working");
+    } else if (what == "Stop") {
+        message = oneLine(e.value("last_assistant_message").toString(), 200);
+        const auto left = e.value("background_tasks").toArray().size();
+        detail = left ? QString("%1 in the background").arg(left) : QString();
+        to(left ? "working" : "done");
+    } else if (what == "StopFailure") {
+        message = oneLine(e.value("last_assistant_message").toString(e.value("error").toString()), 200);
+        detail = e.value("error").toString();
+        to("failed");
+    } else if (what == "Interrupt") {
+        detail.clear();
+        to("idle");
+    } else if (what == "SessionEnd") {
+        const QString why = e.value("reason").toString();
+        if (why != "clear" && why != "resume") *this = Agent(); // the session goes on under a new number
+    }
+    return map() != before;
+}
+
+QString Agent::fromTitle(const QString &raw, QString *rest)
+{
+    if (rest) *rest = raw;
+    if (raw.size() < 2 || !raw.at(1).isSpace()) return {};
+    const char16_t c = raw.at(0).unicode();
+    const bool busy = c >= 0x2800 && c <= 0x28FF, calm = c == 0x2733 || c == 0x2736 || c == 0x273B || c == 0x273D || c == 0x2722;
+    if (!busy && !calm) return {};
+    if (rest) *rest = raw.mid(2).trimmed();
+    return busy ? QStringLiteral("working") : QStringLiteral("idle");
+}

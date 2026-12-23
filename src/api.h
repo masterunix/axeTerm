@@ -1,0 +1,74 @@
+// axeTerm - what scripts and plugins can ask for, and what they are told. GPL-3.0-or-later.
+#pragma once
+#include <QHash>
+#include <QJsonObject>
+#include <QObject>
+#include <QPointer>
+#include <QProcess>
+#include <QSet>
+#include <QVariantList>
+
+class TerminalView;
+class QLocalSocket;
+
+// Requests are {"id", "method", "params"}, answers {"id", "result"} or {"id", "error"},
+// events {"event", ...}; one JSON object per line. docs/plugins.md has the list.
+class Api : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList agents READ agents NOTIFY agentsChanged)
+    Q_PROPERTY(QVariantList commands READ commands NOTIFY commandsChanged)   // plugins' own, for the palette
+    Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)  // plugins' own, for the status bar
+    Q_PROPERTY(QVariantList plugins READ plugins NOTIFY pluginsChanged)
+    Q_PROPERTY(bool claudeConnected READ claudeConnected NOTIFY claudeChanged)
+    Q_PROPERTY(bool claudeInstalled READ claudeInstalled CONSTANT)
+public:
+    static Api *instance();
+    explicit Api(QObject *parent = nullptr);
+    ~Api() override;
+
+    // Whoever runs in a pane may speak about that pane. Everything else is for
+    // plugins, and for scripts if the configuration says so.
+    enum Trust { Pane, Full };
+    QJsonObject call(const QString &method, const QJsonObject &params, Trust trust, const QString &plugin, QString *error);
+    void socketLine(QLocalSocket *socket, const QByteArray &line);
+    void adopt(TerminalView *pane);
+    void tell(const QString &event, QJsonObject what);
+
+    QVariantList agents() const;
+    QVariantList commands() const { return m_commands; }
+    QString statusText() const;
+    QVariantList plugins() const;
+    bool claudeConnected() const;
+    bool claudeInstalled() const;
+    static QString pluginDir();
+
+    Q_INVOKABLE void setPlugin(const QString &name, bool on);
+    Q_INVOKABLE void runCommand(const QString &plugin, const QString &id, const QString &pane);
+    Q_INVOKABLE void reveal(const QString &pane);
+    Q_INVOKABLE QString nextAgent() const; // the pane of whoever waits longest: asking first, then finished
+    Q_INVOKABLE void connectClaude(bool on);
+
+signals:
+    void agentsChanged();
+    void commandsChanged();
+    void statusTextChanged();
+    void pluginsChanged();
+    void claudeChanged();
+    void said(const QString &text);          // for the person in front
+    void revealPane(QObject *pane);
+    void performIn(QObject *pane, const QString &action);
+
+private:
+    struct Plugin { QProcess *process = nullptr; int crashes = 0; bool stopping = false; QString error; };
+    void syncPlugins();
+    void startPlugin(const QString &name);
+    void stopPlugin(const QString &name);
+    void pluginLine(const QString &name, const QByteArray &line);
+    void forget(const QString &plugin);
+    static QString programOf(const QString &plugin);
+    QJsonObject describe(TerminalView *t) const;
+    QMap<QString, Plugin> m_plugins;
+    QVariantList m_commands;
+    QMap<QString, QString> m_status;
+    QHash<QLocalSocket *, QSet<QString>> m_listeners; // empty set: everything
+};

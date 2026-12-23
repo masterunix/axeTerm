@@ -1,26 +1,32 @@
 #!/usr/bin/env bash
-# Build, test, and only if everything passes, install itCRT for this user.
+# Build, test, and only if everything passes, install axeTerm for this user.
 # Running windows keep the old version until they are closed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-build=${ITCRT_BUILD:-$root/../build}
+build=${AXETERM_BUILD:-$root/../build}
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$build" --parallel
 ctest --test-dir "$build" --output-on-failure --parallel 2
 if [ "$(uname)" = Darwin ]; then
     cmake --install "$build" --prefix "$HOME/Applications"
-    echo "Installed ~/Applications/itcrt.app"
+    echo "Installed ~/Applications/axeterm.app"
     exit
 fi
 stage=$(mktemp -d)
 DESTDIR=$stage cmake --install "$build" --prefix "$HOME/.local" >/dev/null
 apps=$HOME/.local/share/applications
 # Launchers do not always have ~/.local/bin on their PATH.
-sed -i "s|^Exec=itcrt|Exec=$HOME/.local/bin/itcrt|" "$stage$apps/itcrt.desktop"
+sed -i "s|^Exec=axeterm|Exec=$HOME/.local/bin/axeterm|" "$stage$apps/axeterm.desktop"
 mkdir -p "$HOME/.local/bin"
 # Renaming into place is safe while the old binary is running.
-cp "$stage$HOME/.local/bin/itcrt" "$HOME/.local/bin/.itcrt.new"
-mv -f "$HOME/.local/bin/.itcrt.new" "$HOME/.local/bin/itcrt"
+cp "$stage$HOME/.local/bin/axeterm" "$HOME/.local/bin/.axeterm.new"
+mv -f "$HOME/.local/bin/.axeterm.new" "$HOME/.local/bin/axeterm"
+for tool in axectl axeterm-mcp; do
+    cp "$stage$HOME/.local/bin/$tool" "$HOME/.local/bin/.$tool.new"
+    mv -f "$HOME/.local/bin/.$tool.new" "$HOME/.local/bin/$tool"
+done
 cp -r "$stage$HOME/.local/share/." "$HOME/.local/share/"
+# Until December 2026 this was called itCRT.
+rm -f "$HOME/.local/bin/itcrt" "$apps/itcrt.desktop" "$HOME/.local/share/icons/hicolor/256x256/apps/itcrt.png"
 command -v update-desktop-database >/dev/null && update-desktop-database "$apps" || true
-echo "Installed $("$HOME/.local/bin/itcrt" --version)"
+echo "Installed $("$HOME/.local/bin/axeterm" --version)"

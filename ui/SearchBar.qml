@@ -1,6 +1,6 @@
-// itCRT - find in scrollback. GPL-3.0-or-later.
+// axeTerm - find in scrollback. GPL-3.0-or-later.
 import QtQuick
-import ItCRT
+import AxeTerm
 
 Rectangle {
     id: bar
@@ -20,6 +20,7 @@ Rectangle {
         input.selectAll()
         if (input.text) term.search(input.text)
     }
+    function look(text) { input.text = text; term.search(text) }
     function hide() { if (!open) return; open = false; if (term) term.endSearch(); closed() }
 
     TextInput {

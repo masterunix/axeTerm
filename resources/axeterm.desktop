@@ -1,16 +1,16 @@
 [Desktop Entry]
 Type=Application
-Name=itCRT
+Name=axeTerm
 GenericName=Terminal
 Comment=A modern terminal with a phosphor glow
-Exec=itcrt
-Icon=itcrt
+Exec=axeterm
+Icon=axeterm
 Terminal=false
 Categories=Qt;System;TerminalEmulator;
 Keywords=shell;prompt;command;commandline;
-StartupWMClass=itcrt
+StartupWMClass=axeterm
 Actions=new-window;
 
 [Desktop Action new-window]
 Name=New Window
-Exec=itcrt
+Exec=axeterm

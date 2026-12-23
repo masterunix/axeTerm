@@ -1,7 +1,7 @@
-// itCRT - one tab: a tree of split panes. GPL-3.0-or-later.
+// axeTerm - one tab: a tree of split panes. GPL-3.0-or-later.
 import QtQuick
 import QtQuick.Window
-import ItCRT
+import AxeTerm
 
 Item {
     id: page
@@ -11,17 +11,49 @@ Item {
     property var zoomed: null
     property bool broadcast: false
     property bool opaque: false
+    property bool soft: false
+    property real res: 1
+    property real ratio: 1
     property string customTitle: ""
     property bool attention: false // output or a bell while in the background
     property bool failed: false
     property var dividers: []
-    readonly property string title: customTitle || (current ? current.term.title : "")
+    readonly property string tint: ownTint || (current ? current.term.givenColor : "") || rules.tabColor || ""
+    property string ownTint: ""    // the tab's own color, as #rrggbb
+    property var last: null        // what it looked like, for "Reopen closed tab"
+    readonly property var rules: { // what the configuration says about panes like this one
+        Config.opts.look; page.revision
+        const t = current ? current.term : null
+        return t ? Config.rulesFor(t.cwd, t.process, t.title) : {}
+    }
+    // The agent that needs you most, if any pane has one
+    readonly property var agent: {
+        const order = ["idle", "working", "done", "failed", "waiting"]
+        let best = {}
+        for (const p of panes) { const a = p.term.agent; if (a.state && (!best.state || order.indexOf(a.state) > order.indexOf(best.state))) best = a }
+        return best
+    }
+    readonly property bool inView: visible && Window.active
+    onInViewChanged: look()
+    function look() { if (inView && current) current.term.agentSeen() }
+    property int revision: 0
+    Connections { target: Config; function onChanged() { ++page.revision } }
+    readonly property string title: {
+        if (customTitle) return customTitle
+        if (current && current.term.givenTitle) return current.term.givenTitle
+        if (rules.title) return rules.title
+        if (Config.opts.aiTabTitles && agent.task) return agent.task
+        if (!current) return ""
+        const t = current.term, how = Config.opts.tabTitle
+        return how === "folder" ? t.folder : how === "process" ? t.process || t.title : t.title
+    }
     readonly property bool running: { for (const p of panes) if (p.term.running) return true; return false }
     signal emptied()
     signal painted()
     signal paneCreated(var pane)
 
-    readonly property int gap: 1
+    readonly property int gap: Math.max(1, Math.min(12, Config.opts.splitDividerWidth))
+    onGapChanged: relayout()
 
     function makePane(dir, command) {
         const p = paneComponent.createObject(page, { startDirectory: dir || "", command: command || "" })
@@ -40,23 +72,27 @@ Item {
         if (node.pane) return node.pane === pane ? { node: node, parent: parent } : null
         return find(node.a, pane, node) || find(node.b, pane, node)
     }
-    function split(across, dir) {
+    function split(across, dir, before) {
         if (!current) return
+        const keep = zoomed !== null && Config.opts.splitPreserveZoom
         zoomed = null
-        const p = makePane(dir || current.term.currentDirectory())
+        const size = Config.opts.inheritFontSize ? current.term.fontSize : 0
+        const p = makePane(dir || (Config.opts.splitInheritDirectory ? current.term.currentDirectory() : ""))
         const at = find(tree, current, null).node
         const old = at.pane
         delete at.pane
-        Object.assign(at, { across: across, ratio: 0.5, a: { pane: old }, b: { pane: p } })
+        Object.assign(at, { across: across, ratio: 0.5, a: { pane: before ? p : old }, b: { pane: before ? old : p } })
+        if (size && size !== p.term.fontSize) p.term.fontSize = size
         relayout()
         focusPane(p)
+        if (keep) toggleZoom()
     }
     function closePane(pane) {
         const hit = find(tree, pane, null)
         if (!hit) return
         if (zoomed) zoomed = null
         panes = panes.filter(p => p !== pane)
-        if (!hit.parent) { tree = null; pane.destroy(); emptied(); return }
+        if (!hit.parent) { if (!last) last = save(); tree = null; pane.destroy(); emptied(); return }
         const other = hit.parent.a === hit.node ? hit.parent.b : hit.parent.a
         const up = hit.parent
         delete up.a; delete up.b; delete up.across; delete up.ratio
@@ -110,9 +146,22 @@ Item {
         if (tree) walk(tree)
         relayout()
     }
+    // Moves the nearest divider that lies across the given direction.
+    function resize(dx, dy) {
+        let n = tree, best = null
+        while (n && !n.pane) {
+            if (n.across === (dx !== 0)) best = n
+            n = find(n.a, current, n) ? n.a : n.b
+        }
+        const line = best ? dividers.find(d => d.node === best) : null
+        if (!line) return
+        best.ratio = Math.max(0.08, Math.min(0.92, best.ratio + (dx || dy) / line.size))
+        relayout()
+    }
     function relayout() {
         const lines = []
-        const px = v => Math.round(v * Screen.devicePixelRatio) / Screen.devicePixelRatio // text needs whole pixels
+        const grid = soft ? 1 : ratio
+        const px = v => Math.round(v * grid) / grid // text needs whole pixels
         const place = (n, x, y, w, h) => {
             if (n.pane) { n.pane.x = x; n.pane.y = y; n.pane.width = w; n.pane.height = h; return }
             if (n.across) {
@@ -134,11 +183,12 @@ Item {
     function save() {
         const walk = n => n.pane ? { cwd: n.pane.term.currentDirectory() }
                                  : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
-        return tree ? { title: customTitle, tree: walk(tree) } : null
+        return tree ? { title: customTitle, tint: ownTint, tree: walk(tree) } : null
     }
     function restore(s) {
         const walk = n => n.a ? { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) } : { pane: makePane(n.cwd) }
         customTitle = s.title || ""
+        ownTint = s.tint || ""
         tree = walk(s.tree)
         current = order(tree)[0]
         relayout()
@@ -146,6 +196,8 @@ Item {
 
     onWidthChanged: relayout()
     onHeightChanged: relayout()
+    onSoftChanged: relayout()
+    onRatioChanged: relayout()
     onVisibleChanged: if (visible) { attention = false; relayout(); if (current) current.forceActiveFocus() }
 
     Component {
@@ -156,9 +208,13 @@ Item {
             alone: page.panes.length < 2 || page.zoomed !== null
             broadcasting: page.broadcast
             opaque: page.opaque
+            soft: page.soft
+            res: page.res
+            ratio: page.ratio
             onActivated: page.current = p
             term.onFinished: page.closePane(p)
             term.onPainted: { if (page.visible) page.painted(); else page.attention = true }
+            term.onAgentChanged: page.look()
             term.onCommandFinished: (code) => page.failed = code !== 0
             term.onTyped: bytes => {
                 if (!page.broadcast || !p.term.activeFocus) return
@@ -183,7 +239,8 @@ Item {
                 anchors.centerIn: parent
                 width: grip.across ? page.gap : parent.width
                 height: grip.across ? parent.height : page.gap
-                color: hover.hovered || drag.active ? Config.accent : Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.22))
+                color: hover.hovered || drag.active ? Config.accent : own.valid ? own : Qt.tint(Config.background, Qt.alpha(Config.foreground, 0.22))
+                readonly property color own: { Config.opts.splitDividerColor; return Config.colorOption("split-divider-color") }
             }
             HoverHandler { id: hover; cursorShape: grip.across ? Qt.SplitHCursor : Qt.SplitVCursor }
             TapHandler { onDoubleTapped: { grip.modelData.node.ratio = 0.5; page.relayout() } }

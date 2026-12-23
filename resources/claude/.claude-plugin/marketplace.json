@@ -1,0 +1,12 @@
+{
+  "name": "axeterm",
+  "owner": { "name": "axeTerm" },
+  "description": "Comes with axeTerm.",
+  "plugins": [
+    {
+      "name": "axeterm",
+      "source": "./axeterm",
+      "description": "Tells axeTerm what Claude is working on, so that its tab shows the task and whether Claude works, waits for you or is done."
+    }
+  ]
+}

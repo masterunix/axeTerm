@@ -1,49 +1,70 @@
-// itCRT - screen effects over the whole window content. GPL-3.0-or-later.
+// axeTerm - screen effects over the whole window content. GPL-3.0-or-later.
 // The pipeline follows cool-retro-term's ShaderTerminal and BurnInEffect.
 import QtQuick
 import QtQuick.Window
 import Qt5Compat.GraphicalEffects
-import ItCRT
+import AxeTerm
 
 Item {
     id: fx
+    PixelRatio { id: scale100 }
+    readonly property alias ratio: scale100.ratio
     required property Item content
+    property Item still: null  // controls inside the picture. They leave no afterglow: a button that
+    property Item still2: null // flashes once more after you left it only looks broken.
+    function part(item) {
+        if (!item || !item.visible || width <= 0 || height <= 0) return Qt.vector4d(-1, -1, -1, -1)
+        return Qt.vector4d(item.x / width, item.y / height, (item.x + item.width) / width, (item.y + item.height) / height)
+    }
     readonly property var o: Config.opts
     readonly property bool on: o.effects && (o.bloom > 0 || o.persistence > 0 || o.scanlines > 0 || o.noise > 0
         || o.glowLine > 0 || o.flicker > 0 || o.jitter > 0 || o.horizontalSync > 0 || o.rgbShift > 0
-        || o.ambient > 0 || o.vignette > 0 || o.brightness !== 0.5)
+        || o.ambient > 0 || o.vignette > 0 || o.brightness !== 0.5 || o.textBlur > 0 || o.softText)
     // Only these need frames while nothing happens in the terminal.
     readonly property bool restless: on && Window.active
         && (o.noise > 0 || o.glowLine > 0 || o.flicker > 0 || o.jitter > 0 || o.horizontalSync > 0)
     // A look on a see-through window: the picture keeps its full light and the
     // desktop shines through behind it, instead of only the background fading.
     readonly property bool glassy: on && Config.tinted && o.backgroundOpacity < 1
+    // cool-retro-term draws text at 100 %, enlarges it to a whole display scale,
+    // and leaves the rest to the desktop: at 125 % that is 1 -> 2 -> 1.25. The
+    // softness of its text, glow and grain comes from there. Wayland rounds such
+    // windows up; elsewhere Qt rounds to the nearest.
+    readonly property bool soft: on && o.softText
+    readonly property real res: soft ? Math.max(1, Qt.platform.pluginName.startsWith("wayland") ? Math.ceil(scale100.ratio) : Math.round(scale100.ratio)) : scale100.ratio
     property real time: 1
     property real lastUpdate: 0
     property real prevLastUpdate: 0
     readonly property real fadeSeconds: 0.16 * (1 - o.persistence) + 1.6 * o.persistence
     readonly property bool fading: on && o.persistence > 0 && time - lastUpdate < fadeSeconds
 
+    // Real time, also across pauses: what faded while nothing was drawn is gone.
+    property real epoch: Date.now()
+    function now() { return 1 + (Date.now() - epoch) / 1000 }
+
+    // Called for every repaint, a moved cursor included, or its trail has gaps.
     function poke() {
         if (!on || o.persistence <= 0 || !stack.item) return
-        if (!clock.running) time += 0.001
-        prevLastUpdate = lastUpdate
-        lastUpdate = time
+        const t = now()
+        if (t > lastUpdate) {
+            prevLastUpdate = lastUpdate
+            lastUpdate = t
+            if (t > time) time = t
+        }
         stack.item.remember()
     }
 
     Timer {
-        id: clock
-        property real then: 0
         interval: 1000 / Math.max(5, Math.min(120, fx.o.effectsFps))
         repeat: true
         running: fx.visible && (fx.restless || fx.fading)
-        onRunningChanged: then = Date.now()
         onTriggered: {
-            const now = Date.now()
-            fx.time += Math.min(0.25, (now - then) / 1000)
-            then = now
-            if (fx.time > 100000) fx.time = fx.lastUpdate = fx.prevLastUpdate = 1 // stay precise
+            fx.time = fx.now()
+            if (fx.time > 100000) { // stay precise
+                fx.epoch = Date.now()
+                fx.time = 1
+                fx.lastUpdate = fx.prevLastUpdate = 0
+            }
         }
     }
 
@@ -62,6 +83,7 @@ Item {
                 hideSource: true
                 visible: false
                 smooth: true
+                textureSize: fx.soft ? Qt.size(root.width * fx.res, root.height * fx.res) : Qt.size(0, 0)
             }
 
             FastBlur {
@@ -94,8 +116,10 @@ Item {
                 property real prevLastUpdate: fx.prevLastUpdate
                 property color ground: Config.background
                 property color beam: Config.foreground
-                vertexShader: "qrc:/itcrt/shaders/screen.vert.qsb"
-                fragmentShader: "qrc:/itcrt/shaders/persist.frag.qsb"
+                property vector4d still: fx.part(fx.still)
+                property vector4d still2: fx.part(fx.still2)
+                vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"
+                fragmentShader: "qrc:/axeterm/shaders/persist.frag.qsb"
             }
             ShaderEffectSource {
                 id: trailSource
@@ -107,7 +131,7 @@ Item {
                 smooth: true
             }
 
-            Image { id: noiseImage; source: "qrc:/itcrt/noise.png"; width: 512; height: 512; visible: false }
+            Image { id: noiseImage; source: "qrc:/axeterm/noise.png"; width: 512; height: 512; visible: false }
             ShaderEffectSource {
                 id: noiseTexture
                 sourceItem: noiseImage
@@ -118,6 +142,9 @@ Item {
 
             ShaderEffect {
                 anchors.fill: parent
+                layer.enabled: fx.soft && fx.res !== scale100.ratio
+                layer.smooth: true
+                layer.textureSize: Qt.size(root.width * fx.res, root.height * fx.res)
                 blending: Config.opts.backgroundOpacity < 1
                 readonly property real fontScale: Config.fontPixels / 24 // the original's idea of 100 %
                 property var source: raw
@@ -131,7 +158,8 @@ Item {
                 property real burnInTime: 1 / fx.fadeSeconds
                 property real burnInLastUpdate: fx.lastUpdate
                 property real scanlines: fx.o.scanlines
-                property real scanSize: Math.max(2, fx.o.scanlineSize * Screen.devicePixelRatio)
+                property real scanSize: Math.max(2, fx.o.scanlineSize * fx.res)
+                property real textBlur: fx.o.textBlur
                 property real overText: fx.o.scanlinesOverText ? 1 : 0
                 property real raster: ["lines", "pixels", "subpixels"].indexOf(fx.o.scanlineStyle)
                 property real chroma: 1 - fx.o.phosphor
@@ -147,12 +175,14 @@ Item {
                 property real vignette: fx.o.vignette
                 property real glassOpacity: fx.glassy ? fx.o.backgroundOpacity : 1
                 property vector2d logicalSize: Qt.vector2d(width, height)
-                property vector2d pixels: Qt.vector2d(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)
+                property vector2d pixels: Qt.vector2d(width * fx.res, height * fx.res)
                 property vector2d noiseScale: Qt.vector2d(width / 512 / fontScale, height / 512 / fontScale)
                 property color ground: Config.background
                 property color beam: Config.foreground
-                vertexShader: "qrc:/itcrt/shaders/screen.vert.qsb"
-                fragmentShader: "qrc:/itcrt/shaders/screen.frag.qsb"
+                property vector4d still: fx.part(fx.still)
+                property vector4d still2: fx.part(fx.still2)
+                vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"
+                fragmentShader: "qrc:/axeterm/shaders/screen.frag.qsb"
             }
         }
     }

@@ -1,4 +1,4 @@
-// itCRT - pseudo terminal, POSIX (Linux and macOS). GPL-3.0-or-later.
+// axeTerm - pseudo terminal, POSIX (Linux and macOS). GPL-3.0-or-later.
 #pragma once
 #include <functional>
 #include <memory>

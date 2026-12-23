@@ -35,17 +35,21 @@ layout(std140, binding = 0) uniform buf {
     float chroma;
     float glassOpacity;
     float overText;
+    float textBlur;
     vec2 logicalSize;
     vec2 pixels;
     vec2 noiseScale;
     vec4 ground;
     vec4 beam;
+    vec4 still;
+    vec4 still2;
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D glow;
 layout(binding = 3) uniform sampler2D trail;
 layout(binding = 4) uniform sampler2D noiseSource;
 
+bool within(vec4 r) { return uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w; }
 float rand2(vec2 v) { return fract(sin(dot(v, vec2(12.9898, 78.233))) * 43758.5453); }
 
 // Everything a pixel adds to the background.
@@ -69,6 +73,11 @@ void main() {
     // terminal_static: color fringe, bloom, brightness, a trace of fixed dither
     float alpha = texture(source, txt).a;
     vec3 c = light(source, txt);
+    if (textBlur > 0.0) {
+        vec2 d = vec2(textBlur) / logicalSize;
+        c = c * 0.36 + 0.16 * (light(source, txt + vec2(d.x, 0.0)) + light(source, txt - vec2(d.x, 0.0))
+                               + light(source, txt + vec2(0.0, d.y)) + light(source, txt - vec2(0.0, d.y)));
+    }
     if (rgbShift > 0.0) {
         vec3 r = light(source, txt + vec2(rgbShift, 0.0)), l = light(source, txt - vec2(rgbShift, 0.0));
         c.r = l.r * 0.10 + r.r * 0.30 + c.r * 0.60;
@@ -91,7 +100,7 @@ void main() {
     float glassAlpha = 0.3 * ambient;
     add *= 1.0 - glassAlpha;
 
-    if (burnIn > 0.0) {
+    if (burnIn > 0.0 && !within(still) && !within(still2)) {
         vec4 old = texture(trail, uv);
         float fade = clamp((time - burnInLastUpdate) * burnInTime, 0.0, 1.0);
         vec3 lag = 0.65 * ((old.rgb - ground.rgb) * way - abs(span) * fade) * (1.0 - old.a);

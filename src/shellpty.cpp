@@ -1,4 +1,4 @@
-// itCRT - pseudo terminal, POSIX (Linux and macOS). GPL-3.0-or-later.
+// axeTerm - pseudo terminal, POSIX (Linux and macOS). GPL-3.0-or-later.
 #include "shellpty.h"
 #include <cerrno>
 #include <climits>
@@ -57,7 +57,7 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
             // Fall through: starting in the wrong folder beats not starting.
         }
         execve(o.program.c_str(), argv.data(), envp.data());
-        const char *msg = "itCRT: could not start ";
+        const char *msg = "axeTerm: could not start ";
         (void)!::write(2, msg, strlen(msg));
         (void)!::write(2, o.program.c_str(), o.program.size());
         (void)!::write(2, "\r\n", 2);

@@ -11,10 +11,14 @@ layout(std140, binding = 0) uniform buf {
     float prevLastUpdate;
     vec4 ground;
     vec4 beam;
+    vec4 still;  // left, top, right, bottom of the tab bar, and of the status bar:
+    vec4 still2; // controls that change have to change at once
 };
+bool within(vec4 r) { return uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w; }
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D previous;
 void main() {
+    if (within(still) || within(still2)) { fragColor = vec4(ground.rgb, 1.0); return; } // nothing to remember
     vec3 span = beam.rgb - ground.rgb;
     vec3 way = mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), span));
     vec4 old = texture(previous, uv);

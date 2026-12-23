@@ -1,13 +1,16 @@
-// itCRT - drives the real window with simulated input. GPL-3.0-or-later.
+// axeTerm - drives the real window with simulated input. GPL-3.0-or-later.
+#include "api.h"
 #include "app.h"
 #include "config.h"
 #include "terminalview.h"
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QProcess>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlExpression>
 #include <QQuickStyle>
+#include <QSGRendererInterface>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -49,6 +52,33 @@ class TestUi : public QObject {
         QTest::qWait(30);
     }
 
+    // Runs a helper the way a program in the current pane would.
+    QByteArray ctl(const QStringList &args, const QByteArray &in = {}, int *code = nullptr, const char *program = AXECTL)
+    {
+        QProcess p;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("AXETERM_PANE", term()->paneId());
+        env.insert("AXETERM_SOCKET", App::ownSocket());
+        p.setProcessEnvironment(env);
+        p.start(program, args);
+        p.write(in);
+        p.closeWriteChannel();
+        QElapsedTimer t;
+        t.start();
+        while (p.state() != QProcess::NotRunning && t.elapsed() < 5000) QTest::qWait(5);
+        if (code) *code = p.exitCode();
+        return p.readAllStandardOutput();
+    }
+    QString script(const QString &name, const QByteArray &text)
+    {
+        QDir().mkpath(QFileInfo(m_dir.filePath(name)).absolutePath());
+        QFile f(m_dir.filePath(name));
+        if (!f.open(QIODevice::WriteOnly)) qFatal("cannot write");
+        f.write(text);
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        return f.fileName();
+    }
+
 private slots:
     void initTestCase()
     {
@@ -58,7 +88,7 @@ private slots:
         });
         qputenv("HOME", m_dir.path().toUtf8());
         qputenv("SHELL", "/bin/sh");
-        qputenv("ITCRT_SOCKET", (m_dir.path() + "/s").toUtf8());
+        qputenv("AXETERM_SOCKET", (m_dir.path() + "/s").toUtf8());
         QQuickStyle::setStyle("Basic");
         QGuiApplication::setQuitOnLastWindowClosed(false);
         QFile f(m_dir.filePath("config"));
@@ -88,6 +118,151 @@ private slots:
         QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join('\n')));
     }
 
+    void tabsFollowTheAgent()
+    {
+        m_app->listen();
+        act("new_tab");
+        const QString pane = term()->paneId();
+        auto hook = [&](const QByteArray &json) { int code = 1; const QByteArray said = ctl({"hook", "claude"}, json, &code); return code == 0 && said.isEmpty(); };
+        QVERIFY(hook(R"({"hook_event_name":"UserPromptSubmit","prompt":"Write the release notes"})"));
+        QTRY_COMPARE(js("page.agent.state").toString(), QString("working"));
+        QCOMPARE(js("page.title").toString(), QString("Write the release notes"));
+        QVERIFY(hook(R"({"hook_event_name":"Stop","last_assistant_message":"Written."})"));
+        QTRY_COMPARE(js("page.agent.state").toString(), QString("done"));
+        QCOMPARE(js("page.agent.unseen").toBool(), false); // we are looking at it
+        QCOMPARE(Api::instance()->nextAgent(), QString());
+
+        QVERIFY(hook(R"({"hook_event_name":"UserPromptSubmit","prompt":"Now the tests"})"));
+        TerminalView *agent = term();
+        act("goto_tab:1");
+        // Still speaking for its own pane, not for the one in front.
+        QMetaObject::invokeMethod(agent, [agent] { agent->agentHook("claude", {{"hook_event_name", "PermissionRequest"}, {"tool_name", "Bash"}}); });
+        QTRY_COMPARE(js("tabModel.get(1).page.agent.state").toString(), QString("waiting"));
+        QCOMPARE(js("tabModel.get(1).page.agent.unseen").toBool(), true);
+        QCOMPARE(Api::instance()->nextAgent(), pane);
+        act("agents");
+        QCOMPARE(js("agentList.list.length").toInt(), 1);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(current(), 1);
+        act("goto_tab:1");
+        act("next_agent");
+        QTRY_COMPARE(current(), 1);
+        // A name of your own wins, and vertical tabs have room for the details.
+        js("page.customTitle = 'mine'");
+        QCOMPARE(js("page.title").toString(), QString("mine"));
+        set("tab-position", "left");
+        set("tab-expand", "always");
+        QTest::qWait(50);
+        set("tab-expand", "hover");
+        QVERIFY(hook(R"({"hook_event_name":"SessionEnd","reason":"other"})"));
+        QTRY_VERIFY(!js("page.agent.state").isValid() || js("page.agent.state").toString().isEmpty());
+    }
+    void scriptsStayInTheirPane()
+    {
+        m_app->listen();
+        int code = 0;
+        ctl({"title", "from a script"}, {}, &code);
+        QCOMPARE(code, 0);
+        QCOMPARE(js("page.title").toString(), QString("from a script"));
+        ctl({"color", "#ff8800"});
+        QCOMPARE(js("page.tint").toString(), QString("#ff8800"));
+        ctl({"status", "working", "Builds"});
+        QCOMPARE(js("page.agent.detail").toString(), QString("Builds"));
+        ctl({"text"}, {}, &code); // reading needs permission
+        QCOMPARE(code, 1);
+        ctl({"send", "x"}, {}, &code);
+        QCOMPARE(code, 1);
+        set("api", true);
+        type("visible words");
+        QTRY_VERIFY(term()->screenText().contains("visible words"));
+        QVERIFY(ctl({"text"}, {}, &code).contains("visible words"));
+        QCOMPARE(code, 0);
+        QVERIFY(ctl({"list"}).contains(term()->paneId().toUtf8()));
+
+        // The same through MCP
+        const QByteArray said = ctl({}, R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_pane","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"suggest_command","arguments":{"command":"echo suggested"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"suggest_command","arguments":{"command":"echo a\nrm b"}}}
+)", &code, AXEMCP);
+        const auto lines = said.trimmed().split('\n');
+        QCOMPARE(lines.size(), 5);
+        QVERIFY(lines[0].contains("2025-06-18") && lines[1].contains("read_pane"));
+        QVERIFY(lines[2].contains("visible words"));
+        QVERIFY(lines[3].contains("\"isError\":false") && lines[4].contains("\"isError\":true"));
+        QTRY_VERIFY(term()->screenText().contains("echo suggested"));
+        set("api", false);
+        QVERIFY(ctl({}, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_panes\"}}\n", nullptr, AXEMCP).contains("not allowed"));
+        m_cfg->unset("api");
+    }
+    void pluginsTakePart()
+    {
+        script("plugins/greeter", R"(#!/usr/bin/env python3
+import sys, json
+def say(method, **params): print(json.dumps({"method": method, "params": params}), flush=True)
+for line in sys.stdin:
+    e = json.loads(line)
+    if e.get("event") == "hello":
+        say("command", id="wave", title="Wave at me")
+        say("status_bar", text="greeter is here")
+    if e.get("event") == "command": say("title", pane=e["pane"], text="waved " + e["id"])
+    if e.get("event") == "bell": say("badge", pane=e["pane"], text="RING")
+)");
+        script("plugins/broken", "#!/bin/sh\nexit 1\n");
+        auto *api = Api::instance();
+        QVERIFY(api->plugins().size() == 2 && !api->plugins()[1].toMap()["on"].toBool());
+        api->setPlugin("greeter", true);
+        QVERIFY(m_cfg->list("plugin").contains("greeter"));
+        QTRY_COMPARE(api->statusText(), QString("greeter is here"));
+        QTRY_COMPARE(api->commands().size(), 1);
+        act("command_palette");
+        type("wave at");
+        key(Qt::Key_Return);
+        QTRY_COMPARE(js("page.title").toString(), QString("waved wave"));
+        emit term()->bell();
+        QTRY_COMPARE(js("page.current.badgeText").toString(), QString("RING"));
+        api->setPlugin("greeter", false);
+        QCOMPARE(api->statusText(), QString());
+        QVERIFY(api->commands().isEmpty());
+        api->setPlugin("broken", true);
+        QTRY_VERIFY_WITH_TIMEOUT(api->plugins()[0].toMap()["error"].toString().contains("given up"), 6000);
+        api->setPlugin("broken", false);
+        api->setPlugin("../../bin/sh", true); // only from the folder
+        for (const QVariant &p : api->plugins()) QVERIFY(!p.toMap()["running"].toBool());
+        api->setPlugin("../../bin/sh", false);
+        QVERIFY(m_cfg->list("plugin").isEmpty());
+    }
+    void askingTheAi()
+    {
+        const QString fake = script("fake-ai", "#!/bin/sh\ncat > " + m_dir.filePath("asked").toUtf8() + "\nprintf 'Try this:\\n```sh\\necho hello\\n```\\nThat greets.'\n");
+        act("ai_ask");
+        QVERIFY(!js("aiPanel.chosen").toBool());
+        key(Qt::Key_Escape);
+        set("ai-command", fake);
+        type("api_key=abcdefgh1234 and words");
+        QTRY_VERIFY(term()->screenText().contains("and words"));
+        act("ai_explain");
+        QTRY_COMPARE(js("aiPanel.turns.length").toInt(), 2);
+        QFile f(m_dir.filePath("asked"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray sent = f.readAll();
+        QVERIFY(sent.contains("and words") && sent.contains("<terminal>") && !sent.contains("abcdefgh1234"));
+        QCOMPARE(js("aiPanel.lastCode()").toString(), QString("echo hello"));
+        QTest::qWait(30);
+        QSignalSpy typed(term(), &TerminalView::typed);
+        key(Qt::Key_Return); // takes the suggestion
+        QCOMPARE(typed.size(), 1);
+        QVERIFY(typed[0][0].toByteArray().contains("echo hello"));
+        QVERIFY(!typed[0][0].toByteArray().contains('\r') && !typed[0][0].toByteArray().contains('\n')); // but does not run it
+        QTRY_VERIFY(term()->hasActiveFocus());
+        set("ai-command", script("sad-ai", "#!/bin/sh\necho 'not signed in' >&2\nexit 3\n"));
+        act("ai_ask:hello");
+        QTRY_VERIFY(js("aiPanel.trouble").toString().contains("not signed in"));
+        key(Qt::Key_Escape);
+        m_cfg->unset("ai-command");
+    }
     void shortcutsReachTheWindow()
     {
 #ifdef Q_OS_MACOS
@@ -187,6 +362,51 @@ private slots:
         set("tab-expand", "hover");
     }
 
+    void buttonsStayUnderThePointer()
+    {
+        set("tab-position", "right"); // the bar grows to the left here
+        moveMouse({500, 300});
+        QTRY_COMPARE(strip()->width(), 46.0);
+        const QPoint gear(977, 600 - 10 - 13);
+        moveMouse(gear);
+        QTRY_COMPARE(strip()->width(), 220.0);
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, gear);
+        QCOMPARE(js("settings.open").toBool(), true);
+        js("settings.hide()");
+    }
+    // Afterglow is for what the terminal shows. A button that lights up again
+    // after the pointer has left looks like flicker. Needs a GPU, see below.
+    void controlsLeaveNoAfterglow()
+    {
+        const auto api = m_win->rendererInterface()->graphicsApi();
+        if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        act("look:ibm-3278");
+        set("tab-position", "left");
+        m_win->resize(760, 500);
+        const QPoint button(23, 477);
+        auto light = [&] {
+            const QImage f = m_win->grabWindow();
+            const double k = m_win->effectiveDevicePixelRatio();
+            double sum = 0;
+            for (int y = -10; y < 10; ++y) for (int x = -10; x < 10; ++x) sum += qGray(f.pixel(int((button.x() + x) * k), int((button.y() + y) * k)));
+            return sum / 400;
+        };
+        moveMouse({500, 250});
+        QTest::qWait(800);
+        const double dark = light();
+        moveMouse(button);
+        for (int i = 0; i < 6; ++i) { type("x"); QTest::qWait(80); }
+        QVERIFY(light() > dark + 40);
+        moveMouse({500, 250});
+        QTest::qWait(60);
+        for (int i = 0; i < 10; ++i) {
+            type("x"); // every repaint of the terminal used to bring the ghost back
+            QTest::qWait(30);
+            const double now = light();
+            QVERIFY2(now < dark + 15, qPrintable(QString("%1 after %2").arg(now).arg(dark)));
+        }
+        act("look:neon-cyan");
+    }
     void typingAfterClickingTabs()
     {
         act("new_tab");
@@ -206,6 +426,275 @@ private slots:
         QVERIFY(a != term());
         QTRY_VERIFY(a->screenText().contains("both") && term()->screenText().contains("both"));
         QVERIFY(!a->screenText().contains("bbooth")); // and only once each
+    }
+
+    void tabsComeBack()
+    {
+        act("split_right");
+        act("tab_color:#ff8800");
+        act("duplicate_tab");
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(panes(), 2);
+        QCOMPARE(js("page.tint").toString(), QString("#ff8800"));
+        act("close_tab");
+        QTRY_COMPARE(tabs(), 1);
+        act("reopen_tab");
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(panes(), 2);
+        QCOMPARE(js("page.tint").toString(), QString("#ff8800"));
+        act("new_tab");
+        act("goto_tab:1");
+        act("move_tab_right");
+        QCOMPARE(current(), 1);
+        act("close_tabs_after");
+        QTRY_COMPARE(tabs(), 2);
+        act("close_other_tabs");
+        QTRY_COMPARE(tabs(), 1);
+        QTRY_VERIFY(term()->hasActiveFocus());
+    }
+    void closedTabsStayAliveForAWhile()
+    {
+        act("new_tab");
+        type("precious");
+        QTRY_VERIFY(term()->screenText().contains("precious"));
+        TerminalView *was = term();
+        act("close_tab");
+        QCOMPARE(tabs(), 1);
+        QVERIFY(term() != was);
+        act("reopen_tab");
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(term(), was); // the very same shell
+        QVERIFY(term()->screenText().contains("precious"));
+        type("again");
+        QTRY_VERIFY(term()->screenText().contains("again"));
+        set("undo-timeout", 1);
+        QPointer<TerminalView> gone(was);
+        act("close_tab");
+        QTRY_VERIFY_WITH_TIMEOUT(gone.isNull(), 3000);
+        set("undo-timeout", 5);
+    }
+    void arrangements()
+    {
+        qputenv("XDG_STATE_HOME", m_dir.path().toUtf8());
+        act("split_right");
+        act("save_arrangement:My ../work");
+        QCOMPARE(m_app->arrangements(), QStringList("My ..-work"));
+        const auto before = QGuiApplication::topLevelWindows().size();
+        act("restore_arrangement:My ../work");
+        QCOMPARE(QGuiApplication::topLevelWindows().size(), before + 1);
+        QQuickWindow *first = m_win;
+        m_win = qobject_cast<QQuickWindow *>(QGuiApplication::topLevelWindows().last());
+        QCOMPARE(panes(), 2);
+        m_win->setProperty("closing", true);
+        m_win->close();
+        m_win = first;
+        QVERIFY(!m_app->restoreArrangement("nothing"));
+    }
+    void ownListsInThePalette()
+    {
+        type("alpha beta");
+        QTRY_VERIFY(term()->screenText().contains("alpha beta"));
+        act("select_all");
+        act("copy");
+        act("new_tab");
+        act("search_all");
+        type("beta");
+        QTRY_VERIFY(js("palette.hits.length").toInt() >= 1);
+        key(Qt::Key_Return);
+        QCOMPARE(current(), 0);
+        QCOMPARE(js("search.open").toBool(), true);
+        key(Qt::Key_Escape);
+        act("paste_history");
+        QCOMPARE(js("palette.hits.length").toInt(), 1);
+        key(Qt::Key_Escape);
+        act("command_palette"); // back to the commands
+        QVERIFY(js("palette.hits.length").toInt() > 40);
+        key(Qt::Key_Escape);
+        act("composer");
+        type("from the box");
+        key(Qt::Key_Return, Qt::ControlModifier);
+        QTRY_VERIFY(term()->screenText().contains("from the box"));
+        act("tab_overview");
+        key(Qt::Key_Right);
+        key(Qt::Key_Return);
+        QCOMPARE(current(), 1);
+    }
+    void ownShaders()
+    {
+        QFile good(m_dir.filePath("good.glsl")), bad(m_dir.filePath("bad.glsl"));
+        QVERIFY(good.open(QIODevice::WriteOnly) && bad.open(QIODevice::WriteOnly));
+        good.write("void mainImage(out vec4 o, in vec2 p) { vec2 uv = p / iResolution.xy; o = texture(iChannel0, uv) * (0.9 + 0.1 * sin(iTime)); }");
+        bad.write("void mainImage(out vec4 o, in vec2 p) { o = nonsense; }");
+        good.close();
+        bad.close();
+        qputenv("XDG_CACHE_HOME", m_dir.path().toUtf8());
+        const QString made = m_app->compileShader(good.fileName());
+        if (made.isEmpty() && m_app->shaderError().contains("qsb")) QSKIP("Qt's shader tools are not installed");
+        QVERIFY2(!made.isEmpty(), qPrintable(m_app->shaderError()));
+        QVERIFY(m_app->compileShader(bad.fileName()).isEmpty());
+        QVERIFY2(m_app->shaderError().contains("nonsense"), qPrintable(m_app->shaderError()));
+        set("custom-shader", good.fileName() + ", " + good.fileName());
+        QTest::qWait(150);
+        type("lit");
+        QTRY_VERIFY(term()->screenText().contains("lit"));
+        m_cfg->unset("custom-shader");
+    }
+    // Needs a GPU, or at least OpenGL: QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl
+    void linkColorOnScreen()
+    {
+        const auto api = m_win->rendererInterface()->graphicsApi();
+        if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        m_win->resize(600, 400); // fits a hidden screen at any scale
+        set("effects", false);
+        set("link-color", "#d040a0");
+        type("https://example.com/path");
+        QTRY_VERIFY(term()->screenText().contains("example"));
+        auto count = [&] {
+            const QImage i = m_win->grabWindow();
+            int n = 0;
+            for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) n += i.pixelColor(x, y) == QColor("#d040a0");
+            return n;
+        };
+        QCOMPARE(count(), 0);
+        const QPointF at = term()->mapToScene({40, 14 + term()->cellSize().height() / 2});
+        QTest::mouseMove(m_win, at.toPoint());
+        QTest::keyPress(m_win, Qt::Key_Control, Qt::ControlModifier);
+        QTRY_VERIFY(!term()->property("hoveredLink").toString().isEmpty());
+        QTRY_VERIFY(count() > 50);
+        QTest::keyRelease(m_win, Qt::Key_Control);
+        m_cfg->unset("link-color");
+        m_cfg->unset("effects");
+    }
+    void tabPlacement()
+    {
+        act("new_tab");
+        act("goto_tab:1");
+        set("tab-new-position", "current");
+        act("new_tab");
+        QCOMPARE(current(), 1);
+        set("tab-close-focus", "left");
+        act("close_tab");
+        QTRY_COMPARE(tabs(), 2);
+        QCOMPARE(current(), 0);
+        set("tab-new-position", "end");
+        set("tab-close-focus", "right");
+    }
+    void tabMenuOpens()
+    {
+        act("new_tab");
+        QTest::mouseClick(m_win, Qt::RightButton, {}, {60, 17});
+        QCOMPARE(current(), 0);
+        QCOMPARE(js("menu.open").toBool(), true);
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, {900, 595});
+        QCOMPARE(js("menu.open").toBool(), false);
+    }
+    void splitsGoAnywhereAndResize()
+    {
+        TerminalView *first = term();
+        act("split_left");
+        QVERIFY(term() != first);
+        QVERIFY(term()->mapToScene({0, 0}).x() < first->mapToScene({0, 0}).x());
+        const double before = term()->width();
+        act("resize_split:right,100");
+        QVERIFY(std::abs(term()->width() - before - 100) < 3);
+        act("resize_split:up"); // no such divider
+        QVERIFY(std::abs(term()->width() - before - 100) < 3);
+    }
+    void keySequencesAndPerformable()
+    {
+        QFile f(m_cfg->path());
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray old = f.readAll();
+        f.close();
+        QVERIFY(f.open(QIODevice::Append));
+        f.write("keybind = ctrl+b>c=new_tab\nkeybind = ctrl+c=performable:copy\n");
+        f.close();
+        m_cfg->reload();
+        key(Qt::Key_B, Qt::ControlModifier);
+        key(Qt::Key_C);
+        QCOMPARE(tabs(), 2);
+        key(Qt::Key_B, Qt::ControlModifier);
+        key(Qt::Key_X); // leads nowhere, and is not typed either
+        type("copied");
+        QTRY_VERIFY(term()->screenText().contains("copied"));
+        QVERIFY(!term()->screenText().contains("x"));
+        act("select_all");
+        key(Qt::Key_C, Qt::ControlModifier);
+        QVERIFY(QGuiApplication::clipboard()->text().contains("copied"));
+        QCOMPARE(tabs(), 2);
+        TerminalView *t = term();
+        QSignalSpy sent(t, &TerminalView::typed);
+        key(Qt::Key_C, Qt::ControlModifier); // nothing selected now: goes to the program
+        QCOMPARE(sent.size(), 1);
+        QCOMPARE(sent[0][0].toByteArray(), QByteArray("\x03"));
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(old);
+        f.close();
+        m_cfg->reload();
+    }
+    void settingsSearch()
+    {
+        act("settings");
+        js("settings.section = 0");
+        const QString count = "(function f(i) { let n = i.key !== undefined && i.labelWidth !== undefined && i.visible ? 1 : 0; for (const c of i.children) n += f(c); return n })(settings)";
+        js("settings.find('divider width')");
+        QTRY_COMPARE(js(count).toInt(), 1);
+        js("settings.find('minimum-contrast')"); // by key, too
+        QCOMPARE(js(count).toInt(), 1);
+        js("settings.find('no such thing')");
+        QCOMPARE(js(count).toInt(), 0);
+        key(Qt::Key_Escape);
+        act("settings");
+        QTRY_VERIFY(!js("settings.visible").toBool());
+    }
+    // Every option there is, changed under a running terminal and put back.
+    void everyOptionIsLive()
+    {
+        act("split_right");
+        const double height = strip()->window()->height();
+        set("status-bar", true);
+        QTRY_VERIFY(js("page.height").toDouble() < height - 50);
+        const QHash<QString, QString> words = {{"tab-title", "folder"}, {"scrollbar", "always"}, {"resize-overlay", "always"},
+            {"background-image-fit", "tile"}, {"cursor-style", "bar"}, {"right-click", "paste"}, {"middle-click", "ignore"},
+            {"badge", "{folder} {process} {size}"}, {"window-title", "{title} - {host}"}, {"status-bar-items", "folder git process size load memory battery clock host user hi"},
+            {"split-divider-color", "#ff0000"}, {"unfocused-split-fill", "#00ff00"}, {"bold-color", "#ffff00"}, {"search-background", "#334455"},
+            {"font-feature", "ss01, zero=1, -calt"}, {"font-family-bold", "Hack Nerd Font Mono"}, {"theme", "light:plain,dark:midnight"}};
+        for (auto it = words.cbegin(); it != words.cend(); ++it) set(it.key(), it.value());
+        for (const char *k : {"font-thicken", "cursor-guide", "cursor-hide-unfocused", "active-pane-border", "command-times", "focus-follows-mouse"}) set(k, true);
+        for (const char *k : {"tab-numbers", "tab-activity", "link-previews", "selection-clear-on-typing", "copy-trim"}) set(k, false);
+        for (const char *k : {"minimum-contrast", "split-divider-width", "underline-thickness", "cursor-thickness"}) set(k, 4);
+        for (const char *k : {"faint-opacity", "cursor-opacity", "badge-opacity"}) set(k, 0.8);
+        QImage picture(8, 8, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(m_dir.filePath("a picture #1.png")));
+        set("background-image", m_dir.filePath("a picture #1.png"));
+        QTest::qWait(100);
+        QCOMPARE(js("page.gap").toInt(), 4);
+        QVERIFY(m_win->title().contains(" - "));
+        type("still here");
+        QTRY_VERIFY(term()->screenText().contains("still here"));
+        QVERIFY2(m_cfg->errors().isEmpty(), qPrintable(m_cfg->errors().join('\n')));
+        QStringList all = words.keys();
+        all << "status-bar" << "font-thicken" << "cursor-guide" << "cursor-hide-unfocused" << "active-pane-border" << "command-times"
+            << "focus-follows-mouse" << "tab-numbers" << "tab-activity" << "link-previews" << "selection-clear-on-typing" << "copy-trim"
+            << "minimum-contrast" << "split-divider-width" << "underline-thickness" << "cursor-thickness" << "faint-opacity"
+            << "cursor-opacity" << "badge-opacity" << "background-image";
+        for (const QString &k : all) m_cfg->unset(k);
+        QTRY_COMPARE(js("page.gap").toInt(), 1);
+    }
+    void everyActionInTheListWorks()
+    {
+        // The rest open programs, write files, or close what we test with.
+        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "ai_explain", "ai_fix"};
+        for (const QVariant &a : js("actions.map(a => a[1])").toList()) {
+            if (skip.contains(a.toString())) continue;
+            act(a.toString());
+            QVERIFY2(!js("toast.said").toString().startsWith("Unknown"), qPrintable(a.toString()));
+            js("settings.hide()"); js("palette.hide()"); js("search.hide()"); js("menu.open = false"); js("colors.close(false)"); js("aiPanel.hide()"); js("agentList.hide()");
+        }
+        m_win->showNormal();
+        for (const char *k : {"effects", "status-bar", "tab-bar", "window-decoration", "background-opacity"}) m_cfg->unset(k);
+        act("look:neon-cyan");
     }
 
     void renameTab()
@@ -259,6 +748,54 @@ private slots:
         QTRY_VERIFY(term()->hasActiveFocus());
     }
 
+    void toolbarWorksWithASingleTab()
+    {
+        QCOMPARE(tabs(), 1);
+        QVERIFY(strip()->isVisible());
+        const int right = m_win->width() - 8 - 13; // the last button's middle
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, {right - 4 * 30, 17});
+        QCOMPARE(panes(), 2);
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, {right, 17});
+        QCOMPARE(js("settings.open").toBool(), true);
+        for (int i = 0; i < 7; ++i) {
+            js(QString("settings.section = %1").arg(i));
+            QTest::qWait(30);
+        }
+        js("settings.section = 0");
+        act("settings");
+        QTRY_VERIFY(!js("settings.visible").toBool()); // it slides away over the buttons
+        QTest::mouseClick(m_win, Qt::LeftButton, {}, {right - 5 * 30, 17});
+        QCOMPARE(tabs(), 2);
+        for (const char *edge : {"left", "right", "bottom"}) {
+            set("tab-position", edge);
+            moveMouse({edge[0] == 'l' ? 20 : 980, 580});
+        }
+    }
+
+    void recordsShortcuts()
+    {
+        const auto mods = Qt::ControlModifier | Qt::AltModifier;
+        act("settings:keys");
+        QCOMPARE(js("settings.names[settings.section]").toString(), QString("keys"));
+        js("settings.record('new_tab')");
+        key(Qt::Key_Y); // would fire while typing
+        QCOMPARE(js("settings.recording").toString(), QString("new_tab"));
+        key(Qt::Key_Y, mods);
+        QCOMPARE(js("settings.recording").toString(), QString());
+        QCOMPARE(tabs(), 1);
+        key(Qt::Key_Y, mods);
+        QCOMPARE(tabs(), 2);
+        js("settings.record('new_tab')");
+        key(Qt::Key_Escape); // cancels recording, not the panel
+        QCOMPARE(js("settings.open").toBool(), true);
+        m_cfg->resetShortcut("new_tab");
+        js("settings.section = 0");
+        js("settings.record('new_tab')");
+        act("settings"); // closing lets go of the keyboard
+        type("still typing");
+        QTRY_VERIFY(term()->screenText().contains("still typing"));
+    }
+
     void colorPicker()
     {
         act("pick_text_color");
@@ -276,6 +813,21 @@ private slots:
         QCOMPARE(m_cfg->color("text"), QColor("#52f7ff"));
     }
 
+    void cancelledColorLeavesNoTrace()
+    {
+        js("settings.show()");
+        js("pickOption('cursor-color', 'Cursor', '#ffffff')");
+        type("#33cc99");
+        QCOMPARE(m_cfg->colorOption("cursor-color"), QColor("#33cc99"));
+        key(Qt::Key_Escape);
+        QVERIFY(!m_cfg->isSet("cursor-color"));
+        js("pickOption('cursor-color', 'Cursor', '#ffffff')");
+        type("#33cc99");
+        key(Qt::Key_Return);
+        QCOMPARE(m_cfg->colorOption("cursor-color"), QColor("#33cc99"));
+        m_cfg->unset("cursor-color");
+        js("settings.hide()");
+    }
     void contextMenu()
     {
         QTest::mouseClick(m_win, Qt::RightButton, {}, {400, 300});

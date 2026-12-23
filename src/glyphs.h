@@ -1,4 +1,4 @@
-// itCRT - font shaping and the glyph atlas. GPL-3.0-or-later.
+// axeTerm - font shaping and the glyph atlas. GPL-3.0-or-later.
 #pragma once
 #include <QFont>
 #include <QHash>
@@ -23,11 +23,13 @@ using ShapedRun = QList<ShapedGlyph>;
 class GlyphCache {
 public:
     struct Key {
-        QString family;
+        QString family, bold, italic, boldItalic, features, styleName, variation;
         double pixelSize = 16, lineHeight = 1, letterSpacing = 0;
         bool ligatures = true;
         int pixels = 0;    // pixel fonts: drawn at this height, without smoothing
-        double width = 1, baselineShift = 0;
+        double width = 1, baselineShift = 0, underlineOffset = 0;
+        int underlineThickness = 0; // 0: by size
+        bool thicken = false;
         bool operator==(const Key &) const = default;
     };
     static std::shared_ptr<GlyphCache> get(const Key &key);

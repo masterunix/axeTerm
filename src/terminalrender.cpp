@@ -1,8 +1,10 @@
-// itCRT - lifecycle and drawing of a pane. GPL-3.0-or-later.
+// axeTerm - lifecycle and drawing of a pane. GPL-3.0-or-later.
 //
 // updatePolish() turns the rows that changed into vertices on the GUI thread;
 // updatePaintNode() only copies them. A whole screen of text is one draw call.
 #include "terminalview.h"
+#include "api.h"
+#include <QDateTime>
 #include <QFile>
 #include <QGuiApplication>
 #include <QQuickWindow>
@@ -10,6 +12,7 @@
 #include <QSGImageNode>
 #include <QSGMaterial>
 #include <QSGTexture>
+#include <QUuid>
 #include <cmath>
 
 namespace {
@@ -30,8 +33,8 @@ class CellShader : public QSGMaterialShader {
 public:
     CellShader()
     {
-        setShaderFileName(VertexStage, ":/itcrt/shaders/cells.vert.qsb");
-        setShaderFileName(FragmentStage, ":/itcrt/shaders/cells.frag.qsb");
+        setShaderFileName(VertexStage, ":/axeterm/shaders/cells.vert.qsb");
+        setShaderFileName(FragmentStage, ":/axeterm/shaders/cells.frag.qsb");
     }
     bool updateUniformData(RenderState &s, QSGMaterial *m, QSGMaterial *) override
     {
@@ -136,8 +139,6 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
     ghostty_mouse_event_new(nullptr, &m_mouseEv);
     ghostty_selection_gesture_new(nullptr, &m_gesture);
     for (int i = 0; i < 4; ++i) ghostty_selection_gesture_event_new(nullptr, &m_gestureEv[i], GhosttySelectionGestureEventType(i));
-    const uint64_t images = 256u << 20;
-    ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images);
     installCallbacks();
 
     m_blink.setInterval(530);
@@ -146,6 +147,33 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
         if (m_lastInput.isValid() && m_lastInput.elapsed() > 15000) { m_blinkOn = true; m_blink.stop(); }
         else m_blinkOn = !m_blinkOn;
         damage();
+    });
+    m_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    panes().insert(m_id, this);
+    m_agentQuiet.setSingleShot(true);
+    m_agentQuiet.setInterval(4000);
+    connect(&m_agentQuiet, &QTimer::timeout, this, [this] { // silence is all that says it is done
+        if (m_agent.name.isEmpty() || m_agent.hooked || m_agentSigns || m_agent.state != "working") return;
+        Agent a = m_agent;
+        a.to("done");
+        changeAgent(a);
+    });
+    m_textBlink.setInterval(600);
+    connect(&m_textBlink, &QTimer::timeout, this, [this] { m_textBlinkOn = !m_textBlinkOn; damage(true); });
+    m_idle.setSingleShot(true); // started again by whatever is typed
+    connect(&m_idle, &QTimer::timeout, this, [this] {
+        if (!m_readOnly && m_pty && !m_exited) sendEscaped(Config::instance()->value("idle-text").toString());
+        m_idle.start();
+    });
+    m_slowTimer.setInterval(20);
+    connect(&m_slowTimer, &QTimer::timeout, this, [this] {
+        // A line at a time, and no more than a terminal of old could take.
+        qsizetype n = m_slow.indexOf('\r') + 1;
+        if (n <= 0 || n > 64) n = qMin<qsizetype>(64, m_slow.size());
+        while (n < m_slow.size() && (uchar(m_slow[n]) & 0xC0) == 0x80) ++n; // whole characters
+        if (!writeUser(m_slow.first(n))) m_slow.clear();
+        else m_slow.remove(0, n);
+        if (m_slow.isEmpty()) m_slowTimer.stop();
     });
     m_scrollTimer.setInterval(40);
     connect(&m_scrollTimer, &QTimer::timeout, this, [this] {
@@ -164,6 +192,7 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
 
 TerminalView::~TerminalView()
 {
+    panes().remove(m_id);
     m_pty.reset();
     if (m_search) ghostty_search_free(m_search);
     for (const Mark &m : m_marks) ghostty_tracked_grid_ref_free(m.ref);
@@ -183,6 +212,7 @@ TerminalView::~TerminalView()
 void TerminalView::componentComplete()
 {
     QQuickItem::componentComplete();
+    if (auto *api = Api::instance()) api->adopt(this);
     applyConfig();
 }
 
@@ -204,14 +234,20 @@ void TerminalView::geometryChange(const QRectF &n, const QRectF &o)
 
 double TerminalView::fontSize() const { return m_fontOverride > 0 ? m_fontOverride : Config::instance()->value("font-size").toDouble(); }
 
-double TerminalView::pixelZoom() const
+void TerminalView::setDisplayScale(double s)
 {
-    const int px = qBound(0, Config::instance()->value("font-pixels").toInt(), 64);
-#ifdef Q_OS_MACOS
-    return px ? qMax(1.0, fontSize() / px) : 1;
-#else
-    return px ? qMax(1.0, fontSize() * 96 / 72 / px) : 1;
-#endif
+    if (s == m_displayScale) return;
+    m_displayScale = s;
+    applyConfig();
+    emit displayScaleChanged();
+}
+
+void TerminalView::setSoft(bool on)
+{
+    if (on == m_soft) return;
+    m_soft = on;
+    applyConfig();
+    emit softChanged();
 }
 
 void TerminalView::setFontSize(double s)
@@ -239,7 +275,16 @@ void TerminalView::applyConfig()
     if (!isComponentComplete()) return;
     auto *cfg = Config::instance();
     m_dpr = window() ? window()->effectiveDevicePixelRatio() : qGuiApp->devicePixelRatio();
-    if (cfg->value("font-pixels").toInt() > 0) m_dpr = 1; // font pixels, not screen pixels
+    // Pixel fonts count in font pixels, soft text in unscaled ones. Pane.qml
+    // enlarges the finished picture.
+    if (cfg->value("font-pixels").toInt() > 0 || m_soft) m_dpr = 1;
+    const int px = qBound(0, cfg->value("font-pixels").toInt(), 64);
+#ifdef Q_OS_MACOS
+    const double zoom = px ? qMax(1.0, fontSize() / px) : 1;
+#else
+    const double zoom = px ? qMax(1.0, fontSize() * 96 / 72 / px) : 1;
+#endif
+    if (zoom != m_zoom) { m_zoom = zoom; emit zoomChanged(); }
     GlyphCache::Key k;
     k.family = cfg->value("font-family").toString();
 #ifdef Q_OS_MACOS
@@ -250,13 +295,52 @@ void TerminalView::applyConfig()
     k.lineHeight = qBound(0.7, cfg->value("line-height").toDouble(), 3.0);
     k.letterSpacing = cfg->value("letter-spacing").toDouble() * m_dpr;
     k.ligatures = cfg->value("ligatures").toBool();
-    k.pixels = qBound(0, cfg->value("font-pixels").toInt(), 64);
+    k.bold = cfg->value("font-family-bold").toString();
+    k.italic = cfg->value("font-family-italic").toString();
+    k.boldItalic = cfg->value("font-family-bold-italic").toString();
+    k.features = cfg->value("font-feature").toString();
+    k.styleName = cfg->value("font-style").toString();
+    k.variation = cfg->value("font-variation").toString();
+    k.thicken = cfg->value("font-thicken").toBool();
+    k.underlineOffset = cfg->value("underline-offset").toDouble() * m_dpr;
+    k.underlineThickness = int(std::lround(cfg->value("underline-thickness").toInt() * m_dpr));
+    k.pixels = px;
     k.baselineShift = cfg->value("baseline-shift").toDouble() * m_dpr;
     if (k.pixels) k.pixelSize = k.pixels; // Pane.qml enlarges the finished picture
     else k.width = qBound(0.25, cfg->value("font-width").toDouble(), 4.0);
     m_font = GlyphCache::get(k);
     m_phosphor = qBound(0.0, cfg->value("phosphor").toDouble(), 1.0);
     applyColors();
+
+    m_look.contrast = qBound(1.0, cfg->value("minimum-contrast").toDouble(), 21.0);
+    m_look.faint = qBound(0.0, cfg->value("faint-opacity").toDouble(), 1.0);
+    m_look.cursorOpacity = qBound(0.0, cfg->value("cursor-opacity").toDouble(), 1.0);
+    m_look.cursorThickness = qMax(0, cfg->value("cursor-thickness").toInt());
+    m_look.boldBright = cfg->value("bold-is-bright").toBool();
+    m_look.guide = cfg->value("cursor-guide").toBool();
+    m_look.hideUnfocused = cfg->value("cursor-hide-unfocused").toBool();
+    m_look.times = cfg->value("command-times").toBool();
+    m_look.bold = cfg->colorOption("bold-color");
+    m_look.search = cfg->colorOption("search-background");
+    m_look.searchText = cfg->colorOption("search-foreground");
+    m_look.searchSelectedText = cfg->colorOption("search-selected-foreground");
+    m_look.link = cfg->colorOption("link-color");
+    m_look.underline = cfg->colorOption("underline-color");
+    m_look.guideColor = cfg->colorOption("cursor-guide-color");
+    m_look.searchSelected = cfg->colorOption("search-selected-background");
+    m_look.textBlink = cfg->value("text-blink").toBool();
+    m_look.smartCursor = cfg->value("smart-cursor-color").toBool();
+    m_look.strike = cfg->value("strikethrough-offset").toDouble() * m_dpr;
+    const bool report = cfg->value("title-report").toBool();
+    ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_TITLE_REPORT, &report);
+    if (cfg->value("idle-text").toString().isEmpty()) m_idle.stop();
+    else m_idle.start(qMax(1, cfg->value("idle-after").toInt()) * 1000);
+    m_look.highlights.clear();
+    for (const Trigger &t : cfg->triggers())
+        if (t.kind == "highlight") m_look.highlights << t;
+    m_blink.setInterval(qBound(100, cfg->value("cursor-blink-interval").toInt(), 5000));
+    const uint64_t images = uint64_t(qBound(0, cfg->value("image-storage-limit").toInt(), 4096)) << 20;
+    ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images);
 
     const QString style = cfg->value("cursor-style").toString();
     const GhosttyCursorStyle cs = style == "bar" ? GHOSTTY_CURSOR_STYLE_BAR : style == "underline" ? GHOSTTY_CURSOR_STYLE_UNDERLINE
@@ -275,9 +359,18 @@ void TerminalView::applyConfig()
 void TerminalView::updateGrid()
 {
     if (!m_font || width() < 20 || height() < 20 || !window()) return;
-    m_pad = int(std::lround(Config::instance()->value("window-padding").toDouble() * m_dpr / pixelZoom()));
-    const int cols = qBound(2, int((width() * m_dpr - 2 * m_pad) / m_font->cellWidth()), 2000);
-    const int rows = qBound(1, int((height() * m_dpr - 2 * m_pad) / m_font->cellHeight()), 1000);
+    auto pad = [&](const char *key) { // -1: the same as window-padding
+        const double own = Config::instance()->value(key).toDouble();
+        return int(std::lround((own >= 0 ? own : Config::instance()->value("window-padding").toDouble()) * m_dpr / pixelZoom()));
+    };
+    m_padX = pad("window-padding-x");
+    m_padY = pad("window-padding-y");
+    const int cols = qBound(2, int((width() * m_dpr - 2 * m_padX) / m_font->cellWidth()), 2000);
+    const int rows = qBound(1, int((height() * m_dpr - 2 * m_padY) / m_font->cellHeight()), 1000);
+    if (Config::instance()->value("window-padding-balance").toBool()) { // what is left over goes to all sides
+        m_padX = qMax(0, int((width() * m_dpr - cols * m_font->cellWidth()) / 2));
+        m_padY = qMax(0, int((height() * m_dpr - rows * m_font->cellHeight()) / 2));
+    }
     const bool changed = cols != m_cols || rows != m_rows || !m_pty;
     m_cols = cols;
     m_rows = rows;
@@ -296,7 +389,7 @@ QSizeF TerminalView::cellSize() const
 QRectF TerminalView::cursorRect() const
 {
     const QSizeF c = cellSize();
-    return {m_pad / m_dpr + m_cursor.viewport_x * c.width(), m_pad / m_dpr + m_cursor.viewport_y * c.height(), c.width(), c.height()};
+    return {m_padX / m_dpr + m_cursor.viewport_x * c.width(), m_padY / m_dpr + m_cursor.viewport_y * c.height(), c.width(), c.height()};
 }
 
 void TerminalView::damage(bool all)
@@ -306,6 +399,39 @@ void TerminalView::damage(bool all)
 }
 
 static double luma(const GhosttyColorRgb &c) { return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255.0; }
+
+static constexpr int kManualMark = 1000, kNoMark = 1001; // beside exit codes
+
+// WCAG contrast, as Ghostty's minimum-contrast counts it.
+static double contrast(const QColor &a, const QColor &b)
+{
+    auto lum = [](const QColor &c) {
+        auto lin = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+    };
+    const double x = lum(a), y = lum(b);
+    return (qMax(x, y) + 0.05) / (qMin(x, y) + 0.05);
+}
+
+static QColor mixed(const QColor &a, const QColor &b, double t)
+{
+    auto m = [&](int x, int y) { return int(std::lround(x * (1 - t) + y * t)); };
+    return QColor(m(a.red(), b.red()), m(a.green(), b.green()), m(a.blue(), b.blue()));
+}
+
+// Moves text away from what it sits on, no further than needed, and towards
+// the screen's own colors first, so that a look keeps its color.
+QColor TerminalView::readable(QColor f, const QColor &b) const
+{
+    if (m_look.contrast <= 1 || contrast(f, b) >= m_look.contrast) return f;
+    const QColor fg(m_colors.foreground.r, m_colors.foreground.g, m_colors.foreground.b);
+    const QColor bg(m_colors.background.r, m_colors.background.g, m_colors.background.b);
+    QColor to = contrast(fg, b) >= contrast(bg, b) ? fg : bg;
+    if (contrast(to, b) < m_look.contrast) to = contrast(Qt::white, b) >= contrast(Qt::black, b) ? Qt::white : Qt::black;
+    for (double t = 0.1; t < 1; t += 0.1)
+        if (const QColor c = mixed(f, to, t); contrast(c, b) >= m_look.contrast) return c;
+    return to;
+}
 
 // Single-color looks: place an arbitrary color on the background-foreground
 // axis by brightness, and keep text far enough from what it sits on.
@@ -349,9 +475,10 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     Row &row = m_lines[y];
     row.back.clear();
     row.front.clear();
-    const int cw = m_font->cellWidth(), ch = m_font->cellHeight(), top = m_pad + y * ch;
+    row.blinks = false;
+    const int cw = m_font->cellWidth(), ch = m_font->cellHeight(), top = m_padY + y * ch;
     const Theme &theme = Config::instance()->theme();
-    const bool boldBright = Config::instance()->value("bold-is-bright").toBool();
+    const bool boldBright = m_look.boldBright;
     const auto &col = m_colors;
     auto q = [](const GhosttyColorRgb &c) { return QColor(c.r, c.g, c.b); };
     const double bgLuma = luma(col.background);
@@ -359,6 +486,22 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     const bool cursorHere = m_cursor.viewport_has_value && m_cursor.visible && m_cursor.viewport_y == y;
     const bool block = cursorHere && hasActiveFocus() && m_cursor.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK
         && (m_blinkOn || !m_cursor.blinking);
+
+    if (m_look.guide && cursorHere && hasActiveFocus()) {
+        QColor c = m_look.guideColor.isValid() ? m_look.guideColor : q(col.foreground);
+        c.setAlphaF(m_look.guideColor.isValid() ? 0.35f : 0.08f);
+        rect(row.back, 0, top, width() * m_dpr, ch, c);
+    }
+    QList<std::pair<Span, QColor>> marked;
+    if (!m_look.highlights.isEmpty()) {
+        const QString text = rowText(y);
+        for (const Trigger &t : std::as_const(m_look.highlights))
+            for (auto it = t.pattern.globalMatch(text); it.hasNext();) {
+                const auto m = it.next();
+                if (m.capturedLength() > 0) marked.append({{y, int(m.capturedStart()), int(m.capturedEnd()) - 1, false}, t.color});
+            }
+    }
+    int lastText = -1;
 
     // Text collects into runs of one style, so that ligatures can form.
     QString run;
@@ -368,7 +511,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     auto flush = [&](bool wide = false) {
         if (run.isEmpty()) return;
         for (const ShapedGlyph &g : m_font->shape(run, runCells, runStyle, wide)) {
-            const double x = m_pad + (runStart + g.cell) * cw + std::lround(double(g.dx)) + g.rect.dx;
+            const double x = m_padX + (runStart + g.cell) * cw + std::lround(double(g.dx)) + g.rect.dx;
             quad(row.front, x, top + m_font->baseline() + g.rect.dy, g.rect, runColors.value(g.cell, q(col.foreground)));
         }
         run.clear();
@@ -384,7 +527,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         if (bgRun.isValid() && to > bgFrom) {
             // Reach into the padding at the edges, as full-screen apps expect.
             const bool reach = !bgIsCursor;
-            const int x0 = bgFrom == 0 && reach ? 0 : m_pad + bgFrom * cw, x1 = to == m_cols && reach ? int(width() * m_dpr) : m_pad + to * cw;
+            const int x0 = bgFrom == 0 && reach ? 0 : m_padX + bgFrom * cw, x1 = to == m_cols && reach ? int(width() * m_dpr) : m_padX + to * cw;
             const int y0 = y == 0 && reach ? 0 : top, y1 = y == m_rows - 1 && reach ? int(height() * m_dpr) : top + ch;
             rect(row.back, x0, y0, x1 - x0, y1 - y0, bgRun);
         }
@@ -421,10 +564,13 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         QColor f, b;
         if (Config::instance()->tint().on) {
             // Cells still carry what the program asked for; the defaults do not.
-            b = ownBg ? phosphor(bg, false, 0) : q(col.background);
+            auto shown = [&](const GhosttyStyleColor &c, const GhosttyColorRgb &rgb, bool text) {
+                return c.tag == GHOSTTY_STYLE_COLOR_PALETTE && Config::instance()->literal(c.value.palette) ? q(col.palette[c.value.palette]) : phosphor(rgb, text, 0);
+            };
+            b = ownBg ? shown(st.bg_color, bg, false) : q(col.background);
             const bool plain = !styled || (st.fg_color.tag == GHOSTTY_STYLE_COLOR_NONE);
             f = plain || (boldBright && st.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && (st.flags & GHOSTTY_STYLE_FLAG_BOLD)
-                          && st.fg_color.value.palette < 8) ? q(fg) : phosphor(fg, true, 0);
+                          && st.fg_color.value.palette < 8) ? q(fg) : shown(st.fg_color, fg, true);
         } else if (m_phosphor > 0) {
             b = literalBg ? phosphor(bg, false, 0) : q(bg);
             const GhosttyColorRgb shown{uint8_t(b.red()), uint8_t(b.green()), uint8_t(b.blue())};
@@ -441,13 +587,24 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             b = q(bg);
         }
         if (st.flags & GHOSTTY_STYLE_FLAG_INVERSE) { std::swap(f, b); ownBg = true; }
-        if (st.flags & GHOSTTY_STYLE_FLAG_FAINT) f = QColor((f.red() + b.red()) / 2, (f.green() + b.green()) / 2, (f.blue() + b.blue()) / 2);
+        if (m_look.bold.isValid() && (st.flags & GHOSTTY_STYLE_FLAG_BOLD) && !(st.flags & GHOSTTY_STYLE_FLAG_INVERSE)
+            && st.fg_color.tag == GHOSTTY_STYLE_COLOR_NONE) f = m_look.bold;
+        for (const auto &h : std::as_const(marked)) {
+            if (x < h.first.x0 || x > h.first.x1) continue;
+            b = h.second;
+            f = b.lightnessF() > 0.45 ? QColor(16, 16, 16) : QColor(245, 245, 245);
+            ownBg = true;
+        }
+        if (hasText) { f = readable(f, b); lastText = x; }
+        if (st.flags & GHOSTTY_STYLE_FLAG_FAINT) f = mixed(b, f, m_look.faint);
 
         for (const Span &s : std::as_const(m_matchSpans)) {
             if (s.row != y || x < s.x0 || x > s.x1) continue;
             b = s.current ? q(col.palette[11]) : q(col.palette[3]);
             if (!s.current) b = QColor((b.red() + col.background.r) / 2, (b.green() + col.background.g) / 2, (b.blue() + col.background.b) / 2);
+            if (const QColor &own = s.current ? m_look.searchSelected : m_look.search; own.isValid()) b = own;
             f = b.lightnessF() > 0.45 ? QColor(16, 16, 16) : QColor(245, 245, 245);
+            if (const QColor &own = s.current ? m_look.searchSelectedText : m_look.searchText; own.isValid()) f = own;
             ownBg = true;
         }
         if (sel && x >= sel->start_x && x <= sel->end_x) {
@@ -457,8 +614,15 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         }
         const bool underCursor = block && (x == m_cursor.viewport_x || (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL && x == m_cursor.viewport_x + 1));
         if (underCursor) {
+            const QColor under = b;
             b = col.cursor_has_value ? q(col.cursor) : q(col.foreground);
+            const QColor was = f;
             f = theme.cursorText.isValid() ? theme.cursorText : q(col.background);
+            if (m_look.smartCursor) { b = was; f = under; } // iTerm2's: the cell turned around
+            if (m_look.cursorOpacity < 1) { // see-through: the text turns only as far as the block does
+                b = mixed(q(col.background), b, m_look.cursorOpacity);
+                f = mixed(was, f, m_look.cursorOpacity);
+            }
             ownBg = true;
         }
 
@@ -466,14 +630,16 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         if (want != bgRun || underCursor != bgIsCursor) { flushBg(x); bgRun = want; bgIsCursor = underCursor; }
 
         const int style = (st.flags & GHOSTTY_STYLE_FLAG_BOLD ? GlyphCache::Bold : 0) | (st.flags & GHOSTTY_STYLE_FLAG_ITALIC ? GlyphCache::Italic : 0);
-        if (hasText && !(st.flags & GHOSTTY_STYLE_FLAG_INVISIBLE)) {
+        const bool blinks = m_look.textBlink && (st.flags & GHOSTTY_STYLE_FLAG_BLINK);
+        row.blinks |= blinks;
+        if (hasText && !(st.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) && (!blinks || m_textBlinkOn)) {
             uint32_t cps[16];
             GhosttyCodepointBuffer g{cps, 16, 0};
             ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &g);
             const size_t n = qMin(g.len, g.cap);
             if (n == 1 && GlyphCache::isSprite(cps[0])) {
                 flush();
-                quad(row.front, m_pad + x * cw, top, m_font->sprite(cps[0]), f);
+                quad(row.front, m_padX + x * cw, top, m_font->sprite(cps[0]), f);
             } else if (n == 0 || (n == 1 && cps[0] == ' ') || cps[0] == 0x10EEEE) {
                 flush(); // U+10EEEE holds a place for a Kitty image
             } else {
@@ -492,11 +658,11 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         }
 
         // Lines
-        const int ul = GHOSTTY_STYLE_UNDERLINE(st), lx = m_pad + x * cw, t = m_font->lineThickness(), uy = top + m_font->underlineY();
+        const int ul = GHOSTTY_STYLE_UNDERLINE(st), lx = m_padX + x * cw, t = m_font->lineThickness(), uy = top + m_font->underlineY();
         bool link = false;
         for (const Span &s : std::as_const(m_linkSpans)) link |= s.row == y && x >= s.x0 && x <= s.x1;
         if (ul || link) {
-            QColor c = f;
+            QColor c = link && m_look.link.isValid() ? m_look.link : !link && m_look.underline.isValid() ? m_look.underline : f;
             if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_RGB) c = m_phosphor > 0 || Config::instance()->tint().on ? phosphor(st.underline_color.value.rgb, true, 0) : q(st.underline_color.value.rgb);
             else if (st.underline_color.tag == GHOSTTY_STYLE_COLOR_PALETTE) c = q(col.palette[st.underline_color.value.palette]);
             if (ul == 3 && !link) quad(row.front, lx, qMin(uy - 1, top + ch - m_font->undercurl().h), m_font->undercurl(), c);
@@ -507,15 +673,17 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
                 if (ul == 2) rect(row.front, lx, uy - 2 * t, cw, t, c);
             }
         }
-        if (st.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH) rect(row.front, lx, top + m_font->baseline() * 0.68, cw, t, f);
+        if (st.flags & GHOSTTY_STYLE_FLAG_STRIKETHROUGH) rect(row.front, lx, top + m_font->baseline() * 0.68 + m_look.strike, cw, t, f);
         if (st.flags & GHOSTTY_STYLE_FLAG_OVERLINE) rect(row.front, lx, top, cw, t, f);
     }
     flush();
     flushBg(m_cols);
 
-    if (cursorHere && !block && (m_blinkOn || !m_cursor.blinking || !hasActiveFocus())) {
-        const QColor c = col.cursor_has_value ? q(col.cursor) : q(col.foreground);
-        const int x = m_pad + m_cursor.viewport_x * cw, t = qMax(1, int(std::lround(1.5 * m_dpr)));
+    if (cursorHere && !block && (hasActiveFocus() || !m_look.hideUnfocused) && (m_blinkOn || !m_cursor.blinking || !hasActiveFocus())) {
+        QColor c = col.cursor_has_value ? q(col.cursor) : q(col.foreground);
+        c.setAlphaF(float(m_look.cursorOpacity));
+        const int x = m_padX + m_cursor.viewport_x * cw;
+        const int t = qMin(cw, qMax(1, int(std::lround((m_look.cursorThickness > 0 ? m_look.cursorThickness : 1.5) * m_dpr))));
         if (!hasActiveFocus() || m_cursor.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW) {
             const int h = qMax(1, int(m_dpr));
             rect(row.front, x, top, cw, h, c);
@@ -530,11 +698,22 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     }
 
     // iTerm2-style marks: a tick beside each prompt, red if the command failed.
-    if (auto it = m_rowMarks.constFind(y); it != m_rowMarks.cend() && m_pad >= 6) {
-        QColor c = it.value() > 0 ? q(col.palette[1]) : q(col.foreground);
+    if (auto it = m_rowMarks.constFind(y); it != m_rowMarks.cend() && m_padX >= 6) {
+        QColor c = it.value() == kManualMark ? Config::instance()->accent() : it.value() == kNoMark ? QColor(Qt::transparent)
+            : it.value() > 0 ? q(col.palette[1]) : q(col.foreground);
         if (it.value() <= 0) c.setAlphaF(it.value() == 0 ? 0.45f : 0.2f);
         const int w = qMax(2, int(2 * m_dpr));
-        rect(row.front, qMax(1, m_pad / 2 - w), top + ch * 0.2, w, ch * 0.6, c);
+        rect(row.front, qMax(1, m_padX / 2 - w), top + ch * 0.2, w, ch * 0.6, c);
+    }
+
+    // When a command ran and how long it took, where the line leaves room.
+    if (const QString when = m_rowTimes.value(y); !when.isEmpty() && lastText + when.size() + 2 < m_cols) {
+        QList<quint16> at;
+        for (qsizetype i = 0; i < when.size(); ++i) at << quint16(i);
+        const QColor c = mixed(q(col.background), q(col.foreground), 0.45);
+        const int from = m_cols - int(when.size());
+        for (const ShapedGlyph &g : m_font->shape(when, at, 0, false))
+            quad(row.front, m_padX + (from + g.cell) * cw + std::lround(double(g.dx)) + g.rect.dx, top + m_font->baseline() + g.rect.dy, g.rect, c);
     }
 }
 
@@ -557,11 +736,24 @@ void TerminalView::updatePolish()
             const QColor o = tint.map(QColor(c.r, c.g, c.b));
             c = {uint8_t(o.red()), uint8_t(o.green()), uint8_t(o.blue())};
         };
-        for (auto *c : {&m_colors.background, &m_colors.foreground, &m_colors.cursor}) shade(*c);
-        for (auto &c : m_colors.palette) shade(c);
+        // Hand-picked ones stay, unless a program has put its own in their place.
+        const Theme &t = Config::instance()->theme();
+        auto picked = [&](int which, const GhosttyColorRgb &c, const QColor &own) {
+            return Config::instance()->literal(which) && own.red() == c.r && own.green() == c.g && own.blue() == c.b;
+        };
+        if (!picked(Config::Background, m_colors.background, t.background)) shade(m_colors.background);
+        if (!picked(Config::Foreground, m_colors.foreground, t.foreground)) shade(m_colors.foreground);
+        if (!picked(Config::Cursor, m_colors.cursor, t.cursor)) shade(m_colors.cursor);
+        for (int i = 0; i < 256; ++i)
+            if (!picked(i, m_colors.palette[i], t.palette[size_t(i)])) shade(m_colors.palette[i]);
     }
     auto cur = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur);
+    // A cursor that moves or blinks leaves a trail just like text does.
+    const bool cursorMoved = cur.viewport_x != m_cursor.viewport_x || cur.viewport_y != m_cursor.viewport_y
+        || cur.visible != m_cursor.visible || cur.viewport_has_value != m_cursor.viewport_has_value
+        || cur.visual_style != m_cursor.visual_style || m_blinkOn != m_blinkDrawn;
+    m_blinkDrawn = m_blinkOn;
     m_cursor = cur;
     uint16_t rows = 0, cols = 0;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
@@ -594,6 +786,7 @@ void TerminalView::updatePolish()
     // Prompt marks move with the text, so look them up again when it did.
     if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || m_all) {
         QHash<int, int> marks;
+        QHash<int, QString> times;
         auto blank = [&](uint32_t y) {
             for (int x = 0; x < qMin(m_cols, 40); ++x) {
                 GhosttyPoint pt{};
@@ -608,24 +801,36 @@ void TerminalView::updatePolish()
             }
             return true;
         };
-        if (Config::instance()->value("command-marks").toBool()) {
+        const bool ticks = Config::instance()->value("command-marks").toBool();
+        {
             for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
                 GhosttyPointCoordinate a{}, v{};
                 if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_VIEWPORT, &v) == GHOSTTY_SUCCESS) {
                     // Many prompts begin with an empty line; mark the text instead.
                     while (v.y + 1 < rows && blank(v.y)) ++v.y;
-                    if (v.y < rows && !marks.contains(int(v.y))) marks.insert(int(v.y), it->exit);
+                    if (v.y < rows && !marks.contains(int(v.y))) {
+                        if (!it->manual && !ticks) { if (!m_look.times) continue; }
+                        marks.insert(int(v.y), it->manual ? kManualMark : ticks ? it->exit : kNoMark);
+                        if (m_look.times && it->at) {
+                            QString s = QDateTime::fromMSecsSinceEpoch(it->at).toString("HH:mm:ss");
+                            const int ms = it->ms;
+                            if (ms >= 3600'000) s += QString("  %1h %2m").arg(ms / 3600'000).arg(ms / 60'000 % 60);
+                            else if (ms >= 60'000) s += QString("  %1m %2s").arg(ms / 60'000).arg(ms / 1000 % 60);
+                            else if (ms >= 0) s += QString("  %1s").arg(ms / 1000.0, 0, 'f', 1);
+                            times.insert(int(v.y), s);
+                        }
+                    }
                 } else if (!marks.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS) {
                     if (!marks.isEmpty()) break; // above the viewport: so are the rest
                 }
             }
         }
-        if (marks != m_rowMarks) { m_rowMarks = marks; m_all = true; }
+        if (marks != m_rowMarks || times != m_rowTimes) { m_rowMarks = marks; m_rowTimes = times; m_all = true; }
     }
 
     const bool everything = m_all || dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_rowIt);
-    bool changed = everything;
+    bool changed = everything || cursorMoved;
     for (int y = 0; y < rows && ghostty_render_state_row_iterator_next(m_rowIt); ++y) {
         bool d = false;
         ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, &d);
@@ -635,6 +840,10 @@ void TerminalView::updatePolish()
         const bool selected = ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
         if (ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cellIt) != GHOSTTY_SUCCESS) continue;
         buildRow(y, m_cellIt, selected ? &sel : nullptr, false);
+    }
+    if (const bool blink = isVisible() && std::any_of(m_lines.cbegin(), m_lines.cend(), [](const Row &r) { return r.blinks; }); blink != m_textBlink.isActive()) {
+        blink ? m_textBlink.start() : m_textBlink.stop();
+        if (!blink) m_textBlinkOn = true;
     }
     m_cursorRow = m_cursor.viewport_has_value ? m_cursor.viewport_y : -1;
     ghostty_render_state_clean(m_state);
@@ -651,7 +860,7 @@ void TerminalView::updatePolish()
     }
     m_geometryDirty = true;
     update();
-    if (changed) emit painted();
+    if (changed) { tellAccess(); emit painted(); }
 }
 
 void TerminalView::readImages()
@@ -702,9 +911,9 @@ void TerminalView::readImages()
         p.image = id;
         p.layer = get(GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER, GhosttyImageLayer(0));
         p.z = get(GHOSTTY_RENDER_STATE_IMAGE_DATA_Z, int32_t(0));
-        const double x = m_pad + get(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_COL, int32_t(0)) * m_font->cellWidth()
+        const double x = m_padX + get(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_COL, int32_t(0)) * m_font->cellWidth()
             + get(GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_X, uint32_t(0));
-        const double y = m_pad + get(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW, int32_t(0)) * m_font->cellHeight()
+        const double y = m_padY + get(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW, int32_t(0)) * m_font->cellHeight()
             + get(GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_Y, uint32_t(0));
         p.target = QRectF(x / m_dpr, y / m_dpr, get(GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_WIDTH, uint32_t(0)) / m_dpr,
                           get(GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_HEIGHT, uint32_t(0)) / m_dpr);
@@ -736,7 +945,8 @@ QSGNode *TerminalView::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         for (const Row &r : std::as_const(m_lines)) { back += r.back.size(); front += r.front.size(); }
         QList<Vertex> ground;
         QColor bg(m_colors.background.r, m_colors.background.g, m_colors.background.b);
-        if (!m_opaque) bg.setAlphaF(float(qBound(0.0, Config::instance()->value("background-opacity").toDouble(), 1.0)));
+        if (m_bare) bg.setAlpha(0);
+        else if (!m_opaque) bg.setAlphaF(float(qBound(0.0, Config::instance()->value("background-opacity").toDouble(), 1.0)));
         rect(ground, 0, 0, width() * m_dpr, height() * m_dpr, bg);
         n->back.fill(back, [&](auto put) { put(ground); for (const Row &r : std::as_const(m_lines)) put(r.back); });
         n->front.fill(front, [&](auto put) { for (const Row &r : std::as_const(m_lines)) put(r.front); });

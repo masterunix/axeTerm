@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""A timer for axeTerm: 25 minutes of work, 5 of rest, in the status bar.
+
+Copy it to ~/.config/axeterm/plugins, make it executable and turn it on in
+Settings, AI. Start and stop it from the command palette.
+"""
+import json
+import queue
+import sys
+import threading
+import time
+
+WORK, REST = 25 * 60, 5 * 60
+events = queue.Queue()
+
+
+def ask(method, **params):
+    print(json.dumps({"method": method, "params": params}), flush=True)
+
+
+def read():
+    for line in sys.stdin:
+        events.put(json.loads(line))
+    events.put(None)  # axeTerm is closing
+
+
+threading.Thread(target=read, daemon=True).start()
+until, working = None, True
+while True:
+    try:
+        event = events.get(timeout=1)
+        if event is None:
+            break
+        if event["event"] == "hello":
+            ask("command", id="toggle", title="Pomodoro: start or stop")
+        elif event["event"] == "command":
+            until, working = (None, True) if until else (time.time() + WORK, True)
+            ask("status_bar", text="")
+            ask("say", text="25 minutes from now" if until else "Timer stopped")
+    except queue.Empty:
+        pass
+    if until:
+        left = int(until - time.time())
+        if left <= 0:
+            working = not working
+            until = time.time() + (WORK if working else REST)
+            ask("say", text="Back to work" if working else "Time for a break")
+        else:
+            ask("status_bar", text=f"{'work' if working else 'rest'} {left // 60}:{left % 60:02}")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Ghostty's terminal core (libghostty-vt) at the revision itCRT is
+# Builds Ghostty's terminal core (libghostty-vt) at the revision axeTerm is
 # tested with, into deps/ghostty-vt. Needs git and Zig 0.17.
 set -euo pipefail
 rev=29aa6810edae6940382e7377da66bfebcb913715

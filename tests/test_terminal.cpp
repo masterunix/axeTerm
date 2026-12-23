@@ -1,15 +1,19 @@
-// itCRT - behaviour tests against real child processes. GPL-3.0-or-later.
+// axeTerm - behaviour tests against real child processes. GPL-3.0-or-later.
+#include "ai.h"
 #include "config.h"
 #include "platform.h"
 #include "terminalview.h"
+#include <QAccessible>
 #include <QBuffer>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QJsonDocument>
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QStyleHints>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -18,7 +22,9 @@ class TestTerminal : public QObject {
     QTemporaryDir m_dir;
     std::unique_ptr<Config> m_cfg;
     std::unique_ptr<QQuickWindow> m_win;
+    QStringList m_touched; // options to put back
 
+    void setOption(const char *key, const QVariant &v) { m_cfg->set(key, v); m_touched << key; }
     QString file(const QString &name, const QByteArray &data)
     {
         QFile f(m_dir.filePath(name));
@@ -71,7 +77,256 @@ private slots:
         m_cfg = std::make_unique<Config>(file("config", "look = ibm-3278\nconfirm-close = false\n"));
         QVERIFY2(m_cfg->errors().isEmpty(), qPrintable(m_cfg->errors().join('\n')));
     }
-    void cleanup() { m_win.reset(); }
+    void cleanup()
+    {
+        m_win.reset();
+        for (const QString &k : std::exchange(m_touched, {})) m_cfg->unset(k);
+    }
+
+    // ---- options after Ghostty and iTerm2
+    void triggersWatchOutput()
+    {
+        Config *c = m_cfg.get();
+        file("config", "look = ibm-3278\nconfirm-close = false\ntrigger = notify ^Build (done|failed)$\ntrigger = highlight:#ff0000 Build\n");
+        c->reload();
+        file("in", "nothing\r\n\x1b[31mBuild\x1b[0m \x1b]0;t\x07" "done\r\n");
+        file("run.sh", "sleep 0.3; cat " + m_dir.path().toUtf8() + "/in; sleep 60");
+        auto *t = open("sh " + m_dir.filePath("run.sh"));
+        QSignalSpy told(t, &TerminalView::notification);
+        QTRY_COMPARE(told.size(), 1);
+        QCOMPARE(told[0][1].toString(), QString("Build done"));
+        QTest::qWait(50); // draws the highlight as well
+        file("config", "look = ibm-3278\nconfirm-close = false\n");
+        c->reload();
+        QVERIFY(c->triggers().isEmpty());
+    }
+    void agentFollowsTheHooks()
+    {
+        Agent a;
+        auto on = [&](const char *json) { return a.hook(QJsonDocument::fromJson(json).object()); };
+        QVERIFY(on(R"({"hook_event_name":"SessionStart","source":"startup"})"));
+        QCOMPARE(a.state, QString("idle"));
+        QVERIFY(on(R"({"hook_event_name":"UserPromptSubmit","prompt":"Fix the login page\nplease"})"));
+        QCOMPARE(a.state, QString("working"));
+        QCOMPARE(a.task(), QString("Fix the login page please"));
+        on(R"({"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/x/login.ts"}})");
+        QCOMPARE(a.detail, QString("Edits login.ts"));
+        on(R"({"hook_event_name":"SubagentStart","agent_id":"1"})");
+        on(R"({"hook_event_name":"PreToolUse","agent_id":"1","tool_name":"Read","tool_input":{"file_path":"/x/y"}})");
+        QCOMPARE(a.detail, QString("Edits login.ts")); // a helper's steps are not the main thing
+        QCOMPARE(a.helpers, 1);
+        on(R"({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"rm -r build"}})");
+        QCOMPARE(a.state, QString("waiting"));
+        QVERIFY(a.unseen && a.message.contains("rm -r build"));
+        on(R"({"hook_event_name":"PostToolUse","tool_name":"Bash"})");
+        QCOMPARE(a.state, QString("working"));
+        QVERIFY(!a.unseen);
+        on(R"({"hook_event_name":"UserPromptSubmit","prompt":"/compact"})");
+        QCOMPARE(a.task(), QString("Fix the login page please")); // commands do not name the work
+        on(R"({"hook_event_name":"Stop","last_assistant_message":"All fixed.","background_tasks":[{}]})");
+        QCOMPARE(a.state, QString("working")); // something still runs
+        on(R"({"hook_event_name":"Stop","last_assistant_message":"All fixed.","background_tasks":[]})");
+        QCOMPARE(a.state, QString("done"));
+        QCOMPARE(a.message, QString("All fixed."));
+        on(R"({"hook_event_name":"Notification","notification_type":"idle_prompt","message":"Claude is waiting for your input"})");
+        QCOMPARE(a.state, QString("done"));
+        on(R"({"hook_event_name":"StopFailure","error":"rate_limit"})");
+        QCOMPARE(a.state, QString("failed"));
+        on(R"({"hook_event_name":"UserPromptSubmit","prompt":"again","session_title":"Login"})");
+        QCOMPARE(a.task(), QString("Login"));
+        on(R"({"hook_event_name":"SessionEnd","reason":"clear"})");
+        QVERIFY(!a.name.isEmpty());
+        on(R"({"hook_event_name":"SessionStart","source":"clear"})");
+        QCOMPARE(a.task(), QString());
+        on(R"({"hook_event_name":"SessionEnd","reason":"prompt_input_exit"})");
+        QVERIFY(a.name.isEmpty());
+
+        QString rest;
+        QCOMPARE(Agent::fromTitle(QString::fromUtf8("\u2802 Fix the tabs"), &rest), QString("working"));
+        QCOMPARE(rest, QString("Fix the tabs"));
+        QCOMPARE(Agent::fromTitle(QString::fromUtf8("\u2733 Fix the tabs"), &rest), QString("idle"));
+        QCOMPARE(Agent::fromTitle("~/work", &rest), QString());
+        QCOMPARE(rest, QString("~/work"));
+    }
+    void secretsStayHere()
+    {
+        const QString t = Ai::redact("export AWS=AKIAIOSFODNN7EXAMPLE\npassword: hunter22\nhttps://me:s3cret@host/x\n"
+                                     "Authorization: Bearer abcdef123456\nghp_abcdefghijklmnopqrstuvwxyz0123456789\nnothing special here");
+        for (const char *s : {"AKIAIOSFODNN7EXAMPLE", "hunter22", "s3cret", "abcdef123456", "ghp_abc"}) QVERIFY2(!t.contains(s), s);
+        QVERIFY(t.contains("nothing special here") && t.contains("host/x"));
+        QVERIFY(!Ai::redact("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----").contains("abc"));
+        // Reads what others wrote, so it gets no tools.
+        QVERIFY(Ai::commandFor("claude").join(' ').contains("--safe-mode --tools  --no-session"));
+        QCOMPARE(Ai::commandFor("ollama run x"), QStringList({"ollama", "run", "x"}));
+    }
+    void knowsTheTypedCommand()
+    {
+        file("prompt", "\x1b]133;A\x07me@box $ \x1b]133;B\x07ls -la  | wc\r\n\x1b]133;C\x07" "out one\r\nout two\r\n\x1b]133;D;3\x07\x1b]133;A\x07me@box $ \x1b]133;B\x07");
+        file("say.sh", "sleep 0.2; cat " + m_dir.path().toUtf8() + "/prompt; sleep 60");
+        auto *t = open("sh " + m_dir.filePath("say.sh"));
+        QSignalSpy started(t, &TerminalView::commandStarted);
+        QTRY_COMPARE(started.size(), 1);
+        QCOMPARE(started[0][0].toString(), QString("ls -la  | wc"));
+        QTRY_VERIFY(t->screenText().contains("out two"));
+        const QVariantMap r = t->lastRun();
+        QCOMPARE(r["command"].toString(), QString("ls -la  | wc"));
+        QCOMPARE(r["exit_code"].toInt(), 3);
+        QCOMPARE(r["output"].toString().trimmed(), QString("out one\nout two"));
+    }
+    void otherAppsCanReadIt()
+    {
+        TerminalView::installAccess();
+        auto *t = show("readable text");
+        QTRY_VERIFY(t->screenText().contains("readable text"));
+        auto *a = QAccessible::queryAccessibleInterface(t);
+        QVERIFY(a && a->isValid());
+        QCOMPARE(a->role(), QAccessible::Terminal);
+        QVERIFY(a->textInterface());
+        QTRY_VERIFY(a->textInterface()->text(0, a->textInterface()->characterCount()).contains("readable text"));
+        t->selectAll();
+        int from = -1, to = -1;
+        a->textInterface()->selection(0, &from, &to);
+        QVERIFY(to > from);
+        QVERIFY(!a->rect().isEmpty());
+    }
+    void readOnlyPane()
+    {
+        auto *t = record("");
+        t->setProperty("readOnly", true);
+        QSignalSpy blocked(t, &TerminalView::inputBlocked);
+        QTest::keyClick(m_win.get(), Qt::Key_A);
+        t->pasteText("pasted");
+        t->sendEscaped("sent");
+        QCOMPARE(blocked.size(), 3);
+        t->setProperty("readOnly", false);
+        QTest::keyClick(m_win.get(), Qt::Key_B);
+        QTRY_COMPARE(keys(), QByteArray("b"));
+    }
+    void clickMovesTheCursor()
+    {
+        QFile::remove(m_dir.filePath("keys"));
+        file("prompt", "\x1b]133;A\x07$ \x1b]133;B\x07hello");
+        file("ask.sh", QString("stty raw -echo; cat %1/prompt; exec cat > %1/keys").arg(m_dir.path()).toUtf8());
+        auto *t = open("sh " + m_dir.filePath("ask.sh"));
+        QTRY_VERIFY(t->screenText().contains("hello"));
+        QTRY_VERIFY(QFile::exists(m_dir.filePath("keys")));
+        QTest::qWait(50);
+        QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, cell(t, 4.5, 0.5));
+        QTRY_COMPARE(keys(), QByteArray("\x1b[D").repeated(3));
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 20);
+        QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, cell(t, 30.5, 0.5)); // nothing there to go to
+        QTest::qWait(50);
+        QCOMPARE(keys(), QByteArray("\x1b[D").repeated(3));
+    }
+    void logsAndSavedOutput()
+    {
+        setOption("log-directory", m_dir.filePath("logs"));
+        show("to the log\r\n");
+        QTRY_VERIFY(!QDir(m_dir.filePath("logs")).isEmpty());
+        const QFileInfo log = QDir(m_dir.filePath("logs")).entryInfoList(QDir::Files).value(0);
+        QCOMPARE(log.permissions() & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        auto *t = m_win->contentItem()->findChild<TerminalView *>();
+        if (!t) t = qobject_cast<TerminalView *>(m_win->contentItem()->childItems().value(0));
+        QTRY_VERIFY(t->screenText().contains("to the log"));
+        QVERIFY(t->property("logging").toBool());
+        QCOMPARE(t->toggleLog(), QString());
+        QFile f(log.filePath());
+        QVERIFY(f.open(QIODevice::ReadOnly) && f.readAll().contains("to the log"));
+    }
+    void clipboardReadIsAsked_data()
+    {
+        QTest::addColumn<bool>("allowed");
+        QTest::newRow("denied") << false;
+        QTest::newRow("allowed") << true;
+    }
+    void clipboardReadIsAsked()
+    {
+        QFETCH(bool, allowed);
+        setOption("clipboard-read", allowed);
+        QGuiApplication::clipboard()->setText("secret");
+        record("\x1b]52;c;?\x07");
+        const QByteArray text = QByteArray("secret").toBase64();
+        if (allowed) QTRY_VERIFY(keys().contains(text));
+        else { QTest::qWait(200); QVERIFY(!keys().contains(text)); }
+    }
+    void filesOpenAtTheirLine()
+    {
+        const QString src = file("main.c", "x"), out = m_dir.filePath("opened");
+        file("editor.sh", "echo \"$1 $2\" > " + out.toUtf8());
+        setOption("open-with", "sh " + m_dir.filePath("editor.sh") + " {file} {line}");
+        auto *t = show(src.toUtf8() + ":12: error\r\n");
+        QTRY_VERIFY(t->screenText().contains("error"));
+        QTest::mouseClick(m_win.get(), Qt::LeftButton, Qt::ControlModifier, cell(t, 5.5, 0.5));
+        QFile f(out);
+        QTRY_VERIFY(f.exists() && f.size() > 0);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(f.readAll()).trimmed(), src + " 12");
+    }
+    void copyModeSelectsWithKeys()
+    {
+        auto *t = record("");
+        t->startCopyMode();
+        QVERIFY(t->property("copyMode").toBool());
+        for (auto k : {Qt::Key_G, Qt::Key_V}) QTest::keyClick(m_win.get(), k); // to the top, and hold
+        QTest::keyClick(m_win.get(), Qt::Key_Dollar, Qt::ShiftModifier);
+        QVERIFY(t->selectedText().startsWith("READY"));
+        QSignalSpy copied(t, &TerminalView::copied);
+        QTest::keyClick(m_win.get(), Qt::Key_Y);
+        QCOMPARE(copied.size(), 1);
+        QVERIFY(QGuiApplication::clipboard()->text().startsWith("READY"));
+        QVERIFY(!t->property("copyMode").toBool() && !t->hasSelection());
+        QCOMPARE(keys(), QByteArray()); // the program saw none of it
+    }
+    void marksAreFoundAgain()
+    {
+        auto *t = open("sh -c \"seq 1 40; sleep 0.4; seq 41 200; sleep 60\"");
+        QTRY_VERIFY(t->screenText().contains("40"));
+        t->setMark();
+        QTRY_VERIFY(t->screenText().contains("200"));
+        QTest::qWait(50);
+        const double end = t->property("scrollPosition").toDouble();
+        QVERIFY(t->jumpMark(-1));
+        QTRY_VERIFY(t->property("scrollPosition").toDouble() < end - 0.2);
+        QVERIFY(!t->jumpMark(-1)); // the only one
+    }
+    void completesFromTheScreen()
+    {
+        auto *t = show("deployment-staging deployment-prod other\r\ndeploy");
+        QTRY_COMPARE(t->wordAtCursor(), QString("deploy"));
+        QCOMPARE(t->completions(), QStringList({"deployment-staging", "deployment-prod"}));
+        QCOMPARE(t->find("STAGING", 10).size(), 1);
+    }
+    void pastesSlowly()
+    {
+        auto *t = record("");
+        const QString text = QString("line one\nzwei \u00e4\u00f6\u00fc ").append(QString("x").repeated(300));
+        QGuiApplication::clipboard()->setText(text);
+        t->pasteSlowly();
+        QTRY_COMPARE(keys(), QString(text).replace('\n', '\r').toUtf8());
+    }
+    void paddingOnTwoAxes()
+    {
+        setOption("window-padding", 10);
+        auto *t = show("x");
+        QTRY_VERIFY(t->cursorRect().x() > 11); // it is there
+        const QSize both = t->gridSize();
+        setOption("window-padding-x", 100);
+        QTRY_VERIFY(t->gridSize().width() < both.width());
+        QCOMPARE(t->gridSize().height(), both.height());
+        QCOMPARE(int(t->cursorRect().x()), int(100 + t->cellSize().width()));
+        setOption("window-padding-balance", true);
+        QTRY_VERIFY(t->cursorRect().x() >= 100);
+    }
+    void waitsAfterCommand()
+    {
+        setOption("wait-after-command", true);
+        auto *t = open("sh -c \"echo bye\"");
+        QSignalSpy gone(t, &TerminalView::finished);
+        QTRY_VERIFY(t->screenText().contains("press any key"));
+        QCOMPARE(gone.size(), 0);
+        QTest::keyClick(m_win.get(), Qt::Key_Space);
+        QCOMPARE(gone.size(), 1);
+    }
 
     void shiftEnterLegacy()
     {
@@ -233,6 +488,20 @@ private slots:
         QTRY_VERIFY(t->screenText().contains("end"));
         QCOMPARE(t->screenText().trimmed(), QString("a\nbc\nend"));
     }
+    void movingCursorCountsAsPainting()
+    {
+        // Afterglow is recorded on every repaint. A cursor that moves over empty
+        // cells changes no text, and used to leave gaps in its trail.
+        auto *t = open("cat");
+        QTest::qWait(200);
+        QSignalSpy painted(t, &TerminalView::painted);
+        for (int i = 1; i <= 5; ++i) {
+            painted.clear();
+            QTest::keyClick(m_win.get(), Qt::Key_Space);
+            QTRY_VERIFY_WITH_TIMEOUT(painted.count() > 0, 1000);
+            QTest::qWait(60);
+        }
+    }
     void missingProgram()
     {
         auto *t = open("/no/such/program");
@@ -300,6 +569,76 @@ private slots:
         }
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
     }
+    void shortcutsCanBeEdited()
+    {
+        const int cs = int(Qt::ControlModifier | Qt::ShiftModifier), ca = int(Qt::ControlModifier | Qt::AltModifier);
+        const QByteArray before = "# mine\nlook = boring\nkeybind = ctrl+alt+g=text:git log\\r\n";
+        const QString p = file("cfgkeys", before);
+        auto text = [&] { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        {
+            Config c(p);
+            QVERIFY(!c.shortcutChanged("new_tab"));
+            QVERIFY(c.setShortcut("new_tab", Qt::Key_Y, ca));
+            QCOMPARE(c.actionForChord(Qt::Key_Y, ca), QString("new_tab"));
+            QVERIFY(c.shortcutChanged("new_tab"));
+            QVERIFY(text().startsWith("# mine\nlook = boring\n"));
+            QVERIFY(text().contains("text:git log\\r"));
+#ifndef Q_OS_MACOS
+            QCOMPARE(c.actionForChord(Qt::Key_T, cs), QString());
+            // Its old keys go to another action, then it moves again: the other keeps them.
+            QVERIFY(c.setShortcut("search", Qt::Key_T, cs));
+            QVERIFY(c.setShortcut("new_tab", Qt::Key_U, ca));
+            QCOMPARE(c.actionForChord(Qt::Key_T, cs), QString("search"));
+            QCOMPARE(c.actionForChord(Qt::Key_Y, ca), QString());
+            // Shifted punctuation is stored under its base key.
+            QVERIFY(c.setShortcut("reset", Qt::Key_BraceLeft, ca | int(Qt::ShiftModifier)));
+            QVERIFY(text().contains("keybind = ctrl+alt+shift+[=reset"));
+            c.resetShortcut("reset");
+            c.resetShortcut("search");
+#endif
+            QVERIFY(c.setShortcut("new_tab", 0, 0)); // none at all
+            QCOMPARE(c.shortcutFor("new_tab"), QString());
+            c.resetShortcut("new_tab");
+            QVERIFY(!c.shortcutChanged("new_tab"));
+            QCOMPARE(text(), before);
+            QVERIFY(c.errors().isEmpty());
+        }
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void rules()
+    {
+        Config c(file("rules", "rule = process:ssh* tab-color=#ff0000 badge=\"FAR AWAY\"\nrule = folder:~/prod* tint=#400000 badge=PROD\n"));
+        QVERIFY2(c.errors().isEmpty(), qPrintable(c.errors().join('\n')));
+        QVERIFY(c.rulesFor("/tmp", "bash", "").isEmpty());
+        QCOMPARE(c.rulesFor("/tmp", "ssh", "")["badge"].toString(), QString("FAR AWAY"));
+        const auto both = c.rulesFor(QDir::homePath() + "/prod/api", "ssh", "");
+        QCOMPARE(both["badge"].toString(), QString("PROD")); // the last one wins
+        QCOMPARE(both["tabColor"].toString(), QString("#ff0000"));
+        Config bad(file("rules2", "rule = weather:rain badge=x\nrule = folder:/x tint=nocolor\nrule = folder:/x\n"));
+        QCOMPARE(bad.errors().size(), 3);
+    }
+    void newKindsOfLines()
+    {
+        file("more.conf", "badge = included\nkeybind = ctrl+b>c=new_tab\n");
+        Config c(file("kinds", "config-file = more.conf\nconfig-file = ?missing.conf\ntrigger = highlight:#ffcc00 WARN.*\n"
+                               "trigger = notify done$\nsnippet = Log=git log\\r\nprofile = Box=ssh box\ntab-title = folder\n"));
+        QVERIFY2(c.errors().isEmpty(), qPrintable(c.errors().join('\n')));
+        QCOMPARE(c.value("badge").toString(), QString("included"));
+        QCOMPARE(c.triggers().size(), 2);
+        QCOMPARE(c.entries("profile").at(0).toMap()["value"].toString(), QString("ssh box"));
+        QList<QKeyCombination> typed;
+        bool pending = false;
+        QKeyEvent b(QEvent::KeyPress, Qt::Key_B, Qt::ControlModifier), n(QEvent::KeyPress, Qt::Key_C, Qt::NoModifier), x(QEvent::KeyPress, Qt::Key_X, Qt::NoModifier);
+        QVERIFY(c.sequenceFor(typed, &b, &pending).isEmpty() && pending);
+        QCOMPARE(c.sequenceFor(typed, &n, &pending), QString("new_tab"));
+        QVERIFY(c.sequenceFor(typed, &b, &pending).isEmpty() && pending);
+        QVERIFY(c.sequenceFor(typed, &x, &pending).isEmpty() && !pending && typed.isEmpty());
+
+        Config bad(file("bad", "tab-title = sideways\nbold-color = nonsense\ntrigger = explode x\ntrigger = notify (\nconfig-file = missing.conf\nsnippet = none\n"));
+        QCOMPARE(bad.errors().size(), 6);
+        Config loop(file("loop", "config-file = loop\n"));
+        QCOMPARE(loop.errors().size(), 1);
+    }
     void configReportsMistakes()
     {
         Config c(file("cfg3", "look = nope\nfont-size = big\nwhat = 1\nkeybind = ctrl+blah=copy\n"));
@@ -332,6 +671,42 @@ private slots:
             // Nothing outside the looks folder can be named.
             QCOMPARE(c.saveLook("../../x"), QString("x"));
             QVERIFY(QFile::exists(d.filePath("looks/x.look")));
+        }
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    // A color picked by hand is shown as it is, whatever the look does to the rest.
+    void pickedColorsAreExact()
+    {
+        QTemporaryDir d;
+        const QString p = d.filePath("config");
+        { QFile f(p); QVERIFY(f.open(QIODevice::WriteOnly)); f.write("look = ibm-3278\n"); }
+        {
+            Config c(p);
+            const QColor want("#d040a0"), before = c.background();
+            QVERIFY(!c.isSet("background") && !c.colorOption("background").isValid());
+            c.set("background", "#d040a0");
+            c.set("foreground", QColor("#102030"));
+            c.set("palette", "3=#d040a0");
+            c.set("accent-color", "#d040a0");
+            QCOMPARE(c.background(), want);
+            QCOMPARE(c.foreground(), QColor("#102030"));
+            QCOMPARE(c.accent(), want);
+            QVERIFY(c.literal(3) && !c.literal(4) && c.isSet("palette#3") && !c.isSet("palette#4"));
+            QCOMPARE(c.colorOption("background"), want);
+            QCOMPARE(c.saveLook("Mine"), QString("mine")); // the look takes them along
+            QVERIFY(!c.isSet("background"));
+            QCOMPARE(c.background(), want);
+            QCOMPARE(c.accent(), want);
+            QVERIFY(c.literal(3));
+            c.applyLook("ibm-3278"); // and another one is not stained by them
+            QCOMPARE(c.background(), before);
+            QVERIFY(!c.literal(3));
+            c.applyLook("mine");
+            QCOMPARE(c.background(), want);
+            c.set("background", "#111111");
+            c.unset("background");
+            QCOMPARE(c.background(), want);
+            QVERIFY2(c.errors().isEmpty(), qPrintable(c.errors().join('\n')));
         }
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
     }
@@ -403,6 +778,8 @@ private slots:
             QCOMPARE(c.value("bloom").toDouble(), 0.42);
             QCOMPARE(c.value("scanlines").toDouble(), 0.0);
             QCOMPARE(c.value("font-pixels").toInt(), 12);
+            QCOMPARE(c.value("soft-text").toBool(), true);
+            QCOMPARE(c.value("bold-is-bright").toBool(), true);
             QCOMPARE(c.value("font-size").toDouble(), 18.0); // 12 px, twice as large
             QVERIFY(c.errors().isEmpty());
         }

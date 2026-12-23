@@ -1,17 +1,53 @@
-// itCRT - windows, shortcuts, remote control. GPL-3.0-or-later.
+// axeTerm - windows, shortcuts, remote control. GPL-3.0-or-later.
 #pragma once
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QKeyCombination>
 #include <QLocalServer>
 #include <QObject>
 #include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQuickItem>
 #include <QQuickWindow>
+
+// The scale a window is really drawn at. With fractional scaling, the screen's
+// own devicePixelRatio says something else on Wayland.
+class PixelRatio : public QQuickItem {
+    Q_OBJECT
+    Q_PROPERTY(double ratio READ ratio NOTIFY ratioChanged)
+public:
+    double ratio() const { return m_ratio; }
+signals:
+    void ratioChanged();
+protected:
+    void itemChange(ItemChange change, const ItemChangeData &data) override
+    {
+        QQuickItem::itemChange(change, data);
+        if (change == ItemSceneChange) {
+            disconnect(m_frames);
+            // The real scale can arrive after the window did, without a word
+            // from Qt, so look before every frame.
+            if (data.window) m_frames = connect(data.window, &QQuickWindow::afterAnimating, this, &PixelRatio::look);
+        }
+        look();
+    }
+private:
+    void look()
+    {
+        const double r = window() ? window()->effectiveDevicePixelRatio() : 1;
+        if (r != m_ratio) { m_ratio = r; emit ratioChanged(); }
+    }
+    QMetaObject::Connection m_frames;
+    double m_ratio = 1;
+};
 
 class App : public QObject {
     Q_OBJECT
 public:
     App(QQmlEngine *engine, class Config *config);
     static QString socketName();
+    static QString ownSocket(); // the one this process answers on; what runs in a pane is told
     void listen();
     void restoreOrOpen(const QString &dir, const QString &command);
     bool eventFilter(QObject *o, QEvent *e) override;
@@ -20,19 +56,45 @@ public:
     Q_INVOKABLE void windowClosed(QQuickWindow *w);
     Q_INVOKABLE void quitAll();
     Q_INVOKABLE void openConfig();
+    Q_INVOKABLE QQuickWindow *frontWindow() const { return front(); }
+    Q_INVOKABLE void openFolder(const QString &path);
+    Q_INVOKABLE void copyText(const QString &text);
+    Q_INVOKABLE void playBell(const QString &sound); // "system" or a file
+    // Shadertoy-style GLSL to something the GPU takes. The path, or "" with the reason in shaderError().
+    Q_INVOKABLE QString compileShader(const QString &file);
+    Q_INVOKABLE QString shaderError() const { return m_shaderError; }
+    // Window arrangements, by name
+    Q_INVOKABLE void saveArrangement(const QString &name);
+    Q_INVOKABLE bool restoreArrangement(const QString &name);
+    Q_INVOKABLE QStringList arrangements() const;
+    // For the status bar
+    Q_INVOKABLE QString gitBranch(const QString &dir) const;
+    Q_INVOKABLE QVariantMap system() const; // load, memory (%), battery (%), charging; what the system tells
+    Q_INVOKABLE QString hostName() const;
+    Q_INVOKABLE QString homePath() const;
+    Q_INVOKABLE QString userName() const;
+    // While a window records a shortcut its key presses arrive as captured(). Null ends it.
+    Q_INVOKABLE void capture(QQuickWindow *w) { m_capture = w; }
     Q_INVOKABLE void notify(const QString &title, const QString &body);
     Q_INVOKABLE void screenshot(QQuickWindow *w, const QString &path);
 
 signals:
     void action(QQuickWindow *window, const QString &spec);
+    void captured(QQuickWindow *window, int key, int modifiers);
 
 private:
     void saveSession();
+    QJsonArray windowStates() const;
+    static QString stateDir();
     void remote(const QString &line);
     QQuickWindow *front() const;
     static QString sessionFile();
     QQmlComponent m_component;
     QList<QPointer<QQuickWindow>> m_windows;
     QLocalServer m_server;
+    QPointer<QQuickWindow> m_capture;
+    QList<QKeyCombination> m_typed; // the first chords of a longer binding
+    QElapsedTimer m_lastBell;
+    QString m_shaderError;
     bool m_saved = false;
 };

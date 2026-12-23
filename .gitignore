@@ -56,5 +56,6 @@ build
 *.app
 *.dmg
 
-# itCRT
+# axeTerm
 /deps/
+!/resources/claude/**/*.json

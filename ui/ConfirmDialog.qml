@@ -1,6 +1,6 @@
-// itCRT - "are you sure". GPL-3.0-or-later.
+// axeTerm - "are you sure". GPL-3.0-or-later.
 import QtQuick
-import ItCRT
+import AxeTerm
 
 Item {
     id: dialog

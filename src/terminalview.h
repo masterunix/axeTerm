@@ -1,9 +1,11 @@
-// itCRT - one terminal pane: shell, screen state, input and drawing. GPL-3.0-or-later.
+// axeTerm - one terminal pane: shell, screen state, input and drawing. GPL-3.0-or-later.
 #pragma once
+#include "agent.h"
 #include "config.h"
 #include "glyphs.h"
 #include "shellpty.h"
 #include <QElapsedTimer>
+#include <QFile>
 #include <QQuickItem>
 #include <QSocketNotifier>
 #include <QTimer>
@@ -18,6 +20,19 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(QString cwd READ cwd NOTIFY cwdChanged)
     Q_PROPERTY(QString startDirectory MEMBER m_startDir)
     Q_PROPERTY(QString command MEMBER m_command)
+    Q_PROPERTY(QString folder READ folder NOTIFY cwdChanged)       // its name, ~ for home
+    Q_PROPERTY(QString process READ process NOTIFY processChanged)
+    Q_PROPERTY(QString paneId READ paneId CONSTANT)
+    Q_PROPERTY(QVariantMap agent READ agent NOTIFY agentChanged)  // empty while there is none
+    // Given by scripts and plugins
+    Q_PROPERTY(QString givenTitle MEMBER m_givenTitle NOTIFY givenChanged)
+    Q_PROPERTY(QString givenBadge MEMBER m_givenBadge NOTIFY givenChanged)
+    Q_PROPERTY(QString givenColor MEMBER m_givenColor NOTIFY givenChanged)
+    Q_PROPERTY(bool readOnly MEMBER m_readOnly NOTIFY flagsChanged)
+    Q_PROPERTY(bool mouseReporting MEMBER m_mouseReporting NOTIFY flagsChanged)
+    Q_PROPERTY(bool copyMode MEMBER m_copyMode NOTIFY flagsChanged)
+    Q_PROPERTY(bool logging READ logging NOTIFY flagsChanged)
+    Q_PROPERTY(bool bare READ bare WRITE setBare NOTIFY flagsChanged) // leaves its background to what is behind
     Q_PROPERTY(QSizeF cellSize READ cellSize NOTIFY gridChanged)
     Q_PROPERTY(QSize gridSize READ gridSize NOTIFY gridChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
@@ -31,8 +46,10 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(double fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(QString preedit READ preedit NOTIFY preeditChanged)
     Q_PROPERTY(QRectF cursorRect READ cursorRect NOTIFY preeditChanged)
+    Q_PROPERTY(double displayScale MEMBER m_displayScale WRITE setDisplayScale NOTIFY displayScaleChanged)
     // How much a pixel font is enlarged; 1 for ordinary fonts.
-    Q_PROPERTY(double pixelZoom READ pixelZoom NOTIFY gridChanged)
+    Q_PROPERTY(double pixelZoom READ pixelZoom NOTIFY zoomChanged)
+    Q_PROPERTY(bool soft READ soft WRITE setSoft NOTIFY softChanged)
     Q_PROPERTY(bool opaque MEMBER m_opaque NOTIFY opaqueChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
 public:
@@ -40,6 +57,22 @@ public:
     ~TerminalView() override;
 
     QString title() const;
+    static QHash<QString, TerminalView *> &panes();
+    QString paneId() const { return m_id; }
+    QVariantMap agent() const { return m_agent.map(); }
+    static void installAccess();
+    quint64 contentStamp() const { return m_stamp; }
+    qint64 lastFocus() const { return m_lastFocus; }
+    void agentHook(const QString &name, const QJsonObject &event);
+    void agentStatus(const QString &name, const QString &state, const QString &text, const QString &task);
+    Q_INVOKABLE void agentSeen();
+    // The last command: command, output, exit_code, running
+    Q_INVOKABLE QVariantMap lastRun(bool withOutput = true) const;
+    QString folder() const;
+    QString process() const { return m_process; }
+    bool logging() const { return m_log.isOpen(); }
+    bool bare() const { return m_bare; }
+    void setBare(bool on) { if (on == m_bare) return; m_bare = on; damage(true); emit flagsChanged(); }
     QString cwd() const { return m_cwd; }
     QSizeF cellSize() const;
     QSize gridSize() const { return {m_cols, m_rows}; }
@@ -53,7 +86,10 @@ public:
     bool progressError() const { return m_progressError; }
     double fontSize() const;
     void setFontSize(double s);
-    double pixelZoom() const;
+    double pixelZoom() const { return m_zoom; }
+    bool soft() const { return m_soft; }
+    void setSoft(bool on);
+    void setDisplayScale(double s);
     QString preedit() const { return m_preedit; }
     QRectF cursorRect() const;
     bool running() const { return m_commandRunning; }
@@ -77,12 +113,37 @@ public:
     Q_INVOKABLE void sendEscaped(const QString &text); // understands \n \e \x1b
     Q_INVOKABLE void zoomFont(double delta) { setFontSize(fontSize() + delta); }
     Q_INVOKABLE void resetFont() { setFontSize(0); }
+    Q_INVOKABLE void setPointSize(double s) { setFontSize(s); }
+    Q_INVOKABLE void clearSelection() { if (m_hasSelection) setSelection(nullptr); }
+    Q_INVOKABLE QString selectedText() const { return m_hasSelection ? selectionText(nullptr) : QString(); }
+    Q_INVOKABLE void scrollLines(int n) { scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, n); }
+    // Selecting with the keyboard: move by a word like "left" or "page_up".
+    Q_INVOKABLE void adjustSelection(const QString &how);
+    Q_INVOKABLE void startCopyMode();
+    Q_INVOKABLE void setMark();
+    Q_INVOKABLE bool jumpMark(int step);
+    Q_INVOKABLE void pasteSlowly();
+    Q_INVOKABLE QStringList completions() const; // how the word before the cursor went on elsewhere
+    Q_INVOKABLE QString wordAtCursor() const;
+    Q_INVOKABLE QVariantMap inspect() const;
+    Q_INVOKABLE QVariantList find(const QString &needle, int limit) const; // lines: text
+    Q_INVOKABLE void pasteEscaped(); // quoted, so that a shell takes it as one word
+    Q_INVOKABLE QString saveOutput(); // screen and scrollback to a file; its path, or nothing
+    Q_INVOKABLE QString toggleLog();  // everything printed from now on; the path, or nothing when it ends
     Q_INVOKABLE QString busyProcess() const; // empty while the shell is idle
     Q_INVOKABLE QString currentDirectory() const;
     Q_INVOKABLE QString screenText() const;
 
 signals:
     void titleChanged();
+    void processChanged();
+    void flagsChanged();
+    void inputBlocked();
+    void commandStarted(const QString &command);
+    void copied(const QString &text);
+    void agentChanged();
+    void agentTurned(const QString &from, const QString &to); // a new state
+    void givenChanged();
     void cwdChanged();
     void gridChanged();
     void selectionChanged();
@@ -92,6 +153,9 @@ signals:
     void progressChanged();
     void fontSizeChanged();
     void opaqueChanged();
+    void zoomChanged();
+    void softChanged();
+    void displayScaleChanged();
     void preeditChanged();
     void runningChanged();
     void finished(int code);
@@ -126,10 +190,10 @@ protected:
     void dropEvent(QDropEvent *e) override;
 
 private:
-    struct Row { QList<Vertex> back, front; };
+    struct Row { QList<Vertex> back, front; bool blinks = false; };
     struct Placement { quint32 image; int layer, z; QRectF target, source; };
     struct Image { quint64 generation = 0; QImage pixels; };
-    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; };
+    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; };
     struct Span { int row, x0, x1; bool current; };
 
     // session
@@ -144,6 +208,21 @@ private:
     void afterPrompt(const GhosttyTerminalSemanticPrompt &p);
     void installCallbacks();
     bool mode(GhosttyMode m) const;
+    bool writeUser(const QByteArray &bytes); // what the user does, unlike the terminal's own answers
+    void watchOutput(const char *data, size_t len);
+    QString openLog(const QString &dir);
+    QString rowText(int y) const; // one unit per cell
+    void moveCursorTo(QPoint cell);
+    void openLink(const QString &link);
+    void copyModeKey(QKeyEvent *e);
+    bool lastOutput(GhosttySelection &s) const;
+    QString typedCommand() const;
+    void changeAgent(const Agent &to);
+    void watchAgent();
+    void tellAccess();
+    void selectAt(GhosttySelection &s);
+    void put(const QString &text);
+    QColor readable(QColor f, const QColor &b) const;
     void applyColors();
     void applyConfig();
     void updateGrid();
@@ -193,16 +272,17 @@ private:
 
     std::shared_ptr<GlyphCache> m_font;
     double m_fontOverride = 0, m_dpr = 1;
-    int m_cols = 80, m_rows = 24, m_pad = 0;
+    int m_cols = 80, m_rows = 24, m_padX = 0, m_padY = 0;
     QList<Row> m_lines;
     bool m_all = true, m_geometryDirty = true;
     GhosttyRenderStateColors m_colors{};
     GhosttyRenderStateCursor m_cursor{};
     int m_cursorRow = -1;
     double m_phosphor = 0;
-    bool m_opaque = false;
+    bool m_opaque = false, m_soft = false;
+    double m_zoom = 1, m_displayScale = 0;
     QTimer m_blink, m_scrollTimer, m_searchTimer, m_metaTimer;
-    bool m_blinkOn = true;
+    bool m_blinkOn = true, m_blinkDrawn = true;
     QList<Placement> m_placements;
     QHash<quint32, Image> m_images;
     quint64 m_imageGeneration = 0;
@@ -210,6 +290,35 @@ private:
 
     bool m_hasSelection = false, m_selecting = false;
     QPointF m_lastMouse;
+    QPoint m_pressCell{-1, -1};
+    bool m_copyMode = false, m_copyAnchored = false, m_textBlinkOn = true;
+    QByteArray m_slow;
+    QTimer m_slowTimer, m_textBlink, m_idle;
+    QList<QByteArray> m_promptCommands;
+    QString m_lastKey, m_lastCommand;
+    int m_lastExit = -1;
+    QString m_id, m_givenTitle, m_givenBadge, m_givenColor;
+    Agent m_agent;
+    quint64 m_stamp = 1;
+    qint64 m_lastFocus = 0;
+    bool m_agentSigns = false;          // its title shows whether it works
+    QElapsedTimer m_agentBurst, m_agentOutput;
+    QTimer m_agentQuiet;
+    bool m_readOnly = false, m_mouseReporting = true, m_bare = false;
+    QFile m_log;
+    QByteArray m_line;           // the line of output that triggers wait for
+    QElapsedTimer m_lastTrigger;
+    // Options the drawing code asks for in every row
+    struct Drawing {
+        double contrast = 1, faint = 0.5, cursorOpacity = 1;
+        int cursorThickness = 0;
+        bool textBlink = true, smartCursor = false;
+        double strike = 0;
+        bool boldBright = false, guide = false, hideUnfocused = false, times = false;
+        QColor bold, search, searchSelected, searchText, searchSelectedText, link, underline, guideColor;
+        QList<Trigger> highlights;
+    } m_look;
+    QHash<int, QString> m_rowTimes;
     Qt::MouseButtons m_pressed;
     double m_wheel = 0;
     QString m_link, m_preedit;

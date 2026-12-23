@@ -1,8 +1,12 @@
-// itCRT - tabs along any edge. Vertical tabs are a slim rail that opens over
+// axeTerm - tabs along any edge. Vertical tabs are a slim rail that opens over
 // the terminal while the pointer is there. GPL-3.0-or-later.
+//
+// Drawn the way a terminal would: on the screen's own background, with single
+// lines like box drawing, and inverse video for what is active or pointed at.
+// The line towards the terminal is open below the active tab.
 import QtQuick
 import QtQuick.Window
-import ItCRT
+import AxeTerm
 
 Item {
     id: strip
@@ -19,9 +23,22 @@ Item {
     readonly property int reserved: !visible ? 0 : vertical ? (expand === "always" ? full : rail) : 34
     property int renaming: -1
 
-    readonly property color ink: Config.foreground
-    readonly property color base: Qt.tint(Config.background, Qt.alpha(ink, Config.dark ? 0.045 : 0.06))
-    readonly property color line: Qt.tint(Config.background, Qt.alpha(ink, 0.14))
+    property bool glassy: false // the effects see to the transparency
+    readonly property color ownInk: { Config.opts.tabBarForeground; return Config.colorOption("tab-bar-foreground") }
+    readonly property color ownBase: { Config.opts.tabBarBackground; return Config.colorOption("tab-bar-background") }
+    readonly property color ink: ownInk.valid ? ownInk : Config.foreground
+    readonly property color base: ownBase.valid ? ownBase : Config.background
+    readonly property color line: Qt.tint(base, Qt.alpha(ink, 0.5))
+    // The terminal's letters, at their size as long as the strip has room.
+    readonly property int letters: {
+        const px = Config.opts.fontPixels
+        return px > 0 ? px * Math.max(1, Math.round(14 / px)) : Math.max(11, Math.min(15, Math.round(Config.fontPixels)))
+    }
+    component Letters: Text {
+        color: strip.ink
+        textFormat: Text.PlainText
+        font { family: Config.opts.fontFamily; pixelSize: strip.letters }
+    }
 
     implicitWidth: vertical ? (open ? full : rail) : 100
     implicitHeight: 34
@@ -33,13 +50,23 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: strip.base
-        Rectangle { // edge towards the terminal
+        color: Qt.alpha(strip.base, strip.vertical || strip.glassy ? 1 : Config.opts.backgroundOpacity)
+    }
+    Repeater { // the line towards the terminal, in two parts around the active tab
+        model: 2
+        Rectangle {
+            required property int index
+            readonly property Item tab: list.currentItem
+            readonly property real end: strip.vertical ? strip.height : strip.width
+            readonly property real from: tab ? strip.vertical ? list.y + tab.y - list.contentY : list.x + tab.x - list.contentX : end
+            readonly property real to: tab ? from + (strip.vertical ? tab.height : tab.width) : end
+            readonly property real start: index ? Math.min(end, to - 1) : 0
+            readonly property real stop: index ? end : Math.max(0, from + 1)
             color: strip.line
-            width: strip.vertical ? 1 : parent.width
-            height: strip.vertical ? parent.height : 1
-            x: strip.edge === "left" ? parent.width - 1 : 0
-            y: strip.edge === "top" ? parent.height - 1 : 0
+            x: strip.vertical ? (strip.edge === "left" ? strip.width - 1 : 0) : start
+            y: strip.vertical ? start : (strip.edge === "top" ? strip.height - 1 : 0)
+            width: strip.vertical ? 1 : Math.max(0, stop - start)
+            height: strip.vertical ? Math.max(0, stop - start) : 1
         }
     }
     MouseArea { // empty space: move the window, double-click for a new tab
@@ -60,8 +87,8 @@ Item {
             fill: parent
             leftMargin: strip.vertical ? 0 : 6
             topMargin: strip.vertical ? 8 : 0
-            rightMargin: strip.vertical ? 0 : 40
-            bottomMargin: strip.vertical ? 42 : 0
+            rightMargin: strip.vertical ? 0 : tools.width + 12
+            bottomMargin: strip.vertical ? tools.height + 14 : 0
         }
         readonly property real tabWidth: Math.max(60, Math.min(230, width / Math.max(1, count)))
         displaced: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
@@ -72,67 +99,41 @@ Item {
             required property int index
             required property var page
             readonly property bool active: index === strip.current
-            readonly property bool hot: area.containsMouse || close.containsMouse
-            readonly property bool roomy: !strip.vertical || strip.width > 90
+            readonly property bool hot: over.hovered // of the whole tab, or the close button would hide itself
+            HoverHandler { id: over }
+            readonly property bool roomy: !strip.vertical || strip.width > strip.rail + 2
             width: strip.vertical ? list.width : list.tabWidth
-            height: strip.vertical ? 34 : list.height
+            height: strip.vertical ? (told && strip.expand !== "never" ? 50 : 34) : list.height
+            // What an AI agent in here is up to takes the place of the number.
+            readonly property var agent: Config.opts.aiStatus ? page.agent : ({})
+            readonly property bool told: agent.state !== undefined
+            readonly property string sign: agent.state === "waiting" ? "?" : !agent.unseen ? "" : agent.state === "done" ? "✓" : agent.state === "failed" ? "!" : ""
+            readonly property color tone: agent.state === "waiting" ? Config.ink(3) : agent.state === "failed" ? Config.ink(1) : Config.ink(2)
+            readonly property string tip: !told ? "" : agent.name + " " + ({ working: agent.detail || "works", waiting: "waits for you" + (agent.message ? ": " + agent.message : ""),
+                done: "is done" + (agent.message ? ": " + agent.message : ""), failed: "failed: " + agent.message }[agent.state] ?? "is ready")
+            onHotChanged: if (hot && told) strip.hint(tab); else strip.unhint(tab)
+            Component.onDestruction: if (strip.hinted === tab) strip.hinted = null
 
-            Rectangle {
-                anchors { fill: parent; margins: strip.vertical ? 3 : 4; leftMargin: strip.vertical ? 6 : 2; rightMargin: strip.vertical ? 6 : 2 }
-                radius: 6
-                color: Qt.alpha(strip.ink, tab.active ? 0.11 : tab.hot ? 0.06 : 0)
-                Behavior on color { ColorAnimation { duration: 100 } }
-            }
-            Rectangle { // the lit filament of the active tab
+            readonly property color mark: page.tint ? page.tint : Config.opts.accentColor ? Config.accent : strip.ink
+            readonly property bool numbered: Config.opts.tabNumbers || !roomy
+            readonly property bool busy: told ? agent.state === "working" : Config.opts.tabActivity && page.running
+
+            Item { // the box around the active tab, open towards the terminal
                 visible: tab.active
-                color: Config.accent
-                radius: 1
-                width: strip.vertical ? 2 : parent.width - 28
-                height: strip.vertical ? parent.height - 16 : 2
-                x: strip.vertical ? (strip.edge === "left" ? 1 : parent.width - 3) : 14
-                y: strip.vertical ? 8 : (strip.edge === "top" ? parent.height - 3 : 1)
+                anchors {
+                    fill: parent
+                    topMargin: strip.edge === "top" ? 4 : 0
+                    bottomMargin: strip.edge === "bottom" ? 4 : 0
+                    leftMargin: strip.edge === "left" ? 4 : 0
+                    rightMargin: strip.edge === "right" ? 4 : 0
+                }
+                readonly property color line: tab.page.tint ? tab.page.tint : strip.line
+                Rectangle { visible: strip.edge !== "bottom"; width: parent.width; height: 1; color: parent.line }
+                Rectangle { visible: strip.edge !== "top"; y: parent.height - 1; width: parent.width; height: 1; color: parent.line }
+                Rectangle { visible: strip.edge !== "right"; width: 1; height: parent.height; color: parent.line }
+                Rectangle { visible: strip.edge !== "left"; x: parent.width - 1; width: 1; height: parent.height; color: parent.line }
             }
 
-            Item {
-                id: badge
-                width: 20; height: parent.height
-                x: strip.vertical ? 13 : 12
-                Text {
-                    anchors.centerIn: parent
-                    visible: !spinner.visible
-                    text: tab.index + 1
-                    color: tab.page.failed && !tab.active ? "#ff6b6b" : tab.active || tab.page.attention ? Config.accent : strip.ink
-                    opacity: tab.active || tab.page.attention ? 1 : 0.5
-                    font { family: Config.opts.fontFamily; pixelSize: 12; bold: tab.active }
-                }
-                Text { // a command is running
-                    id: spinner
-                    anchors.centerIn: parent
-                    visible: tab.page.running
-                    property int step: 0
-                    text: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[step]
-                    color: Config.accent
-                    font { family: Config.opts.fontFamily; pixelSize: 14 }
-                    Timer { interval: 110; repeat: true; running: spinner.visible && strip.visible && strip.Window.active; onTriggered: spinner.step = (spinner.step + 1) % 10 }
-                }
-                Rectangle { // new output while you were elsewhere
-                    visible: tab.page.attention && !tab.active
-                    width: 5; height: 5; radius: 3
-                    color: Config.accent
-                    anchors { right: parent.right; top: parent.top; topMargin: 8; rightMargin: -2 }
-                }
-            }
-            Text {
-                id: label
-                visible: tab.roomy && strip.renaming !== tab.index
-                anchors { left: badge.right; leftMargin: 6; right: parent.right; rightMargin: tab.hot ? 30 : 14; verticalCenter: parent.verticalCenter }
-                text: tab.page.title + (tab.page.panes.length > 1 ? " (" + tab.page.panes.length + ")" : "") + (tab.page.broadcast ? "  ⇉" : "")
-                textFormat: Text.PlainText
-                elide: Text.ElideMiddle
-                color: strip.ink
-                opacity: tab.active ? 1 : 0.62
-                font { family: Config.opts.fontFamily; pixelSize: 12 }
-            }
             MouseArea {
                 id: area
                 anchors.fill: parent
@@ -146,43 +147,102 @@ Item {
                     if (!dragging && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) < 8) return
                     dragging = true
                     const p = mapToItem(list.contentItem, m.x, m.y)
-                    const size = strip.vertical ? tab.height : tab.width
-                    const to = Math.max(0, Math.min(list.count - 1, Math.floor((strip.vertical ? p.y : p.x) / size)))
+                    const over = list.indexAt(strip.vertical ? 5 : p.x, strip.vertical ? p.y : 5)
+                    const to = over >= 0 ? over : (strip.vertical ? p.y : p.x) < 0 ? 0 : list.count - 1
                     if (to !== tab.index) strip.win.moveTab(tab.index, to)
                 }
                 onClicked: m => {
                     if (m.button === Qt.MiddleButton) strip.win.closeTab(tab.index)
-                    else if (m.button === Qt.RightButton) { strip.win.selectTab(tab.index); strip.renaming = tab.index }
+                    else if (m.button === Qt.RightButton) { strip.win.selectTab(tab.index); const at = mapToItem(null, m.x, m.y); strip.win.tabMenu(at.x, at.y) }
                 }
                 onDoubleClicked: strip.renaming = tab.index
             }
-            Rectangle {
-                visible: tab.roomy && tab.hot && strip.renaming !== tab.index
-                anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                width: 18; height: 18; radius: 4
-                color: Qt.alpha(strip.ink, close.containsMouse ? 0.2 : 0)
-                Text { anchors.centerIn: parent; text: "✕"; color: strip.ink; font.pixelSize: 10 }
-                MouseArea { id: close; anchors.fill: parent; hoverEnabled: true; onClicked: strip.win.closeTab(tab.index) }
-            }
-            Loader {
-                active: strip.renaming === tab.index
-                anchors { left: badge.right; leftMargin: 6; right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                sourceComponent: TextInput {
-                    text: tab.page.title
-                    color: strip.ink
-                    selectionColor: Config.accent
-                    clip: true
-                    font { family: Config.opts.fontFamily; pixelSize: 12 }
-                    function done(keep) {
-                        if (strip.renaming < 0) return
-                        if (keep) tab.page.customTitle = text.trim() // empty: automatic again
-                        strip.renaming = -1
-                        strip.win.refocus()
+            Item { // An opening bar uncovers this. Nothing in it moves or gets shortened anew on the way.
+                width: strip.vertical ? strip.full : tab.width
+                height: tab.height
+                x: strip.edge === "right" ? tab.width - width : 0
+                Item {
+                    id: badge
+                    visible: tab.numbered || tab.busy || tab.sign !== ""
+                    width: visible ? number.width : 0; height: parent.height
+                    x: strip.edge === "right" ? parent.width - 23 - number.width / 2 : strip.vertical ? 23 - number.width / 2 : 12
+                    Rectangle { // the active number is a cursor
+                        id: number
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(digits.implicitWidth, digits.font.pixelSize * 0.6) + 8; height: strip.letters + 5
+                        color: tab.sign !== "" ? tab.tone : tab.active && !tab.busy ? tab.mark : "transparent"
                     }
-                    Component.onCompleted: { forceActiveFocus(); selectAll() }
-                    Keys.onReturnPressed: done(true)
-                    Keys.onEscapePressed: done(false)
-                    onActiveFocusChanged: if (!activeFocus) done(true)
+                    Letters {
+                        id: digits
+                        anchors.centerIn: number
+                        visible: !tab.busy
+                        text: tab.sign || tab.index + 1
+                        font.bold: tab.sign !== ""
+                        color: tab.sign ? strip.base : tab.page.failed && !tab.active ? "#ff6b6b" : tab.active ? (tab.mark.hslLightness > 0.45 ? Qt.rgba(0.06, 0.06, 0.06, 1) : Qt.rgba(0.96, 0.96, 0.96, 1)) : tab.mark
+                        opacity: tab.active || tab.sign || tab.page.attention || tab.page.tint || tab.page.failed ? 1 : 0.6
+                    }
+                    Letters { // a command is running
+                        id: spinner
+                        anchors { centerIn: number; verticalCenterOffset: 2 }
+                        visible: tab.busy
+                        property int step: 0
+                        text: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[step]
+                        color: tab.mark
+                        Timer { interval: 110; repeat: true; running: spinner.visible && strip.visible && strip.Window.active; onTriggered: spinner.step = (spinner.step + 1) % 10 }
+                    }
+                    Rectangle { // new output while you were elsewhere
+                        visible: Config.opts.tabActivity && tab.page.attention && !tab.active && !tab.told
+                        width: 4; height: 4
+                        color: tab.mark
+                        anchors { left: number.right; top: number.top; leftMargin: -3 }
+                    }
+                }
+                Letters {
+                    id: label
+                    visible: tab.roomy && strip.renaming !== tab.index
+                    anchors { left: strip.edge === "right" ? parent.left : badge.right; leftMargin: strip.edge === "right" ? 12 : badge.visible ? 7 : 0; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: tab.hot && tab.roomy ? 30 : 12; verticalCenter: parent.verticalCenter; verticalCenterOffset: second.visible ? -8 : 0 }
+                    text: tab.page.title + (tab.page.panes.length > 1 ? " (" + tab.page.panes.length + ")" : "") + (tab.page.broadcast ? "  ⇉" : "")
+                    elide: tab.told && tab.page.agent.task ? Text.ElideRight : Text.ElideMiddle // paths matter at both ends
+                    opacity: tab.active || tab.sign ? 1 : tab.hot ? 0.85 : 0.55
+                }
+                Letters { // there is room for more in an open rail
+                    id: second
+                    visible: strip.vertical && label.visible && tab.height > 40
+                    anchors { left: label.left; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 12; top: label.bottom; topMargin: 1 }
+                    text: tab.tip
+                    elide: Text.ElideRight
+                    font.pixelSize: 11
+                    opacity: 0.6
+                }
+                Rectangle {
+                    visible: tab.roomy && tab.hot && strip.renaming !== tab.index
+                    anchors { right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                    width: 16; height: strip.letters + 5
+                    color: close.containsMouse ? strip.ink : "transparent"
+                    Letters { anchors.centerIn: parent; text: "×"; color: close.containsMouse ? strip.base : strip.ink }
+                    MouseArea { id: close; anchors.fill: parent; hoverEnabled: true; onClicked: strip.win.closeTab(tab.index) }
+                }
+                Loader {
+                    active: strip.renaming === tab.index
+                    anchors { left: strip.edge === "right" ? parent.left : badge.right; leftMargin: strip.edge === "right" ? 12 : 6; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                    sourceComponent: TextInput {
+                        text: tab.page.title
+                        color: strip.ink
+                        selectionColor: Config.accent
+                        clip: true
+                        selectedTextColor: strip.base
+                        font { family: Config.opts.fontFamily; pixelSize: strip.letters }
+                        function done(keep) {
+                            if (strip.renaming < 0) return
+                            if (keep) tab.page.customTitle = text.trim() // empty: automatic again
+                            strip.renaming = -1
+                            strip.win.refocus()
+                        }
+                        Component.onCompleted: { forceActiveFocus(); selectAll() }
+                        Keys.onReturnPressed: done(true)
+                        Keys.onEscapePressed: done(false)
+                        onActiveFocusChanged: if (!activeFocus) done(true)
+                    }
                 }
             }
         }
@@ -191,16 +251,75 @@ Item {
     component IconButton: Rectangle {
         id: ib
         property string glyph
-        signal clicked()
-        width: 26; height: 26; radius: 6
-        color: Qt.alpha(strip.ink, ia.containsMouse ? 0.13 : 0)
-        Text { anchors.centerIn: parent; text: ib.glyph; color: strip.ink; opacity: 0.8; font.pixelSize: 16 }
-        MouseArea { id: ia; anchors.fill: parent; hoverEnabled: true; onClicked: ib.clicked() }
+        property string title
+        property string action
+        readonly property color own: ia.containsMouse ? strip.base : strip.ink
+        width: strip.wide ? strip.full - 20 : 26; height: 26
+        color: ia.containsMouse ? strip.ink : "transparent"
+        Text {
+            x: (strip.edge === "right" ? parent.width - 26 : 0) + (26 - width) / 2
+            anchors.verticalCenter: parent.verticalCenter
+            text: ib.glyph; color: ib.own; opacity: ia.containsMouse ? 1 : 0.6
+            font { family: "JetBrainsMono Nerd Font Mono"; pixelSize: 18 }
+        }
+        Letters { // an open bar has room for words
+            visible: strip.wide
+            x: strip.edge === "right" ? 8 : 34
+            anchors.verticalCenter: parent.verticalCenter
+            text: ib.title; color: ib.own; opacity: ia.containsMouse ? 1 : 0.6
+            font.pixelSize: Math.min(13, strip.letters)
+        }
+        MouseArea {
+            id: ia
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: strip.win.perform(ib.action)
+            onContainsMouseChanged: containsMouse ? strip.hint(ib) : strip.unhint(ib)
+        }
+        Component.onDestruction: if (strip.hinted === ib) strip.hinted = null
     }
-    IconButton {
-        glyph: "+"
-        x: strip.vertical ? 10 : parent.width - 34
-        y: strip.vertical ? parent.height - 36 : 4
-        onClicked: strip.win.newTab()
+    readonly property bool wide: vertical && width > rail + 2 // more than the rail is showing
+    property Item hinted: null
+    function hint(item) { unhinting.stop(); hinted = item }
+    function unhint(item) { if (hinted === item) unhinting.restart() } // the gap between two buttons is no reason to blink
+    Timer { id: unhinting; interval: 90; onTriggered: strip.hinted = null }
+    Item {
+        clip: strip.vertical
+        x: strip.vertical ? 0 : parent.width - tools.width - 8
+        y: strip.vertical ? parent.height - tools.height - 10 : 4
+        width: strip.vertical ? parent.width : tools.width
+        height: tools.height
+        Grid { // the way to everything else; in a small window only the first stays
+            id: tools
+            readonly property bool all: strip.vertical ? strip.height > 330 : strip.width > 440
+            columns: strip.vertical ? 1 : 6
+            spacing: 4
+            x: strip.edge === "right" ? parent.width - width - 10 : strip.vertical ? 10 : 0
+            IconButton { glyph: "\uea60"; title: "New tab"; action: "new_tab" }
+            IconButton { visible: tools.all; glyph: "\ueb56"; title: "Split right"; action: "split_right" }
+            IconButton { visible: tools.all; glyph: "\ueb57"; title: "Split down"; action: "split_down" }
+            IconButton { visible: tools.all; glyph: "\uea6d"; title: "Find"; action: "search" }
+            IconButton { visible: tools.all; glyph: "\ueb94"; title: "All commands"; action: "command_palette" }
+            IconButton { visible: tools.all; glyph: "\ueb51"; title: "Settings"; action: "settings" }
+        }
+    }
+    Rectangle { // what a button does, and its shortcut
+        id: hint
+        readonly property point at: strip.hinted ? strip.hinted.mapToItem(strip, 0, 0) : Qt.point(0, 0)
+        visible: strip.hinted !== null && hintText.text !== "" && !strip.wide && !(strip.open && strip.vertical)
+        width: Math.min(hintText.implicitWidth, 520) + 18; height: 26
+        z: 3
+        x: strip.edge === "left" ? strip.width + 6 : strip.edge === "right" ? -width - 6 : Math.min(at.x, strip.width - width - 6)
+        y: strip.edge === "top" ? strip.height + 4 : strip.edge === "bottom" ? -height - 4 : at.y
+        color: strip.base
+        border.color: strip.line
+        Letters {
+            id: hintText
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, 520)
+            elide: Text.ElideRight
+            readonly property string keys: strip.hinted && strip.hinted.action ? Config.shortcutFor(strip.hinted.action) : ""
+            text: !strip.hinted ? "" : strip.hinted.tip ? strip.hinted.tip : (strip.hinted.title ?? "") + (keys ? "   " + keys : "")
+        }
     }
 }

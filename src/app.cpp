@@ -1,8 +1,12 @@
-// itCRT - windows, shortcuts, remote control. GPL-3.0-or-later.
+// axeTerm - windows, shortcuts, remote control. GPL-3.0-or-later.
+#include "ai.h"
+#include "api.h"
 #include "app.h"
 #include "config.h"
 #include "platform.h"
 #include "terminalview.h"
+#include <QClipboard>
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
@@ -14,24 +18,41 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QLibraryInfo>
 #include <QLocalSocket>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+#include <cstdlib>
 
 App::App(QQmlEngine *engine, Config *config) : m_component(engine)
 {
-    qmlRegisterType<TerminalView>("ItCRT", 1, 0, "TerminalView");
-    qmlRegisterSingletonInstance("ItCRT", 1, 0, "Config", config);
-    qmlRegisterSingletonInstance("ItCRT", 1, 0, "App", this);
-    for (QDirIterator it(":/itcrt/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
+    qmlRegisterType<PixelRatio>("AxeTerm", 1, 0, "PixelRatio");
+    qmlRegisterType<TerminalView>("AxeTerm", 1, 0, "TerminalView");
+    qmlRegisterSingletonInstance("AxeTerm", 1, 0, "Config", config);
+    qmlRegisterSingletonInstance("AxeTerm", 1, 0, "App", this);
+    qmlRegisterSingletonInstance("AxeTerm", 1, 0, "Api", new Api(this));
+    TerminalView::installAccess();
+    qmlRegisterType<Ai>("AxeTerm", 1, 0, "Ai");
+    connect(Api::instance(), &Api::performIn, this, [this](QObject *pane, const QString &what) {
+        if (auto *w = front(); w && !pane) emit action(w, what); // the windows see to the others themselves
+    });
+    for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext();) QFontDatabase::addApplicationFont(it.next());
 
     qApp->installEventFilter(this);
     connect(&m_server, &QLocalServer::newConnection, this, [this] {
         while (QLocalSocket *s = m_server.nextPendingConnection()) {
             connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
-            auto read = [this, s] { while (s->canReadLine()) remote(QString::fromUtf8(s->readLine()).trimmed()); };
+            auto read = [this, s] { 
+                while (s->canReadLine()) {
+                    const QByteArray line = s->readLine();
+                    if (line.startsWith('{')) Api::instance()->socketLine(s, line);
+                    else remote(QString::fromUtf8(line).trimmed());
+                }
+            };
             connect(s, &QLocalSocket::readyRead, this, read);
             read();
         }
@@ -40,20 +61,29 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine)
 
 QString App::socketName()
 {
-    const QString over = qEnvironmentVariable("ITCRT_SOCKET");
+    const QString over = qEnvironmentVariable("AXETERM_SOCKET");
     if (!over.isEmpty()) return over;
     QString dir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     if (dir.isEmpty()) dir = QDir::tempPath();
-    return dir + "/itcrt.sock";
+    return dir + "/axeterm.sock";
 }
+
+static QString g_ownSocket;
+QString App::ownSocket() { return g_ownSocket.isEmpty() ? socketName() : g_ownSocket; }
 
 void App::listen()
 {
+    if (m_server.isListening()) return;
     m_server.setSocketOptions(QLocalServer::UserAccessOption); // it can type into shells
     if (m_server.listen(socketName())) return;
     QLocalSocket probe;
     probe.connectToServer(socketName());
-    if (probe.waitForConnected(200)) return; // another itCRT answers already
+    if (probe.waitForConnected(200)) { // another axeTerm answers already; our own panes still need us
+        g_ownSocket = socketName() + '-' + QString::number(QCoreApplication::applicationPid());
+        QLocalServer::removeServer(g_ownSocket);
+        m_server.listen(g_ownSocket);
+        return;
+    }
     QLocalServer::removeServer(socketName());
     m_server.listen(socketName());
 }
@@ -67,6 +97,7 @@ QQuickWindow *App::front() const
 void App::remote(const QString &line)
 {
     if (line == "toggle") {
+        if (m_windows.isEmpty()) { newWindow(); return; } // kept running without one
         const bool shown = std::any_of(m_windows.cbegin(), m_windows.cend(), [](const auto &w) { return w && w->isVisible(); });
         for (const auto &w : std::as_const(m_windows)) {
             if (!w) continue;
@@ -74,7 +105,12 @@ void App::remote(const QString &line)
             if (!shown) { w->raise(); w->requestActivate(); }
         }
     } else if (line.startsWith("action ")) {
-        if (auto *w = front()) emit action(w, line.mid(7));
+        const QString what = line.mid(7);
+        if (auto *w = front()) {
+            // Bound to a key of the desktop, asking has to work from anywhere.
+            if (what.startsWith("ai_") || what == "agents") { w->show(); w->raise(); w->requestActivate(); }
+            emit action(w, what);
+        }
     }
 }
 
@@ -84,10 +120,36 @@ bool App::eventFilter(QObject *o, QEvent *e)
     auto *w = qobject_cast<QQuickWindow *>(o);
     if (!w) return false;
     auto *k = static_cast<QKeyEvent *>(e);
-    const QString spec = Config::instance()->actionFor(k);
+    if (w == m_capture) {
+        static const QList<int> modifiers = {Qt::Key_Shift, Qt::Key_Control, Qt::Key_Alt, Qt::Key_AltGr, Qt::Key_Meta,
+                                             Qt::Key_Super_L, Qt::Key_Super_R, Qt::Key_CapsLock, Qt::Key_NumLock};
+        if (!modifiers.contains(k->key())) emit captured(w, k->key(), int(k->modifiers()));
+        return true;
+    }
+    static const QList<int> held = {Qt::Key_Shift, Qt::Key_Control, Qt::Key_Alt, Qt::Key_AltGr, Qt::Key_Meta,
+                                    Qt::Key_Super_L, Qt::Key_Super_R, Qt::Key_CapsLock, Qt::Key_NumLock};
+    auto *terminal = qobject_cast<TerminalView *>(w->activeFocusItem());
+    QString spec;
+    if (terminal && !held.contains(k->key())) {
+        const bool begun = !m_typed.isEmpty();
+        bool pending = false;
+        spec = Config::instance()->sequenceFor(m_typed, k, &pending);
+        if (pending || (begun && spec.isEmpty())) return true; // wait for the rest, or give up on it
+    }
+    if (spec.isEmpty()) spec = Config::instance()->actionFor(k);
     if (spec.isEmpty()) return false;
+    // "performable:copy" leaves the key to the program when there is nothing to copy.
+    if (spec.startsWith("performable:")) {
+        spec.remove(0, 12);
+        if (spec == "copy") {
+            if (!terminal || !terminal->hasSelection()) return false;
+            terminal->copy();
+            terminal->clearSelection(); // so that the next one reaches the program
+            return true;
+        }
+    }
     // While a text field has the keyboard, editing keys belong to it.
-    if (!qobject_cast<TerminalView *>(w->activeFocusItem())) {
+    if (!terminal) {
         static const QStringList editing = {"copy", "paste", "select_all", "paste_selection", "scroll_top", "scroll_bottom"};
         if (editing.contains(spec) || spec.startsWith("text:")) return false;
     }
@@ -97,7 +159,7 @@ bool App::eventFilter(QObject *o, QEvent *e)
 
 void App::newWindow(const QString &dir, const QString &command, const QVariant &state)
 {
-    if (m_component.status() == QQmlComponent::Null) m_component.loadUrl(QUrl("qrc:/itcrt/ui/TerminalWindow.qml"));
+    if (m_component.status() == QQmlComponent::Null) m_component.loadUrl(QUrl("qrc:/axeterm/ui/TerminalWindow.qml"));
     QVariantMap p{{"startDirectory", dir}, {"command", command}};
     if (state.isValid()) p["restoreState"] = state;
     auto *w = qobject_cast<QQuickWindow *>(m_component.createWithInitialProperties(p));
@@ -115,7 +177,7 @@ void App::windowClosed(QQuickWindow *w)
     if (m_windows.size() <= 1) saveSession();
     m_windows.removeIf([&](const auto &p) { return !p || p == w; });
     w->deleteLater();
-    if (m_windows.isEmpty()) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+    if (m_windows.isEmpty() && !Config::instance()->value("keep-running").toBool()) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
 }
 
 void App::quitAll()
@@ -125,28 +187,147 @@ void App::quitAll()
     const auto all = m_windows;
     for (const auto &w : all)
         if (w) w->close();
+    if (m_windows.isEmpty()) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
     m_saved = !m_windows.isEmpty() ? false : m_saved;
 }
 
 QString App::sessionFile()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/itcrt/session.json";
+    return QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + "/axeterm/session.json";
 }
 
 void App::saveSession()
 {
     if (m_saved || !Config::instance()->value("restore-session").toBool()) return;
+    const QJsonArray windows = windowStates();
+    QDir().mkpath(QFileInfo(sessionFile()).absolutePath());
+    QSaveFile f(sessionFile());
+    if (!f.open(QIODevice::WriteOnly)) return;
+    f.write(QJsonDocument(QJsonObject{{"version", 1}, {"windows", windows}}).toJson());
+    f.commit();
+}
+
+QJsonArray App::windowStates() const
+{
     QJsonArray windows;
     for (const auto &w : std::as_const(m_windows)) {
         QVariant state;
         if (w && QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state)))
             windows.append(QJsonValue::fromVariant(state.canConvert<QJSValue>() ? state.value<QJSValue>().toVariant() : state));
     }
-    QDir().mkpath(QFileInfo(sessionFile()).absolutePath());
-    QSaveFile f(sessionFile());
+    return windows;
+}
+
+static QString safeName(QString name)
+{
+    static const QRegularExpression odd("[^\\w .-]");
+    name = name.trimmed().replace(odd, "-");
+    while (name.startsWith('.')) name.remove(0, 1);
+    return name.left(80);
+}
+
+QString App::stateDir() { return QFileInfo(sessionFile()).absolutePath() + "/arrangements"; }
+
+void App::saveArrangement(const QString &name)
+{
+    const QString file = safeName(name);
+    if (file.isEmpty()) return;
+    QDir().mkpath(stateDir());
+    QSaveFile f(stateDir() + '/' + file + ".json");
     if (!f.open(QIODevice::WriteOnly)) return;
-    f.write(QJsonDocument(QJsonObject{{"version", 1}, {"windows", windows}}).toJson());
+    f.write(QJsonDocument(QJsonObject{{"version", 1}, {"windows", windowStates()}}).toJson());
     f.commit();
+}
+
+bool App::restoreArrangement(const QString &name)
+{
+    QFile f(stateDir() + '/' + safeName(name) + ".json");
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QJsonArray windows = QJsonDocument::fromJson(f.readAll()).object().value("windows").toArray();
+    for (const QJsonValue &w : windows) newWindow({}, {}, w.toVariant());
+    return !windows.isEmpty();
+}
+
+QStringList App::arrangements() const
+{
+    QStringList l;
+    for (const QFileInfo &i : QDir(stateDir()).entryInfoList({"*.json"}, QDir::Files, QDir::Name)) l << i.completeBaseName();
+    return l;
+}
+
+QString App::compileShader(const QString &wanted)
+{
+    m_shaderError.clear();
+    QString path = wanted.trimmed();
+    if (path.startsWith("~/")) path.replace(0, 1, QDir::homePath());
+    path = QDir(QFileInfo(Config::instance()->path()).absolutePath()).absoluteFilePath(path);
+    QFile in(path);
+    if (!in.open(QIODevice::ReadOnly)) { m_shaderError = tr("could not read %1").arg(path); return {}; }
+    // The names Shadertoy and Ghostty give their shaders.
+    const QByteArray source = R"(#version 440
+layout(location = 0) in vec2 qt_TexCoord0;
+layout(location = 0) out vec4 axeterm_color;
+layout(std140, binding = 0) uniform buf {
+    mat4 qt_Matrix;
+    float qt_Opacity;
+    float iTime;
+    float iTimeDelta;
+    float iFrameRate;
+    int iFrame;
+    float iTimeCursorChange;
+    int iFocus;
+    vec3 iResolution;
+    vec4 iMouse;
+    vec4 iDate;
+    vec4 iCurrentCursor;
+    vec4 iPreviousCursor;
+    vec4 iCurrentCursorColor;
+    vec4 iPreviousCursorColor;
+    vec3 iBackgroundColor;
+    vec3 iForegroundColor;
+    vec3 iCursorColor;
+    int iCursorVisible;
+    int iCurrentCursorStyle;
+    int iPreviousCursorStyle;
+    float iTimeFocus;
+};
+layout(binding = 1) uniform sampler2D iChannel0;
+#define texture2D texture
+#define iSampleRate 44100.0
+#define CURSORSTYLE_BLOCK 0
+#define CURSORSTYLE_BLOCK_HOLLOW 1
+#define CURSORSTYLE_BAR 2
+#define CURSORSTYLE_UNDERLINE 3
+#define CURSORSTYLE_LOCK 4
+#line 1
+)" + in.readAll() + R"(
+void main() {
+    vec4 c = vec4(0.0);
+    mainImage(c, qt_TexCoord0 * iResolution.xy);
+    axeterm_color = c * qt_Opacity;
+}
+)";
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/axeterm/shaders";
+    const QString base = dir + '/' + QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex().left(24);
+    if (QFile::exists(base + ".qsb")) return base + ".qsb";
+    QString qsb = QStandardPaths::findExecutable("qsb", {QLibraryInfo::path(QLibraryInfo::BinariesPath), QLibraryInfo::path(QLibraryInfo::LibraryExecutablesPath)});
+    if (qsb.isEmpty()) qsb = QStandardPaths::findExecutable("qsb");
+    if (qsb.isEmpty()) { m_shaderError = tr("custom-shader needs Qt's \"qsb\" tool (package qt6-shadertools)"); return {}; }
+    QDir().mkpath(dir);
+    QFile frag(base + ".frag");
+    if (!frag.open(QIODevice::WriteOnly)) { m_shaderError = tr("could not write to %1").arg(dir); return {}; }
+    frag.write(source);
+    frag.close();
+    QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    p.start(qsb, {"--glsl", "300 es,330", "--hlsl", "50", "--msl", "12", "-o", base + ".tmp", base + ".frag"});
+    if (!p.waitForFinished(10000) || p.exitCode() != 0 || !QFile::exists(base + ".tmp")) {
+        const QStringList said = QString::fromUtf8(p.readAll()).split('\n').filter("ERROR");
+        m_shaderError = QFileInfo(path).fileName() + ": " + (said.isEmpty() ? tr("does not compile") : said.first().trimmed().left(200));
+        return {};
+    }
+    QFile::rename(base + ".tmp", base + ".qsb");
+    return base + ".qsb";
 }
 
 void App::restoreOrOpen(const QString &dir, const QString &command)
@@ -157,17 +338,85 @@ void App::restoreOrOpen(const QString &dir, const QString &command)
             for (const QJsonValue &w : QJsonDocument::fromJson(f.readAll()).object().value("windows").toArray())
                 newWindow({}, {}, w.toVariant());
     }
-    if (m_windows.isEmpty()) newWindow(dir, command);
+    if (m_windows.isEmpty()) newWindow(dir, command.isEmpty() ? Config::instance()->value("initial-command").toString() : command);
 }
 
 void App::openConfig() { QDesktopServices::openUrl(QUrl::fromLocalFile(Config::instance()->path())); }
+void App::openFolder(const QString &path) { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); }
+void App::copyText(const QString &text) { QGuiApplication::clipboard()->setText(text); }
+
+void App::playBell(const QString &sound)
+{
+    if (sound.isEmpty() || (m_lastBell.isValid() && m_lastBell.elapsed() < 250)) return;
+    m_lastBell.start();
+    QString file = sound;
+    if (file.startsWith("~/")) file.replace(0, 1, QDir::homePath());
+#ifdef Q_OS_MACOS
+    QProcess::startDetached("/usr/bin/afplay", {sound == "system" ? QStringLiteral("/System/Library/Sounds/Tink.aiff") : file});
+#else
+    if (sound == "system") {
+        const QString exe = QStandardPaths::findExecutable("canberra-gtk-play");
+        if (!exe.isEmpty()) { QProcess::startDetached(exe, {"-i", "bell"}); return; }
+        file = "/usr/share/sounds/freedesktop/stereo/bell.oga";
+    }
+    for (const char *player : {"pw-play", "paplay"})
+        if (const QString exe = QStandardPaths::findExecutable(player); !exe.isEmpty()) { QProcess::startDetached(exe, {file}); return; }
+#endif
+}
+
+QString App::gitBranch(const QString &dir) const
+{
+    if (dir.isEmpty()) return {};
+    for (QDir d(dir);;) {
+        QString git = d.filePath(".git");
+        if (QFileInfo(git).isFile()) { // a worktree or submodule points elsewhere
+            QFile f(git);
+            if (!f.open(QIODevice::ReadOnly)) return {};
+            git = QDir(d.path()).absoluteFilePath(QString::fromUtf8(f.read(4096)).trimmed().section("gitdir: ", 1));
+        }
+        if (QFile head(git + "/HEAD"); head.open(QIODevice::ReadOnly)) {
+            const QString ref = QString::fromUtf8(head.read(4096)).trimmed();
+            return ref.startsWith("ref: refs/heads/") ? ref.mid(16) : ref.left(7);
+        }
+        if (!d.cdUp()) return {};
+    }
+}
+
+QVariantMap App::system() const
+{
+    QVariantMap m;
+    if (double load[1]; getloadavg(load, 1) == 1) m["load"] = load[0];
+#ifdef Q_OS_LINUX
+    if (QFile f("/proc/meminfo"); f.open(QIODevice::ReadOnly)) {
+        double total = 0, free = 0;
+        for (const QByteArray &line : f.readAll().split('\n')) {
+            if (line.startsWith("MemTotal:")) total = line.simplified().split(' ').value(1).toDouble();
+            else if (line.startsWith("MemAvailable:")) free = line.simplified().split(' ').value(1).toDouble();
+        }
+        if (total > 0) m["memory"] = 100 * (total - free) / total;
+    }
+    for (const QString &b : QDir("/sys/class/power_supply").entryList({"BAT*"})) {
+        const QString at = "/sys/class/power_supply/" + b;
+        QFile c(at + "/capacity"), s(at + "/status");
+        if (!c.open(QIODevice::ReadOnly)) continue;
+        m["battery"] = c.readAll().trimmed().toInt();
+        m["charging"] = s.open(QIODevice::ReadOnly) && s.readAll().trimmed() == "Charging";
+        break;
+    }
+#endif
+    return m;
+}
+
+QString App::hostName() const { return QSysInfo::machineHostName().section('.', 0, 0); }
+QString App::homePath() const { return QDir::homePath(); }
+QString App::userName() const { return qEnvironmentVariable("USER"); }
 void App::notify(const QString &t, const QString &b) { Platform::notify(t, b); }
 
 void App::screenshot(QQuickWindow *w, const QString &path)
 {
     QString out = path;
     if (out.isEmpty())
-        out = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/itCRT-"
+        out = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/axeTerm-"
             + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".png";
     w->grabWindow().save(out);
 }

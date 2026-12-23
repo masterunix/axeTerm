@@ -1,6 +1,8 @@
-// itCRT - a terminal with its trimmings. GPL-3.0-or-later.
+// axeTerm - a terminal with its trimmings. GPL-3.0-or-later.
 import QtQuick
-import ItCRT
+import QtQuick.Effects
+import QtQuick.Window
+import AxeTerm
 
 FocusScope {
     id: pane
@@ -11,20 +13,71 @@ FocusScope {
     property bool alone: true
     property bool broadcasting: false
     property bool opaque: false
+    property bool soft: false
+    property real res: 1
+    property real ratio: 1
     signal activated()
+    property bool alertWhenDone: false
+    readonly property bool lit: Config.opts.backgroundImage !== ""
+
+    // {title} {folder} {path} {process} {host} {user} {size}
+    readonly property var rules: { Config.opts.look; pane.revision; return Config.rulesFor(term.cwd, term.process, term.title) }
+    property int revision: 0
+    Connections { target: Config; function onChanged() { ++pane.revision } }
+    readonly property string badgeText: term.givenBadge || (rules.badge ?? Config.opts.badge)
+    function fill(text) {
+        const v = { title: term.title, folder: term.folder, path: term.cwd, process: term.process,
+                    host: App.hostName(), user: App.userName(), size: term.gridSize.width + "×" + term.gridSize.height,
+                    agent: term.agent.state ?? "", task: term.agent.task ?? "" }
+        return text.replace(/\{(\w+)\}/g, (all, k) => k in v ? v[k] : all)
+    }
+
+    Loader { // a picture behind the text
+        anchors.fill: parent
+        active: pane.lit
+        sourceComponent: Rectangle {
+            color: Qt.alpha(Config.background, pane.opaque ? 1 : Config.opts.backgroundOpacity)
+            clip: true
+            Image {
+                id: picture
+                readonly property string fit: Config.opts.backgroundImageFit
+                readonly property string path: Config.opts.backgroundImage
+                anchors.fill: parent
+                asynchronous: true
+                source: path === "" ? "" : "file://" + (path.startsWith("~/") ? App.homePath() + path.slice(1) : path).split("/").map(encodeURIComponent).join("/")
+                fillMode: fit === "cover" ? Image.PreserveAspectCrop : fit === "contain" ? Image.PreserveAspectFit
+                    : fit === "tile" ? Image.Tile : fit === "center" ? Image.Pad : Image.Stretch
+                opacity: Config.opts.backgroundImageOpacity
+                // On a single-color screen the picture has that color too.
+                layer.enabled: Config.tinted && Config.opts.phosphor > 0
+                layer.effect: MultiEffect { colorization: Config.opts.phosphor; colorizationColor: Config.foreground }
+            }
+        }
+    }
+    HoverHandler {
+        enabled: Config.opts.focusFollowsMouse
+        onHoveredChanged: if (hovered && pane.Window.active && !pane.current && pane.Window.activeFocusItem instanceof TerminalView) pane.forceActiveFocus()
+    }
 
     TerminalView {
         id: term
         focus: true
+        Accessible.role: Accessible.Terminal
+        Accessible.name: title
         opaque: pane.opaque
+        bare: pane.lit
+        soft: pane.soft
+        displayScale: pane.ratio
         // A pixel font is drawn at its real size, multiplied without smoothing
         // and then fitted, which is how cool-retro-term gets its texture.
+        // The original draws text at 100 % whatever the display says.
         readonly property bool pixel: Config.opts.fontPixels > 0
+        readonly property bool enlarged: pixel || (pane.soft && pane.res !== 1)
         readonly property real zx: pixelZoom * (pixel ? Config.opts.fontWidth : 1)
-        width: pixel ? Math.max(1, Math.floor(pane.width / zx)) : pane.width
-        height: pixel ? Math.max(1, Math.floor(pane.height / pixelZoom)) : pane.height
+        width: enlarged ? Math.max(1, Math.floor(pane.width / zx)) : pane.width
+        height: enlarged ? Math.max(1, Math.floor(pane.height / pixelZoom)) : pane.height
         transform: Scale { xScale: term.width > 0 ? pane.width / term.width : 1; yScale: term.height > 0 ? pane.height / term.height : 1 }
-        layer.enabled: pixel
+        layer.enabled: enlarged
         layer.smooth: true
         layer.textureSize: Qt.size(term.width * Math.floor(term.pixelZoom), term.height * Math.floor(term.pixelZoom))
         onActiveFocusChanged: if (activeFocus) pane.activated()
@@ -33,9 +86,35 @@ FocusScope {
 
     Rectangle { // everything but the focused split steps back
         anchors.fill: parent
-        color: Config.background
+        readonly property color own: { Config.opts.unfocusedSplitFill; return Config.colorOption("unfocused-split-fill") }
+        color: own.valid ? own : Config.background
         opacity: pane.alone || pane.current || pane.broadcasting ? 0 : 1 - Config.opts.unfocusedSplitOpacity
         Behavior on opacity { NumberAnimation { duration: 120 } }
+    }
+    Rectangle { // a rule colors the whole pane, so that production looks like production
+        anchors.fill: parent
+        visible: pane.rules.tint !== undefined
+        color: pane.rules.tint ?? "transparent"
+        opacity: 0.09
+    }
+    Rectangle { // which split has the keyboard
+        visible: Config.opts.activePaneBorder && !pane.alone && pane.current
+        anchors.fill: parent
+        color: "transparent"
+        border { width: 1; color: Config.accent }
+    }
+    Text { // iTerm2's badge
+        visible: text !== ""
+        anchors { top: parent.top; right: parent.right; topMargin: 14; rightMargin: 24 }
+        width: Math.min(implicitWidth, parent.width * 0.6)
+        horizontalAlignment: Text.AlignRight
+        elide: Text.ElideRight
+        text: pane.badgeText === "" ? "" : pane.fill(pane.badgeText)
+        textFormat: Text.PlainText
+        readonly property color own: { Config.opts.badgeColor; return Config.colorOption("badge-color") }
+        color: own.valid ? own : Config.foreground
+        opacity: Config.opts.badgeOpacity
+        font { family: Config.opts.fontFamily; pixelSize: Math.max(12, pane.height * Config.opts.badgeSize); bold: true }
     }
     Rectangle {
         id: bellLight
@@ -68,8 +147,8 @@ FocusScope {
         readonly property bool scrolled: term.scrollPosition + term.scrollSize < 0.9999
         width: 12
         anchors { top: parent.top; bottom: parent.bottom; right: parent.right; margins: 2 }
-        visible: term.scrollSize < 1
-        opacity: scrolled || area.containsMouse || area.pressed ? 1 : 0
+        visible: term.scrollSize < 1 && Config.opts.scrollbar !== "never"
+        opacity: Config.opts.scrollbar === "always" || scrolled || area.containsMouse || area.pressed ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 150 } }
         Rectangle {
             id: thumb
@@ -113,8 +192,40 @@ FocusScope {
         }
     }
 
+    Rectangle { // columns × rows while the size changes
+        id: sizeNote
+        property size seen: Qt.size(0, 0)
+        property bool settled: false // the first size is not news
+        anchors.centerIn: parent
+        visible: false
+        width: sizeText.implicitWidth + 24; height: sizeText.implicitHeight + 12
+        color: Config.background
+        border { width: 1; color: Config.foreground }
+        Text { id: sizeText; anchors.centerIn: parent; text: term.gridSize.width + " × " + term.gridSize.height; color: Config.foreground; font { family: Config.opts.fontFamily; pixelSize: 14 } }
+        Timer { id: sizeTimer; interval: 750; onTriggered: sizeNote.visible = false }
+        Timer { interval: 800; running: true; onTriggered: sizeNote.settled = true }
+        Connections {
+            target: term
+            function onGridChanged() {
+                const s = term.gridSize, how = Config.opts.resizeOverlay
+                if (s === sizeNote.seen) return
+                sizeNote.seen = s
+                if (how === "never" || (how === "after-first" && !sizeNote.settled) || !pane.visible) return
+                sizeNote.visible = true
+                sizeTimer.restart()
+            }
+        }
+    }
+    Text { // what is unusual about this pane
+        visible: text !== ""
+        anchors { right: parent.right; bottom: parent.bottom; margins: 8 }
+        text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
+        color: Config.accent
+        font { family: Config.opts.fontFamily; pixelSize: 12 }
+    }
+
     Rectangle { // where a link leads, before you follow it
-        visible: term.hoveredLink !== ""
+        visible: term.hoveredLink !== "" && Config.opts.linkPreviews
         anchors { left: parent.left; bottom: parent.bottom; margins: 6 }
         width: Math.min(parent.width - 12, linkText.implicitWidth + 16)
         height: linkText.implicitHeight + 8

@@ -1,8 +1,13 @@
-// itCRT - configuration file, themes and key bindings. GPL-3.0-or-later.
+// axeTerm - configuration file, themes and key bindings. GPL-3.0-or-later.
 #include "config.h"
 #include <QCoreApplication>
 #include <QFontMetrics>
 #include <QGuiApplication>
+#include <QStyleHints>
+#include <QProcess>
+#include <QFontMetricsF>
+#include <QGuiApplication>
+#include <algorithm>
 #include <cmath>
 #include <QDir>
 #include <QFile>
@@ -43,24 +48,133 @@ const QList<Def> &defs()
         {"font-width", 1.0},
         {"font-pixels", 0},  // pixel fonts: their real height, enlarged to font-size
         {"bold-is-bright", false},
+        {"font-family-bold", QString()},  // empty: made from font-family
+        {"font-family-italic", QString()},
+        {"font-family-bold-italic", QString()},
+        {"font-feature", QString()},      // ss01, cv02, -calt
+        {"font-thicken", false},
+        {"underline-offset", 0.0},
+        {"underline-thickness", 0},       // 0: by size
+        {"minimum-contrast", 1.0},        // WCAG ratio, 1 to 21
+        {"faint-opacity", 0.5},
+        {"bold-color", QString()},
+        {"accent-color", QString()},
+        {"link-color", QString()},
+        {"underline-color", QString()},
+        {"badge-color", QString()},
+        {"cursor-guide-color", QString()},
+        {"search-foreground", QString()},
+        {"search-selected-foreground", QString()},
+        {"tab-bar-background", QString()},
+        {"tab-bar-foreground", QString()},
+        {"status-bar-background", QString()},
+        {"status-bar-foreground", QString()},
+        {"palette-generate", false},      // colors 16 to 255 out of the first sixteen
+        {"palette-harmonious", false},
+        {"search-background", QString()},
+        {"search-selected-background", QString()},
+        {"background-image", QString()},
+        {"background-image-opacity", 0.35},
+        {"background-image-fit", QStringLiteral("cover")},
         {"theme", QStringLiteral("auto")}  /* auto: the look's own colors */,
         {"background-opacity", 1.0},
         {"window-padding", 14.0},
+        {"window-padding-x", -1.0},       // -1: window-padding
+        {"window-padding-y", -1.0},
+        {"window-padding-balance", false},
+        {"custom-shader", QString()},     // Shadertoy-style files, separated by commas
+        {"custom-shader-animation", true},
+        {"undo-timeout", 5},              // seconds a closed tab lives on
+        {"keep-running", false},          // without a window, for --toggle
+        {"notify-focused", false},
+        {"text-blink", true},
+        {"smart-cursor-color", false},
+        {"font-style", QString()},        // Medium, Light...
+        {"font-variation", QString()},    // wght=450
+        {"strikethrough-offset", 0.0},
+        {"split-preserve-zoom", false},
+        {"inherit-font-size", true},
+        {"click-repeat-interval", 0},     // ms; 0: the system's
+        {"mouse-shift-capture", false},
+        {"title-report", false},
+        {"idle-text", QString()},
+        {"idle-after", 60},
         {"window-width", 1040},
         {"window-height", 660},
         {"window-decoration", true},
-        {"tab-bar", QStringLiteral("auto")},      // auto | always | never
+        {"tab-bar", QStringLiteral("always")},    // always | auto (hides a single tab) | never
         {"tab-position", QStringLiteral("top")},  // top | bottom | left | right
         {"tab-expand", QStringLiteral("hover")},  // vertical tabs: hover | always | never
         {"tab-width", 220},
+        {"tab-title", QStringLiteral("title")},         // title | folder | process
+        {"tab-numbers", true},
+        {"tab-activity", true},                         // spinner and new-output dot
+        {"tab-new-position", QStringLiteral("end")},    // end | current
+        {"tab-close-focus", QStringLiteral("right")},   // right | left
+        {"tab-inherit-directory", true},
+        {"split-inherit-directory", true},
+        {"window-inherit-directory", true},
+        {"window-title", QString()},                    // {title} {folder} {process} {host} {user}
+        {"window-state", QStringLiteral("normal")},     // normal | maximized | fullscreen
+        {"resize-overlay", QStringLiteral("after-first")},
+        {"focus-follows-mouse", false},
+        {"split-divider-color", QString()},
+        {"split-divider-width", 1},
+        {"active-pane-border", false},
+        {"unfocused-split-fill", QString()},
+        {"scrollbar", QStringLiteral("auto")},          // auto | always | never
+        {"badge", QString()},
+        {"badge-opacity", 0.22},
+        {"badge-size", 0.12},
+        {"status-bar", false},
+        {"status-bar-items", QStringLiteral("folder git agent process plugins load memory clock")},
+        {"command-times", false},
         {"cursor-style", QStringLiteral("block")},
         {"cursor-blink", true},
+        {"cursor-blink-interval", 530},
+        {"cursor-opacity", 1.0},
+        {"cursor-thickness", 0},          // 0: by display scale
+        {"cursor-guide", false},
+        {"cursor-hide-unfocused", false},
+        {"cursor-click-to-move", true},
         {"scrollback-lines", 100000},
         {"scroll-multiplier", 3.0},
         {"command", QString()},
         {"working-directory", QString()},
+        {"initial-command", QString()},   // for the first tab only
+        {"initial-text", QString()},      // typed into every new shell
+        {"ai-command", QString()},        // claude, codex, or a command that takes the question on its standard input
+        {"ai-redact", true},
+        {"ai-agents", QStringLiteral("claude codex gemini aider opencode goose amp cursor-agent copilot crush")},
+        {"ai-tab-titles", true},
+        {"ai-status", true},
+        {"ai-notify", true},
+        {"api", false},                   // scripts may read and control panes
+        {"term", QStringLiteral("xterm-256color")},  // known to every host you may ssh into
+        {"wait-after-command", false},
+        {"enquiry-response", QString()},
+        {"log-directory", QString()},
+        {"open-with", QString()},         // code -g {file}:{line}
+        {"image-storage-limit", 256},     // MB
         {"shell-integration", true},
         {"copy-on-select", false},
+        {"copy-trim", true},
+        {"selection-clear-on-typing", true},
+        {"selection-clear-on-copy", false},
+        {"selection-word-chars", QString()},  // where double-click stops; empty: the usual
+        {"right-click", QStringLiteral("menu")},
+        {"middle-click", QStringLiteral("selection")},
+        {"mouse-reporting", true},
+        {"mouse-hide-while-typing", true},
+        {"wheel-zoom", true},
+        {"scroll-on-keystroke", true},
+        {"scroll-on-output", false},
+        {"link-url", true},
+        {"link-previews", true},
+        {"clipboard-read", false},
+        {"desktop-notifications", true},
+        {"bell-sound", QString()},        // system, or a sound file
+        {"bell-attention", true},
         {"paste-protection", true},
         {"clipboard-write", true},
         {"option-as-alt", true},
@@ -96,18 +210,42 @@ const QList<Def> &defs()
         {"glow-line-size", 120.0},
         {"scanline-size", 3.0},
         {"scanlines-over-text", false},
+        {"soft-text", false},  // draw text at 100 % and let the display scale enlarge it
+        {"text-blur", 0.0},
         {"scanline-style", QStringLiteral("lines")},  // lines | pixels | subpixels
     };
     return d;
 }
 
+// What the options that are one of a few words may say.
+const QHash<QString, QStringList> &choices()
+{
+    static const QHash<QString, QStringList> c = {
+        {"tab-bar", {"always", "auto", "never"}}, {"tab-position", {"top", "bottom", "left", "right"}},
+        {"tab-expand", {"hover", "always", "never"}}, {"tab-title", {"title", "folder", "process"}},
+        {"tab-new-position", {"end", "current"}}, {"tab-close-focus", {"right", "left"}},
+        {"cursor-style", {"block", "bar", "underline"}}, {"scanline-style", {"lines", "pixels", "subpixels"}},
+        {"window-state", {"normal", "maximized", "fullscreen"}}, {"resize-overlay", {"always", "after-first", "never"}},
+        {"scrollbar", {"auto", "always", "never"}}, {"background-image-fit", {"cover", "contain", "stretch", "tile", "center"}},
+        {"right-click", {"menu", "paste", "copy", "copy-or-paste", "ignore"}},
+        {"middle-click", {"selection", "clipboard", "ignore"}}};
+    return c;
+}
+
+// Colors with a line of their own. They are shown as they are: a look colors
+// what programs draw, not what somebody picked by hand.
+const QStringList kThemeKeys = {"palette", "background", "foreground", "cursor-color", "cursor-text", "selection-background", "selection-foreground"};
+const QStringList kColorKeys = {"accent-color", "link-color", "underline-color", "badge-color", "cursor-guide-color", "search-foreground", "search-selected-foreground", "tab-bar-background", "tab-bar-foreground", "status-bar-background", "status-bar-foreground",
+    "bold-color", "search-background", "search-selected-background", "split-divider-color", "unfocused-split-fill"};
+
 // Everything that makes a look; the rest of the options are left alone by one.
 const QStringList &lookKeys()
 {
     static const QStringList k = {"theme", "phosphor", "text-color", "screen-color", "contrast", "saturation", "brightness",
-        "bloom", "glow-radius", "persistence", "scanlines", "scanline-size", "scanlines-over-text", "scanline-style", "noise", "glow-line", "glow-line-speed",
+        "bloom", "glow-radius", "persistence", "scanlines", "scanline-size", "scanlines-over-text", "scanline-style", "soft-text", "text-blur", "bold-is-bright", "noise", "glow-line", "glow-line-speed",
         "glow-line-size", "flicker", "jitter", "horizontal-sync", "rgb-shift", "ambient", "vignette"};
-    return k;
+    static const QStringList all = k + kColorKeys + QStringList{"palette-generate", "palette-harmonious"};
+    return all;
 }
 
 // cool-retro-term's own profiles, value for value, minus curvature and bezel.
@@ -115,15 +253,15 @@ QList<Look> builtinLooks()
 {
     using S = QString;
     return {
-        {"ibm-3278", "IBM 3278 Reborn", {{"text-color", S("#3cff7a")}, {"screen-color", S("#000000")}, {"phosphor", 1.0}, {"bloom", 0.2}, {"brightness", 0.5}, {"persistence", 0.5}, {"contrast", 0.8}, {"ambient", 0.2}}},
-        {"neon-cyan", "Neon Cyan", {{"text-color", S("#52f7ff")}, {"screen-color", S("#001018")}, {"bloom", 0.6}, {"brightness", 0.6}, {"persistence", 0.1}, {"contrast", 0.9}, {"saturation", 0.6}, {"ambient", 0.1}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.1}}},
-        {"ghost", "Ghost Terminal", {{"text-color", S("#a6b3c0")}, {"screen-color", S("#0b1014")}, {"phosphor", 1.0}, {"bloom", 0.3}, {"brightness", 0.6}, {"persistence", 0.2}, {"contrast", 0.5}, {"ambient", 0.3}, {"glow-line", 0.1}, {"noise", 0.1}}},
-        {"plasma", "Plasma", {{"text-color", S("#ff9bd6")}, {"screen-color", S("#070014")}, {"bloom", 0.7}, {"brightness", 0.6}, {"persistence", 0.1}, {"contrast", 0.8}, {"saturation", 0.8}, {"ambient", 0.1}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.1}, {"rgb-shift", 0.1}}},
-        {"boring", "Boring", {{"text-color", S("#ffffff")}, {"screen-color", S("#000000")}, {"bloom", 0.5}, {"brightness", 0.5}, {"persistence", 0.05}, {"contrast", 0.8}, {"ambient", 0.1}, {"glow-line", 0.1}}},
-        {"e-ink", "E-Ink", {{"text-color", S("#101010")}, {"screen-color", S("#f2f2ec")}, {"phosphor", 1.0}, {"brightness", 1.0}, {"persistence", 0.6}, {"contrast", 0.5}, {"ambient", 0.6}}},
-        {"amber", "Default Amber", {{"text-color", S("#ff8100")}, {"screen-color", S("#000000")}, {"phosphor", 0.8}, {"bloom", 0.6}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"saturation", 0.2}, {"ambient", 0.3}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
-        {"green", "Monochrome Green", {{"text-color", S("#0ccc68")}, {"screen-color", S("#000000")}, {"phosphor", 1.0}, {"bloom", 0.5}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"ambient", 0.3}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
-        {"deep-blue", "Deep Blue", {{"text-color", S("#7fb4ff")}, {"screen-color", S("#000000")}, {"bloom", 0.6}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"saturation", 0.2}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
+        {"ibm-3278", "IBM 3278 Reborn", {{"text-color", S("#3cff7a")}, {"screen-color", S("#000000")}, {"soft-text", true}, {"bold-is-bright", true}, {"phosphor", 1.0}, {"bloom", 0.2}, {"brightness", 0.5}, {"persistence", 0.5}, {"contrast", 0.8}, {"ambient", 0.2}}},
+        {"neon-cyan", "Neon Cyan", {{"text-color", S("#52f7ff")}, {"screen-color", S("#001018")}, {"soft-text", true}, {"bold-is-bright", true}, {"bloom", 0.6}, {"brightness", 0.6}, {"persistence", 0.1}, {"contrast", 0.9}, {"saturation", 0.6}, {"ambient", 0.1}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.1}}},
+        {"ghost", "Ghost Terminal", {{"text-color", S("#a6b3c0")}, {"screen-color", S("#0b1014")}, {"soft-text", true}, {"bold-is-bright", true}, {"phosphor", 1.0}, {"bloom", 0.3}, {"brightness", 0.6}, {"persistence", 0.2}, {"contrast", 0.5}, {"ambient", 0.3}, {"glow-line", 0.1}, {"noise", 0.1}}},
+        {"plasma", "Plasma", {{"text-color", S("#ff9bd6")}, {"screen-color", S("#070014")}, {"soft-text", true}, {"bold-is-bright", true}, {"bloom", 0.7}, {"brightness", 0.6}, {"persistence", 0.1}, {"contrast", 0.8}, {"saturation", 0.8}, {"ambient", 0.1}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.1}, {"rgb-shift", 0.1}}},
+        {"boring", "Boring", {{"text-color", S("#ffffff")}, {"screen-color", S("#000000")}, {"soft-text", true}, {"bold-is-bright", true}, {"bloom", 0.5}, {"brightness", 0.5}, {"persistence", 0.05}, {"contrast", 0.8}, {"ambient", 0.1}, {"glow-line", 0.1}}},
+        {"e-ink", "E-Ink", {{"text-color", S("#101010")}, {"screen-color", S("#f2f2ec")}, {"soft-text", true}, {"bold-is-bright", true}, {"phosphor", 1.0}, {"brightness", 1.0}, {"persistence", 0.6}, {"contrast", 0.5}, {"ambient", 0.6}}},
+        {"amber", "Default Amber", {{"text-color", S("#ff8100")}, {"screen-color", S("#000000")}, {"soft-text", true}, {"bold-is-bright", true}, {"phosphor", 0.8}, {"bloom", 0.6}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"saturation", 0.2}, {"ambient", 0.3}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
+        {"green", "Monochrome Green", {{"text-color", S("#0ccc68")}, {"screen-color", S("#000000")}, {"soft-text", true}, {"bold-is-bright", true}, {"phosphor", 1.0}, {"bloom", 0.5}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"ambient", 0.3}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
+        {"deep-blue", "Deep Blue", {{"text-color", S("#7fb4ff")}, {"screen-color", S("#000000")}, {"soft-text", true}, {"bold-is-bright", true}, {"bloom", 0.6}, {"brightness", 0.5}, {"persistence", 0.3}, {"contrast", 0.8}, {"saturation", 0.2}, {"glow-line", 0.2}, {"noise", 0.1}, {"flicker", 0.1}, {"jitter", 0.2}, {"horizontal-sync", 0.1}}},
         {"midnight", "Midnight", {{"theme", S("midnight")}, {"bloom", 0.3}, {"glow-line", 0.1}, {"persistence", 0.1}, {"ambient", 0.1}}},
         {"plain", "Plain (no effects)", {{"theme", S("plain")}}},
     };
@@ -146,7 +284,12 @@ QStringList defaultBindings()
              "cmd+minus=decrease_font", "cmd+0=reset_font", "cmd+up=previous_prompt", "cmd+down=next_prompt",
              "cmd+shift+a=copy_last_output", "cmd+k=clear", "cmd+home=scroll_top", "cmd+end=scroll_bottom",
              "cmd+pageup=scroll_page_up", "cmd+pagedown=scroll_page_down", "cmd+ctrl+f=toggle_fullscreen",
-             "cmd+shift+e=next_look", "cmd+shift+i=rename_tab"};
+             "cmd+shift+e=next_look", "cmd+shift+i=rename_tab", "cmd+shift+t=reopen_tab", "cmd+shift+c=copy_mode", "cmd+shift+h=paste_history",
+             "cmd+semicolon=autocomplete", "cmd+shift+m=set_mark", "cmd+shift+period=composer", "cmd+shift+backslash=tab_overview",
+             "cmd+alt+f=search_all", "cmd+alt+shift+i=inspector", "cmd+y=ai_ask", "cmd+shift+l=agents", "cmd+shift+j=next_agent",
+             "cmd+alt+shift+left=move_tab_left", "cmd+alt+shift+right=move_tab_right",
+             "cmd+ctrl+left=resize_split:left", "cmd+ctrl+right=resize_split:right",
+             "cmd+ctrl+up=resize_split:up", "cmd+ctrl+down=resize_split:down"};
         for (int i = 1; i <= 8; ++i) b << QStringLiteral("cmd+%1=goto_tab:%1").arg(i);
         b << "cmd+9=last_tab";
     } else {
@@ -162,7 +305,12 @@ QStringList defaultBindings()
              "ctrl+shift+down=next_prompt", "ctrl+shift+o=copy_last_output", "ctrl+shift+k=clear",
              "shift+home=scroll_top", "shift+end=scroll_bottom", "shift+pageup=scroll_page_up",
              "shift+pagedown=scroll_page_down", "f11=toggle_fullscreen", "ctrl+shift+g=next_look",
-             "ctrl+shift+r=rename_tab"};
+             "ctrl+shift+r=rename_tab", "ctrl+shift+z=reopen_tab", "ctrl+shift+space=copy_mode", "ctrl+shift+h=paste_history",
+             "ctrl+shift+semicolon=autocomplete", "ctrl+shift+m=set_mark", "ctrl+shift+period=composer", "ctrl+shift+backslash=tab_overview",
+             "ctrl+alt+f=search_all", "ctrl+shift+i=inspector", "ctrl+shift+y=ai_ask", "ctrl+shift+l=agents", "ctrl+shift+j=next_agent", "ctrl+shift+pageup=move_tab_left",
+             "ctrl+shift+pagedown=move_tab_right", "ctrl+alt+shift+left=resize_split:left",
+             "ctrl+alt+shift+right=resize_split:right", "ctrl+alt+shift+up=resize_split:up",
+             "ctrl+alt+shift+down=resize_split:down"};
         for (int i = 1; i <= 8; ++i) b << QStringLiteral("alt+%1=goto_tab:%1").arg(i);
         b << "alt+9=last_tab";
     }
@@ -210,6 +358,58 @@ int baseKey(int key)
     return m.value(key, key);
 }
 
+// "ctrl+shift+t". Nothing if the key is unknown.
+std::optional<QKeyCombination> parseChord(const QString &text)
+{
+    Qt::KeyboardModifiers mods;
+    int key = 0;
+    for (const QString &raw : text.split('+')) {
+        const QString p = raw.trimmed().toLower();
+        // Qt calls the Command key "Control" on macOS and Control "Meta".
+        if (p == "ctrl" || p == "control") mods |= kMac ? Qt::MetaModifier : Qt::ControlModifier;
+        else if (p == "cmd" || p == "super" || p == "command") mods |= kMac ? Qt::ControlModifier : Qt::MetaModifier;
+        else if (p == "alt" || p == "opt" || p == "option") mods |= Qt::AltModifier;
+        else if (p == "shift") mods |= Qt::ShiftModifier;
+        else key = keyFromName(p);
+    }
+    if (!key) return std::nullopt;
+    return QKeyCombination(mods, Qt::Key(key));
+}
+
+// The other way around. Empty for keys the file has no name for.
+QString chordName(QKeyCombination c)
+{
+    static const QStringList names = {"enter", "tab", "space", "escape", "backspace", "delete", "insert", "home", "end",
+                                      "pageup", "pagedown", "up", "down", "left", "right", "plus", "minus", "equal",
+                                      "comma", "period", "slash", "semicolon", "grave", "backslash"};
+    const int key = c.key();
+    QString name;
+    for (const QString &n : names)
+        if (keyFromName(n) == key) name = n;
+    if (name.isEmpty() && key >= Qt::Key_F1 && key <= Qt::Key_F35) name = 'f' + QString::number(key - Qt::Key_F1 + 1);
+    if (name.isEmpty() && key > 0x20 && key < 0xffff) name = QString(QChar(key)).toLower();
+    if (name.isEmpty()) return {};
+    QString out;
+    if (c.keyboardModifiers() & (kMac ? Qt::MetaModifier : Qt::ControlModifier)) out += "ctrl+";
+    if (c.keyboardModifiers() & (kMac ? Qt::ControlModifier : Qt::MetaModifier)) out += kMac ? "cmd+" : "super+";
+    if (c.keyboardModifiers() & Qt::AltModifier) out += "alt+";
+    if (c.keyboardModifiers() & Qt::ShiftModifier) out += "shift+";
+    out += name;
+    const auto back = parseChord(out);
+    return back && *back == c ? out : QString();
+}
+
+// The chords an action has before the file says anything.
+QStringList defaultChords(const QString &action)
+{
+    QStringList l;
+    for (const QString &b : defaultBindings())
+        if (b.mid(b.indexOf('=', 1) + 1) == action) l << b.left(b.indexOf('=', 1));
+    return l;
+}
+
+constexpr auto kChordModifiers = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
+
 QString unquote(QString v)
 {
     v = v.trimmed();
@@ -228,7 +428,7 @@ QColor parseColor(const QString &v)
 QStringList themeDirs()
 {
     const QString home = QDir::homePath();
-    return {home + "/.config/itcrt/themes", ":/itcrt/themes", home + "/.config/ghostty/themes",
+    return {home + "/.config/axeterm/themes", ":/axeterm/themes", home + "/.config/ghostty/themes",
             "/usr/share/ghostty/themes", "/usr/local/share/ghostty/themes",
             "/Applications/Ghostty.app/Contents/Resources/ghostty/themes"};
 }
@@ -288,7 +488,13 @@ double Config::fontPixels() const { return m_values.value("font-size").toDouble(
 
 void Config::buildColors()
 {
-    const QString name = m_values["theme"].toString();
+    QString name = m_values["theme"].toString();
+    // "light:one,dark:other" follows the desktop.
+    if (name.contains("light:") && name.contains("dark:")) {
+        const QString want = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? "light:" : "dark:";
+        for (const QString &part : name.split(','))
+            if (part.trimmed().startsWith(want)) { name = part.trimmed().mid(want.size()).trimmed(); break; }
+    }
     m_tint = Tint();
     if (name == "auto") {
         m_tint = makeTint(m_values);
@@ -303,9 +509,30 @@ void Config::buildColors()
             fillPalette(m_theme);
         }
     }
-    for (const auto &l : std::as_const(m_themeLines))
-        if (!applyThemeLine(m_theme, l.first, l.second))
-            m_errors << tr("\"%1\" is not a valid value for %2").arg(l.second, l.first);
+    m_literal.clear();
+    for (const auto *lines : {&m_lookLines, &m_themeLines})
+        for (const auto &l : *lines) {
+            if (!applyThemeLine(m_theme, l.first, l.second)) {
+                m_errors << tr("\"%1\" is not a valid value for %2").arg(l.second, l.first);
+                continue;
+            }
+            m_literal << (l.first == "background" ? Background : l.first == "foreground" ? Foreground : l.first == "cursor-color" ? Cursor
+                          : l.first == "palette" ? l.second.section('=', 0, 0).trimmed().toInt() : None);
+        }
+    if (m_tint.on) { // what programs draw blends between the colors that are really there
+        auto put = [](double (&to)[3], const QColor &c) { to[0] = c.redF(); to[1] = c.greenF(); to[2] = c.blueF(); };
+        if (literal(Background)) put(m_tint.background, m_theme.background);
+        if (literal(Foreground)) put(m_tint.font, m_theme.foreground);
+    }
+    if (m_values.value("palette-generate").toBool()) {
+        GhosttyColorRgb p[256];
+        auto rgb = [](const QColor &c) { return GhosttyColorRgb{uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue())}; };
+        for (size_t i = 0; i < 256; ++i) p[i] = rgb(m_theme.palette[i]);
+        const GhosttyColorRgb bg = rgb(m_theme.background), fg = rgb(m_theme.foreground);
+        const auto own = m_theme.palette;
+        ghostty_color_palette_generate(p, nullptr, &bg, &fg, m_values.value("palette-harmonious").toBool(), p);
+        for (int i = 16; i < 256; ++i) m_theme.palette[size_t(i)] = literal(i) ? own[size_t(i)] : QColor(p[i].r, p[i].g, p[i].b);
+    }
 }
 
 Config *Config::instance() { return g_instance; }
@@ -336,6 +563,11 @@ Config::Config(const QString &path, QObject *parent)
     };
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, poke);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, poke);
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
+        if (!m_values.value("theme").toString().contains("light:")) return;
+        m_errors.clear();
+        load();
+    });
     ensureFile();
     m_watcher.addPath(QFileInfo(m_path).absolutePath());
     load();
@@ -345,7 +577,7 @@ void Config::ensureFile()
 {
     if (QFile::exists(m_path)) return;
     QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QFile::copy(QStringLiteral(":/itcrt/config.default"), m_path);
+    QFile::copy(QStringLiteral(":/axeterm/config.default"), m_path);
     QFile::setPermissions(m_path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther);
 }
 
@@ -353,6 +585,7 @@ QVariant Config::value(const QString &key) const { return m_values.value(key); }
 
 QColor Config::accent() const
 {
+    if (const QColor own = colorOption("accent-color"); own.isValid()) return own;
     if (m_tint.on) return foreground();
     return m_theme.palette[4];
 }
@@ -442,29 +675,44 @@ void Config::bind(const QString &spec)
 {
     // "ctrl+shift+t=new_tab". The action may itself contain '='.
     const qsizetype eq = spec.indexOf('=', 1);
-    if (spec == "clear") { m_bindings.clear(); return; }
+    if (spec == "clear") { m_bindings.clear(); m_sequences.clear(); return; }
     if (eq < 0) { m_errors << tr("keybind \"%1\" has no action").arg(spec); return; }
-    Qt::KeyboardModifiers mods;
-    int key = 0;
-    for (const QString &raw : spec.left(eq).split('+')) {
-        const QString p = raw.trimmed().toLower();
-        // Qt calls the Command key "Control" on macOS and Control "Meta".
-        if (p == "ctrl" || p == "control") mods |= kMac ? Qt::MetaModifier : Qt::ControlModifier;
-        else if (p == "cmd" || p == "super" || p == "command") mods |= kMac ? Qt::ControlModifier : Qt::MetaModifier;
-        else if (p == "alt" || p == "opt" || p == "option") mods |= Qt::AltModifier;
-        else if (p == "shift") mods |= Qt::ShiftModifier;
-        else key = keyFromName(p);
+    // "ctrl+a>n=new_tab": one chord after the other, like tmux's prefix.
+    if (const QStringList steps = spec.left(eq).split('>'); steps.size() > 1) {
+        Sequence s{{}, spec.mid(eq + 1).trimmed()};
+        for (const QString &step : steps) {
+            const auto c = parseChord(step);
+            if (!c) { m_errors << tr("keybind \"%1\" has an unknown key").arg(spec); return; }
+            s.keys << *c;
+        }
+        m_sequences.removeIf([&](const Sequence &o) { return o.keys == s.keys; });
+        if (s.action != "unbind") m_sequences.append(s);
+        return;
     }
-    if (!key) { m_errors << tr("keybind \"%1\" has an unknown key").arg(spec); return; }
-    const QKeyCombination c(mods, Qt::Key(key));
+    const auto chord = parseChord(spec.left(eq));
+    if (!chord) { m_errors << tr("keybind \"%1\" has an unknown key").arg(spec); return; }
+    const QKeyCombination c = *chord;
     const QString action = spec.mid(eq + 1).trimmed();
     m_bindings.removeIf([&](const auto &b) { return b.first == c; });
     if (action != "unbind") m_bindings.append({c, action});
 }
 
+QString Config::sequenceFor(QList<QKeyCombination> &typed, const QKeyEvent *e, bool *pending) const
+{
+    *pending = false;
+    if (m_sequences.isEmpty()) return {};
+    typed << QKeyCombination(e->modifiers() & kChordModifiers, Qt::Key(baseKey(e->key())));
+    for (const Sequence &s : m_sequences) {
+        if (s.keys == typed) { typed.clear(); return s.action; }
+        *pending |= s.keys.size() > typed.size() && s.keys.first(typed.size()) == typed;
+    }
+    if (!*pending) typed.clear();
+    return {};
+}
+
 QString Config::actionFor(const QKeyEvent *e) const
 {
-    const auto mods = e->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    const auto mods = e->modifiers() & kChordModifiers;
     auto find = [&](Qt::KeyboardModifiers m, int k) -> QString {
         const QKeyCombination c(m, Qt::Key(k));
         for (const auto &b : m_bindings)
@@ -486,11 +734,197 @@ QString Config::actionFor(const QKeyEvent *e) const
 QString Config::shortcutFor(const QString &action) const
 {
     for (const auto &b : m_bindings)
-        if (b.second == action) return QKeySequence(b.first).toString(QKeySequence::NativeText);
+        if (b.second == action || b.second == "performable:" + action) return QKeySequence(b.first).toString(QKeySequence::NativeText);
+    for (const Sequence &s : m_sequences) {
+        if (s.action != action) continue;
+        QStringList l;
+        for (const QKeyCombination &c : s.keys) l << QKeySequence(c).toString(QKeySequence::NativeText);
+        return l.join(' ');
+    }
     return {};
 }
 
+QString Config::actionForChord(int key, int modifiers) const
+{
+    const QKeyCombination c(Qt::KeyboardModifiers(modifiers) & kChordModifiers, Qt::Key(baseKey(key)));
+    for (const auto &b : m_bindings)
+        if (b.first == c) return b.second;
+    return {};
+}
+
+bool Config::setShortcut(const QString &action, int key, int modifiers)
+{
+    const QStringList before = defaultChords(action);
+    QStringList added;
+    QString chord;
+    if (key) {
+        chord = chordName(QKeyCombination(Qt::KeyboardModifiers(modifiers) & kChordModifiers, Qt::Key(baseKey(key))));
+        if (chord.isEmpty()) return false;
+    }
+    for (const QString &d : before)
+        if (chord.isEmpty() || parseChord(d) != parseChord(chord)) added << d + "=unbind";
+    if (!chord.isEmpty()) added << chord + '=' + action;
+    return replaceBindings(action, added);
+}
+
+void Config::resetShortcut(const QString &action) { replaceBindings(action, {}); }
+
+bool Config::shortcutChanged(const QString &action) const
+{
+    QList<QKeyCombination> now, before;
+    for (const auto &b : m_bindings)
+        if (b.second == action) now << b.first;
+    for (const QString &d : defaultChords(action)) before << *parseChord(d);
+    return now.size() != before.size() || !std::all_of(now.cbegin(), now.cend(), [&](auto c) { return before.contains(c); });
+}
+
+// Lines about other actions stay, even where the new ones override them, so
+// that putting this action back gives the others their keys back too.
+bool Config::replaceBindings(const QString &action, const QStringList &added)
+{
+    flush();
+    QStringList lines;
+    QFile in(m_path);
+    if (in.open(QIODevice::ReadOnly)) {
+        lines = QString::fromUtf8(in.readAll()).split('\n');
+        if (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+        in.close();
+    } else if (in.exists()) {
+        return false; // unreadable: do not replace what we cannot see
+    }
+    QList<QKeyCombination> defaults;
+    for (const QString &d : defaultChords(action)) defaults << *parseChord(d);
+    lines.removeIf([&](const QString &line) {
+        const qsizetype eq = line.indexOf('=');
+        if (eq < 0 || line.left(eq).trimmed() != "keybind") return false;
+        const QString spec = unquote(line.mid(eq + 1));
+        const qsizetype at = spec.indexOf('=', 1);
+        if (at < 0) return false;
+        const QString what = spec.mid(at + 1).trimmed();
+        if (what == action) return true;
+        const auto chord = parseChord(spec.left(at));
+        return what == "unbind" && chord && defaults.contains(*chord);
+    });
+    // Freed keys go first: a later line may have given them to something else.
+    qsizetype first = 0;
+    while (first < lines.size() && lines[first].section('=', 0, 0).trimmed() != "keybind") ++first;
+    for (const QString &a : added) {
+        if (a.endsWith("=unbind")) lines.insert(first++, "keybind = " + a);
+        else lines << "keybind = " + a;
+    }
+    QSaveFile out(m_path);
+    if (!out.open(QIODevice::WriteOnly)) return false;
+    out.write((lines.join('\n') + '\n').toUtf8());
+    if (!out.commit()) return false;
+    load();
+    return true;
+}
+
+// Adds or removes one "key = value" line of an option that may be repeated.
+void Config::setListed(const QString &key, const QString &value, bool on)
+{
+    if (value.contains('\n') || list(key).contains(value) == on) return;
+    flush();
+    QFile in(m_path);
+    if (!in.open(QIODevice::ReadOnly)) return;
+    QStringList lines = QString::fromUtf8(in.readAll()).split('\n');
+    in.close();
+    if (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+    if (on) lines << key + " = " + value;
+    else lines.removeIf([&](const QString &l) { return l.section('=', 0, 0).trimmed() == key && unquote(l.section('=', 1)) == value; });
+    QSaveFile out(m_path);
+    if (!out.open(QIODevice::WriteOnly)) return;
+    out.write((lines.join('\n') + '\n').toUtf8());
+    if (out.commit()) load();
+}
+
+// A color of the palette as it appears on the screen.
+QColor Config::ink(int index) const
+{
+    const QColor c = m_theme.palette[size_t(qBound(0, index, 255))];
+    return m_tint.on && !literal(index) ? m_tint.map(c) : c;
+}
+
 void Config::reload() { flush(); load(); }
+
+void Config::readFile(const QString &path, int depth, const QHash<QString, QVariant> &kinds, QHash<QString, QVariant> &user)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (depth) m_errors << tr("could not read %1").arg(path);
+        return;
+    }
+    const QString in = depth ? QFileInfo(path).fileName() + ' ' : QString();
+    if (depth && !m_watcher.files().contains(path)) m_watcher.addPath(path);
+    int n = 0;
+    while (!f.atEnd()) {
+        ++n;
+        const QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.isEmpty() || line.startsWith('#')) continue;
+        const qsizetype eq = line.indexOf('=');
+        const QString key = line.left(eq < 0 ? line.size() : eq).trimmed();
+        const QString val = eq < 0 ? QString() : unquote(line.mid(eq + 1));
+        static const QStringList lists = {"env", "snippet", "profile"};
+        if (eq < 0) m_errors << in + tr("line %1: expected \"key = value\"").arg(n);
+        else if (key == "keybind") bind(val);
+        else if (key == "config-file") {
+            QString other = val.startsWith('?') ? val.mid(1) : val; // "?": no matter if it is missing
+            if (other.startsWith("~/")) other.replace(0, 1, QDir::homePath());
+            other = QDir(QFileInfo(path).absolutePath()).absoluteFilePath(other);
+            if (depth >= 8) m_errors << in + tr("line %1: too many files include each other").arg(n);
+            else if (!val.startsWith('?') || QFile::exists(other)) readFile(other, depth + 1, kinds, user);
+        }
+        else if (key == "trigger") {
+            // "highlight:#ffcc00 WARN.*", "notify done$", "bell error"
+            const QString what = val.section(' ', 0, 0), kind = what.section(':', 0, 0);
+            Trigger t{kind, parseColor(what.section(':', 1)), QRegularExpression(val.section(' ', 1))};
+            const bool known = kind == "notify" || kind == "bell" || kind == "mark" || (kind == "highlight" && t.color.isValid());
+            if (known && t.pattern.isValid() && !t.pattern.pattern().isEmpty()) m_triggers.append(t);
+            else m_errors << in + tr("line %1: a trigger is \"highlight:#color\", \"notify\", \"bell\" or \"mark\", then a pattern").arg(n);
+        }
+        else if (key == "plugin") { if (!m_lists[key].contains(val)) m_lists[key] << val; }
+        else if (key == "rule") {
+            // "process:ssh tab-color=#ff0000 badge=REMOTE"
+            QStringList words = QProcess::splitCommand(val);
+            const QString test = words.isEmpty() ? QString() : words.takeFirst();
+            Rule r{test.section(':', 0, 0), QRegularExpression(QRegularExpression::wildcardToRegularExpression(
+                       test.section(':', 1).replace(QRegularExpression("^~(?=/|$)"), QDir::homePath()), QRegularExpression::NonPathWildcardConversion)), {}};
+            bool ok = QStringList{"folder", "process", "title"}.contains(r.what) && !words.isEmpty();
+            for (const QString &w : std::as_const(words)) {
+                const QString k = w.section('=', 0, 0), v = w.section('=', 1);
+                if (k == "tab-color" || k == "tint") ok &= parseColor(v).isValid();
+                else ok &= (k == "badge" || k == "title") && w.contains('=');
+                r.then.insert(k == "tab-color" ? "tabColor" : k, v);
+            }
+            if (ok) m_rules.append(r);
+            else m_errors << in + tr("line %1: a rule is folder:, process: or title:, then tab-color=, tint=, badge= or title=").arg(n);
+        }
+        else if (lists.contains(key)) {
+            if (val.indexOf('=') > 0) m_lists[key] << val;
+            else m_errors << in + tr("line %1: %2 needs \"name=value\"").arg(n).arg(key);
+        }
+        else if (kThemeKeys.contains(key)) m_themeLines.append({key, val});
+        else if (!kinds.contains(key)) m_errors << in + tr("line %1: unknown option \"%2\"").arg(n).arg(key);
+        else {
+            bool ok = true;
+            QVariant v;
+            switch (kinds[key].typeId()) {
+            case QMetaType::Bool:
+                v = val == "true";
+                ok = val == "true" || val == "false";
+                break;
+            case QMetaType::Int: v = val.toInt(&ok); break;
+            case QMetaType::Double: v = val.toDouble(&ok); break;
+            default:
+                v = val;
+                if (choices().contains(key)) ok = choices()[key].contains(val);
+                else if (kColorKeys.contains(key)) ok = val.isEmpty() || parseColor(val).isValid();
+            }
+            if (ok) user.insert(key, v);
+            else m_errors << in + tr("line %1: \"%2\" is not a valid value for %3").arg(n).arg(val, key);
+        }
+    }
+}
 
 void Config::load()
 {
@@ -499,6 +933,9 @@ void Config::load()
     loadLooks();
     m_lists.clear();
     m_bindings.clear();
+    m_sequences.clear();
+    m_triggers.clear();
+    m_rules.clear();
     for (const QString &b : defaultBindings()) bind(b);
 
     QHash<QString, QVariant> kinds;
@@ -506,46 +943,15 @@ void Config::load()
 
     QHash<QString, QVariant> user;
     m_themeLines.clear();
-    QFile f(m_path);
-    if (f.open(QIODevice::ReadOnly)) {
-        int n = 0;
-        while (!f.atEnd()) {
-            ++n;
-            const QString line = QString::fromUtf8(f.readLine()).trimmed();
-            if (line.isEmpty() || line.startsWith('#')) continue;
-            const qsizetype eq = line.indexOf('=');
-            const QString key = line.left(eq < 0 ? line.size() : eq).trimmed();
-            const QString val = eq < 0 ? QString() : unquote(line.mid(eq + 1));
-            static const QStringList themeKeys = {"palette", "background", "foreground", "cursor-color", "cursor-text",
-                                                  "selection-background", "selection-foreground"};
-            if (eq < 0) m_errors << tr("line %1: expected \"key = value\"").arg(n);
-            else if (key == "keybind") bind(val);
-            else if (key == "env") m_lists[key] << val;
-            else if (themeKeys.contains(key)) m_themeLines.append({key, val});
-            else if (!kinds.contains(key)) m_errors << tr("line %1: unknown option \"%2\"").arg(n).arg(key);
-            else {
-                bool ok = true;
-                QVariant v;
-                switch (kinds[key].typeId()) {
-                case QMetaType::Bool:
-                    v = val == "true";
-                    ok = val == "true" || val == "false";
-                    break;
-                case QMetaType::Int: v = val.toInt(&ok); break;
-                case QMetaType::Double: v = val.toDouble(&ok); break;
-                default: v = val;
-                }
-                if (ok) user.insert(key, v);
-                else m_errors << tr("line %1: \"%2\" is not a valid value for %3").arg(n).arg(val, key);
-            }
-        }
-    }
+    m_lookLines.clear();
+    readFile(m_path, 0, kinds, user);
 
     // Defaults, then the preset, then whatever the file says explicitly.
     m_values = kinds;
     const QString look = user.value("look", kinds["look"]).toString();
     m_user = user;
     if (const Look *l = this->look(look)) {
+        m_lookLines = l->colors;
         const bool ownColors = !user.contains("theme") || user["theme"].toString() == "auto";
         for (auto it = l->values.cbegin(); it != l->values.cend(); ++it)
             // Recoloring belongs to the look's own colors, not to a chosen theme.
@@ -565,6 +971,11 @@ void Config::load()
 
 void Config::set(const QString &key, const QVariant &wanted)
 {
+    if (kThemeKeys.contains(key)) {
+        if (key == "palette") setPalette(wanted.toString().section('=', 0, 0).trimmed().toInt(), parseColor(wanted.toString().section('=', 1).trimmed()));
+        else setThemeColor(key, wanted.typeId() == QMetaType::QColor ? wanted.value<QColor>() : parseColor(wanted.toString()));
+        return;
+    }
     // Actions arrive as text; give the value the type its option has.
     QVariant value = wanted;
     for (const Def &d : defs())
@@ -630,7 +1041,8 @@ void Config::applyLook(const QString &name)
         in.close();
         bool touched = false;
         for (QString &l : lines) {
-            if (!masked.contains(l.section('=', 0, 0).trimmed())) continue;
+            const QString key = l.section('=', 0, 0).trimmed();
+            if (!masked.contains(key) && !kThemeKeys.contains(key)) continue;
             l.prepend("# ");
             touched = true;
         }
@@ -688,6 +1100,7 @@ void Config::loadLooks()
             const QString key = line.left(eq).trimmed();
             QVariant v = unquote(line.mid(eq + 1));
             if (key == "title") l.title = v.toString();
+            else if (kThemeKeys.contains(key)) l.colors.append({key, v.toString()});
             else if (lookKeys().contains(key) && v.convert(kinds[key].metaType())) l.values.insert(key, v);
         }
         m_looks.removeIf([&](const Look &o) { return o.name == l.name; }); // yours wins
@@ -706,7 +1119,8 @@ static QString slug(const QString &title)
     return s.left(60);
 }
 
-static bool writeLook(const QString &file, const QString &title, const QHash<QString, QVariant> &values)
+static bool writeLook(const QString &file, const QString &title, const QHash<QString, QVariant> &values,
+                      const QList<QPair<QString, QString>> &colors = {})
 {
     QDir().mkpath(QFileInfo(file).absolutePath());
     QSaveFile f(file);
@@ -718,6 +1132,7 @@ static bool writeLook(const QString &file, const QString &title, const QHash<QSt
         const QString s = v.typeId() == QMetaType::Double ? QString::number(v.toDouble(), 'g', 6) : v.toString();
         f.write((k + " = " + s + '\n').toUtf8());
     }
+    for (const auto &c : colors) f.write((c.first + " = " + c.second + '\n').toUtf8());
     return f.commit();
 }
 
@@ -725,7 +1140,7 @@ QString Config::saveLook(const QString &wanted)
 {
     const QString title = wanted.simplified(), name = slug(title);
     if (name.isEmpty()) return {};
-    if (!writeLook(looksDir() + '/' + name + ".look", title, m_values)) return {};
+    if (!writeLook(looksDir() + '/' + name + ".look", title, m_values, m_lookLines + m_themeLines)) return {};
     load();
     applyLook(name);
     return name;
@@ -757,6 +1172,8 @@ static QHash<QString, QVariant> fromCrtProfile(const QJsonObject &o)
     v.insert("screen-color", o["backgroundColor"].toString());
     const int raster = o["rasterization"].toInt();
     v.insert("scanlines", raster >= 1 && raster <= 3 ? 1.0 : 0.0);
+    v.insert("soft-text", true);
+    v.insert("bold-is-bright", true);
     v.insert("scanlines-over-text", true); // the original only knows this way
     v.insert("scanline-style", raster == 2 ? "pixels" : raster == 3 ? "subpixels" : "lines");
     return v;
@@ -831,6 +1248,10 @@ QString Config::importCrt(bool *ok)
     f.setPixelSize(pixels ? pixels : int(target));
     const QFontMetrics fm(f);
     if (pixels) {
+        // Pixel fonts are stretched to letters half as wide as they are tall.
+        const QFontMetricsF exact(f);
+        const double m = exact.horizontalAdvance(QLatin1Char('M'));
+        if (m > 0 && exact.height() > 0) width = profile["fontWidth"].toDouble(1) * qBound(0.25, 0.5 * exact.height() / m, 2.0);
         const double extra = std::round(pixels * factor);
         zoom = (target + spacing) / (pixels + extra);
         size = pixels * zoom;
@@ -920,6 +1341,26 @@ QColor Config::color(const QString &which) const
     return m_theme.palette[size_t(qBound(0, which.toInt(), 255))];
 }
 
+bool Config::isSet(const QString &key) const
+{
+    const QString name = key.section('#', 0, 0), index = key.section('#', 1);
+    return m_user.contains(key) || std::any_of(m_themeLines.cbegin(), m_themeLines.cend(), [&](const auto &l) {
+        return l.first == name && (index.isEmpty() || l.second.section('=', 0, 0).trimmed() == index);
+    });
+}
+
+void Config::setThemeColor(const QString &key, const QColor &color)
+{
+    if (!color.isValid()) return;
+    m_themeLines.removeIf([&](const auto &l) { return l.first == key; });
+    m_themeLines.append({key, color.name()});
+    m_pending.removeIf([&](const auto &p) { return p.first == key; });
+    m_pending.append({key, color.name()});
+    buildColors();
+    emit changed();
+    m_flushTimer.start();
+}
+
 void Config::setPalette(int index, const QColor &color)
 {
     if (index < 0 || index > 255 || !color.isValid()) return;
@@ -951,7 +1392,12 @@ QVariantList Config::themeSwatch(const QString &name) const
     if (k && k->values.value("theme", "auto").toString() == "auto") {
         const Tint tint = makeTint(k->values);
         const Theme raw = rawTheme();
-        l << tint.map(raw.background) << tint.map(raw.foreground);
+        QColor bg = tint.map(raw.background), fg = tint.map(raw.foreground);
+        for (const auto &c : k->colors) {
+            if (c.first == "background") bg = parseColor(c.second);
+            if (c.first == "foreground") fg = parseColor(c.second);
+        }
+        l << bg << fg;
         for (size_t i = 1; i < 7; ++i) l << tint.map(raw.palette[i]);
         return l;
     }
@@ -959,6 +1405,34 @@ QVariantList Config::themeSwatch(const QString &name) const
         l << t->background << t->foreground;
         for (size_t i = 1; i < 7; ++i) l << t->palette[i];
     }
+    return l;
+}
+
+QColor Config::colorOption(const QString &key) const
+{
+    if (kThemeKeys.contains(key)) {
+        QString v;
+        for (const auto *lines : {&m_lookLines, &m_themeLines})
+            for (const auto &l : *lines)
+                if (l.first == key) v = l.second;
+        return v.isEmpty() ? QColor() : parseColor(v);
+    }
+    const QString v = m_values.value(key).toString();
+    return v.isEmpty() ? QColor() : parseColor(v);
+}
+
+QVariantMap Config::rulesFor(const QString &folder, const QString &process, const QString &title) const
+{
+    QVariantMap m;
+    for (const Rule &r : m_rules)
+        if (r.pattern.match(r.what == "folder" ? folder : r.what == "process" ? process : title).hasMatch()) m.insert(r.then);
+    return m;
+}
+
+QVariantList Config::entries(const QString &key) const
+{
+    QVariantList l;
+    for (const QString &e : list(key)) l << QVariantMap{{"name", e.section('=', 0, 0).trimmed()}, {"value", e.section('=', 1).trimmed()}};
     return l;
 }
 

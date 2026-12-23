@@ -1,13 +1,16 @@
-// itCRT - the shell side of a pane: process, escape codes, prompts. GPL-3.0-or-later.
+// axeTerm - the shell side of a pane: process, escape codes, prompts. GPL-3.0-or-later.
 #include "terminalview.h"
+#include "app.h"
 #include "platform.h"
 #include <QBuffer>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QProcess>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
 #include <cmath>
@@ -31,8 +34,33 @@ void TerminalView::installCallbacks()
     set(GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, +[](GhosttyTerminal, void *u) { self(u)->m_metaDirty = true; });
     set(GHOSTTY_TERMINAL_OPT_PWD_CHANGED, +[](GhosttyTerminal, void *u) { self(u)->m_metaDirty = true; });
     set(GHOSTTY_TERMINAL_OPT_XTVERSION, +[](GhosttyTerminal, void *) -> GhosttyString {
-        static const char v[] = "itCRT " ITCRT_VERSION;
+        static const char v[] = "axeTerm " AXETERM_VERSION;
         return {reinterpret_cast<const uint8_t *>(v), sizeof v - 1};
+    });
+    set(GHOSTTY_TERMINAL_OPT_ENQUIRY, +[](GhosttyTerminal, void *) -> GhosttyString {
+        static QByteArray answer;
+        answer = Config::instance()->value("enquiry-response").toString().toUtf8();
+        return {reinterpret_cast<const uint8_t *>(answer.constData()), size_t(answer.size())};
+    });
+    set(GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, +[](GhosttyTerminal, void *, const GhosttyClipboardRead *r) {
+        auto reply = GHOSTTY_INIT_SIZED(GhosttyClipboardReadReply);
+        reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_DENIED;
+        QByteArray text;
+        static const char mime[] = "text/plain";
+        const GhosttyString type{reinterpret_cast<const uint8_t *>(mime), sizeof mime - 1};
+        GhosttyClipboardContent content{};
+        if (Config::instance()->value("clipboard-read").toBool()) {
+            const auto where = r->location == GHOSTTY_CLIPBOARD_LOCATION_STANDARD ? QClipboard::Clipboard : QClipboard::Selection;
+            text = QGuiApplication::clipboard()->text(where).toUtf8();
+            content.mime = type;
+            content.data = {reinterpret_cast<const uint8_t *>(text.constData()), size_t(text.size())};
+            reply.result = GHOSTTY_CLIPBOARD_READ_RESULT_SUCCESS;
+            reply.contents = &content;
+            reply.contents_len = 1;
+            reply.available = &type;
+            reply.available_len = 1;
+        }
+        r->reply(r, &reply);
     });
     set(GHOSTTY_TERMINAL_OPT_SIZE, +[](GhosttyTerminal, void *u, GhosttySizeReportSize *s) {
         auto *t = self(u);
@@ -52,10 +80,13 @@ void TerminalView::installCallbacks()
     });
     set(GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, +[](GhosttyTerminal, void *u, const GhosttyTerminalSemanticPrompt *p) {
         GhosttyTerminalSemanticPrompt copy = *p;
-        copy.command = copy.error = {}; // borrowed memory, and not needed later
+        self(u)->m_promptCommands.append(bytes(p->command));
+        copy.command = copy.error = {}; // borrowed memory
         self(u)->m_prompts.append(copy);
     });
     set(GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, +[](GhosttyTerminal, void *u, const GhosttyTerminalDesktopNotification *n) {
+        if (!Config::instance()->value("desktop-notifications").toBool()) return;
+        if (self(u)->m_agent.hooked && Config::instance()->value("ai-notify").toBool()) return; // we tell that ourselves
         const QString title = QString::fromUtf8(bytes(n->title)), body = QString::fromUtf8(bytes(n->body));
         QMetaObject::invokeMethod(self(u), [t = self(u), title, body] { emit t->notification(title, body); }, Qt::QueuedConnection);
     });
@@ -104,12 +135,15 @@ void TerminalView::start()
     for (const QString &e : QProcess::systemEnvironment()) env.insert(e.section('=', 0, 0), e.section('=', 1));
     for (const char *k : {"COLUMNS", "LINES", "TERMCAP", "VTE_VERSION", "WINDOWID", "KITTY_WINDOW_ID", "KITTY_PID",
                           "GHOSTTY_BIN_DIR", "GHOSTTY_SURFACE_ID", "ITERM_SESSION_ID", "TMUX", "TMUX_PANE", "STY",
-                          "ALACRITTY_WINDOW_ID", "WEZTERM_PANE", "QT_QPA_PLATFORM_ITCRT"})
+                          "ALACRITTY_WINDOW_ID", "WEZTERM_PANE", "QT_QPA_PLATFORM_AXETERM"})
         env.remove(k);
-    env["TERM"] = "xterm-256color"; // known to every host you may ssh into
+    env["TERM"] = cfg->value("term").toString();
     env["COLORTERM"] = "truecolor";
-    env["TERM_PROGRAM"] = "itCRT";
-    env["TERM_PROGRAM_VERSION"] = ITCRT_VERSION;
+    env["AXETERM_PANE"] = m_id;
+    env["AXETERM_SOCKET"] = App::ownSocket();
+    env["AXETERM_CTL"] = QCoreApplication::applicationDirPath() + "/axectl";
+    env["TERM_PROGRAM"] = "axeTerm";
+    env["TERM_PROGRAM_VERSION"] = AXETERM_VERSION;
     for (const QString &e : cfg->list("env")) env.insert(e.section('=', 0, 0).trimmed(), e.section('=', 1).trimmed());
 
     const QString shell = QFileInfo(args.value(0)).fileName();
@@ -126,6 +160,7 @@ void TerminalView::start()
     if (dir.isEmpty() || !QFileInfo(dir).isDir()) dir = QDir::homePath();
     o.cwd = dir.toStdString();
     m_cwd = dir;
+    QMetaObject::invokeMethod(this, &TerminalView::cwdChanged, Qt::QueuedConnection);
     o.cols = m_cols;
     o.rows = m_rows;
     o.widthPx = m_cols * m_font->cellWidth();
@@ -149,6 +184,8 @@ void TerminalView::start()
     m_writable = new QSocketNotifier(m_pty->fd(), QSocketNotifier::Write, this);
     m_writable->setEnabled(false);
     connect(m_writable, &QSocketNotifier::activated, this, &TerminalView::flushPty);
+    if (const QString d = cfg->value("log-directory").toString(); !d.isEmpty()) openLog(d);
+    if (const QString t = cfg->value("initial-text").toString(); !t.isEmpty() && !custom) sendEscaped(t);
     if (!m_out.isEmpty()) m_writable->setEnabled(true);
 }
 
@@ -165,7 +202,9 @@ void TerminalView::readPty()
         feed(buf, size_t(n));
     } while (budget.nsecsElapsed() < 6'000'000);
     if (m_metaDirty) updateMeta();
+    else if (!m_agent.name.isEmpty()) watchAgent();
     if (!m_metaTimer.isActive()) m_metaTimer.start();
+    if (Config::instance()->value("scroll-on-output").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
     damage();
 }
 
@@ -271,6 +310,8 @@ void TerminalView::inlineImage(const QByteArray &args, const QByteArray &base64)
 void TerminalView::vt(const char *data, size_t len)
 {
     const auto *p = reinterpret_cast<const uint8_t *>(data);
+    if (m_log.isOpen()) m_log.write(data, qint64(len));
+    if (!Config::instance()->triggers().isEmpty()) watchOutput(data, len);
     // Prompt marks have to be handled with the cursor exactly where the shell
     // put it, so only chunks that contain one are fed step by step.
     if (!QByteArrayView(data, qsizetype(len)).contains("\x1b]133;") && m_prompts.isEmpty()) {
@@ -294,8 +335,98 @@ void TerminalView::vt(const char *data, size_t len)
     for (const auto &e : prompts) afterPrompt(e);
 }
 
+// Triggers see whole lines, without their escape codes.
+void TerminalView::watchOutput(const char *data, size_t len)
+{
+    static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b-\\x1f]");
+    m_line.append(data, qsizetype(len));
+    qsizetype from = 0;
+    for (qsizetype nl; (nl = m_line.indexOf('\n', from)) >= 0; from = nl + 1) {
+        if (nl - from > 4096) continue; // no message for a person is this long
+        QString line;
+        for (const Trigger &t : Config::instance()->triggers()) {
+            if (t.kind == "highlight") continue;
+            if (line.isNull()) line = QString::fromUtf8(m_line.constData() + from, nl - from).remove(codes).trimmed();
+            if (line.isEmpty() || !t.pattern.match(line).hasMatch()) continue;
+            if (m_lastTrigger.isValid() && m_lastTrigger.elapsed() < 1000) break; // a flood is one event
+            m_lastTrigger.start();
+            if (t.kind == "mark") QMetaObject::invokeMethod(this, &TerminalView::setMark, Qt::QueuedConnection);
+            else if (t.kind == "bell") QMetaObject::invokeMethod(this, &TerminalView::bell, Qt::QueuedConnection);
+            else QMetaObject::invokeMethod(this, [this, line] { emit notification(title(), line.left(300)); }, Qt::QueuedConnection);
+            break;
+        }
+    }
+    m_line.remove(0, from);
+    if (m_line.size() > 65536) m_line.clear();
+}
+
+QString TerminalView::openLog(const QString &wanted)
+{
+    QString dir = wanted;
+    if (dir.startsWith('~')) dir.replace(0, 1, QDir::homePath());
+    QDir().mkpath(dir);
+    static int count = 0; // several panes may start in the same second
+    m_log.setFileName(dir + "/axeterm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-")
+                      + QString::number(QCoreApplication::applicationPid()) + '-' + QString::number(++count) + ".log");
+    if (!m_log.open(QIODevice::WriteOnly | QIODevice::Append)) return {};
+    m_log.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // it may well contain secrets
+    emit flagsChanged();
+    return m_log.fileName();
+}
+
+QString TerminalView::toggleLog()
+{
+    if (m_log.isOpen()) {
+        m_log.close();
+        emit flagsChanged();
+        return {};
+    }
+    const QString dir = Config::instance()->value("log-directory").toString();
+    return openLog(dir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/axeTerm logs" : dir);
+}
+
+QString TerminalView::saveOutput()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    QDir().mkpath(dir);
+    QFile f(dir + "/axeTerm-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz") + ".txt");
+    if (!f.open(QIODevice::WriteOnly)) return {};
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    f.write(screenText().toUtf8() + '\n');
+    return f.fileName();
+}
+
+QVariantMap TerminalView::inspect() const
+{
+    auto num = [&](GhosttyTerminalData d, auto v) { ghostty_terminal_get(m_term, d, &v); return QVariant::fromValue(qulonglong(v)); };
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    QStringList modes;
+    const std::pair<const char *, GhosttyMode> known[] = {{"bracketed paste", GHOSTTY_MODE_BRACKETED_PASTE}, {"focus events", GHOSTTY_MODE_FOCUS_EVENT},
+        {"application cursor keys", GHOSTTY_MODE_CURSOR_KEYS}, {"alternate scroll", GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL}};
+    for (const auto &k : known) if (mode(k.second)) modes << k.first;
+    bool mouse = false;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &mouse);
+    if (mouse) modes << "mouse";
+    return {{"grid", QString("%1 × %2").arg(m_cols).arg(m_rows)}, {"cell", QString("%1 × %2 px").arg(m_font->cellWidth()).arg(m_font->cellHeight())},
+            {"cursor", QString("column %1, row %2").arg(num(GHOSTTY_TERMINAL_DATA_CURSOR_X, uint16_t(0)).toInt() + 1).arg(num(GHOSTTY_TERMINAL_DATA_CURSOR_Y, uint16_t(0)).toInt() + 1)},
+            {"screen", screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE ? "alternate" : "primary"},
+            {"scrollback", num(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, size_t(0)).toString() + " lines"}, {"modes", modes.isEmpty() ? "none" : modes.join(", ")},
+            {"kitty keyboard", num(GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, uint8_t(0)).toString()},
+            {"process", QString("%1 (%2)").arg(m_process).arg(m_pty ? m_pty->foregroundPid() : 0)}, {"folder", currentDirectory()}, {"title", m_title},
+            {"marks", QString::number(m_marks.size())}, {"last key", m_lastKey}};
+}
+
+QString TerminalView::folder() const
+{
+    if (m_cwd == QDir::homePath()) return QStringLiteral("~");
+    const QString name = QFileInfo(m_cwd).fileName();
+    return name.isEmpty() ? m_cwd : name;
+}
+
 void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
 {
+    const QByteArray command = m_promptCommands.isEmpty() ? QByteArray() : m_promptCommands.takeFirst();
     const bool was = m_commandRunning;
     switch (p.kind) {
     case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START: {
@@ -308,7 +439,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         pt.value.coordinate = {0, y};
         if (!m_marks.empty()) { // a redrawn prompt marks the same row again
             GhosttyPointCoordinate last{};
-            if (m_marks.back().exit < 0 && ghostty_tracked_grid_ref_point(m_marks.back().ref, GHOSTTY_POINT_TAG_ACTIVE, &last) == GHOSTTY_SUCCESS
+            if (!m_marks.back().manual && m_marks.back().exit < 0 && ghostty_tracked_grid_ref_point(m_marks.back().ref, GHOSTTY_POINT_TAG_ACTIVE, &last) == GHOSTTY_SUCCESS
                 && last.y == y)
                 break;
         }
@@ -322,13 +453,22 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
     }
     case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
         m_commandRunning = true;
+        m_lastCommand = command.trimmed().isEmpty() ? typedCommand() : QString::fromUtf8(command).trimmed();
+        m_lastExit = -1;
+        if (!m_lastCommand.isEmpty())
+            QMetaObject::invokeMethod(this, [this, command = m_lastCommand] { emit commandStarted(command); }, Qt::QueuedConnection);
         m_commandTimer.start();
+        if (!m_marks.empty()) m_marks.back().at = QDateTime::currentMSecsSinceEpoch();
         break;
     case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: {
         if (!was) break; // an empty line at the prompt
         m_commandRunning = false;
         const int code = p.has_exit_code ? p.exit_code : 0;
-        if (!m_marks.empty()) m_marks.back().exit = code & 0xff;
+        m_lastExit = code & 0xff;
+        if (!m_marks.empty()) {
+            m_marks.back().exit = code & 0xff;
+            m_marks.back().ms = int(qMin<qint64>(m_commandTimer.elapsed(), INT_MAX));
+        }
         const int secs = int(m_commandTimer.elapsed() / 1000);
         QMetaObject::invokeMethod(this, [this, code, secs] { emit commandFinished(code, secs); }, Qt::QueuedConnection);
         break;
@@ -353,6 +493,13 @@ void TerminalView::childExited(int code)
         damage();
         return;
     }
+    if (Config::instance()->value("wait-after-command").toBool()) {
+        const QByteArray msg = "\r\n\x1b[0;2m[finished with code " + QByteArray::number(code) + " - press any key to close]\x1b[0m";
+        vt(msg.constData(), size_t(msg.size()));
+        m_waitKey = true;
+        damage();
+        return;
+    }
     emit finished(code);
 }
 
@@ -361,6 +508,14 @@ void TerminalView::writePty(const QByteArray &b)
     if (m_exited || b.isEmpty()) return;
     m_out += b;
     if (m_pty) flushPty();
+}
+
+bool TerminalView::writeUser(const QByteArray &b)
+{
+    if (m_readOnly) { emit inputBlocked(); return false; }
+    writePty(b);
+    if (m_idle.isActive()) m_idle.start();
+    return true;
 }
 
 void TerminalView::flushPty()
@@ -386,7 +541,11 @@ void TerminalView::updateMeta()
     GhosttyString s{};
     const QString oldTitle = title();
     if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_TITLE, &s) == GHOSTTY_SUCCESS) m_title = QString::fromUtf8(bytes(s)).trimmed();
-    if (m_pty) m_process = QString::fromStdString(Pty::processName(m_pty->foregroundPid()));
+    if (m_pty)
+        if (const QString p = QString::fromStdString(Pty::processName(m_pty->foregroundPid())); p != m_process) {
+            m_process = p;
+            emit processChanged();
+        }
     if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_PWD, &s) == GHOSTTY_SUCCESS && s.len) {
         const QString raw = QString::fromUtf8(bytes(s));
         const QUrl url(raw);
@@ -399,12 +558,147 @@ void TerminalView::updateMeta()
             emit cwdChanged();
         }
     }
+    watchAgent();
     if (title() != oldTitle) emit titleChanged();
+}
+
+// ---- agents ------------------------------------------------------------------------
+
+QHash<QString, TerminalView *> &TerminalView::panes()
+{
+    static QHash<QString, TerminalView *> all;
+    return all;
+}
+
+void TerminalView::changeAgent(const Agent &to)
+{
+    const QVariantMap before = m_agent.map();
+    const QString was = m_agent.state;
+    m_agent = to;
+    if (m_agent.map() == before) return;
+    if (m_agent.name.isEmpty()) m_agentSigns = false;
+    emit agentChanged();
+    if (m_agent.state != was) emit agentTurned(was, m_agent.state);
+}
+
+void TerminalView::agentHook(const QString &name, const QJsonObject &event)
+{
+    Agent a = m_agent;
+    if (a.name.isEmpty()) a.name = name.left(30);
+    a.hook(event);
+    changeAgent(a);
+}
+
+void TerminalView::agentStatus(const QString &name, const QString &state, const QString &text, const QString &task)
+{
+    if (state == "none") { changeAgent(Agent()); return; }
+    Agent a = m_agent;
+    if (a.name.isEmpty()) a.name = name;
+    a.hooked = true;
+    (state == "working" || state == "idle" ? a.detail : a.message) = text.simplified();
+    if (!task.isEmpty()) a.given = task.simplified();
+    a.to(state);
+    changeAgent(a);
+}
+
+void TerminalView::agentSeen()
+{
+    if (!m_agent.unseen) return;
+    m_agent.unseen = false;
+    emit agentChanged();
+}
+
+// For agents that do not report: who is it, and does it seem busy?
+void TerminalView::watchAgent()
+{
+    Agent a = m_agent;
+    const QString known = m_process.section('/', -1);
+    const bool agent = !known.isEmpty() && Config::instance()->value("ai-agents").toString().split(' ', Qt::SkipEmptyParts).contains(known);
+    if (a.name.isEmpty()) {
+        if (!agent) return;
+        a.name = known;
+        a.to("idle");
+        a.unseen = false;
+    } else if (!agent && busyProcess().isEmpty()) { // back at the shell, however it ended
+        changeAgent(Agent());
+        return;
+    }
+    QString rest;
+    const QString sign = Agent::fromTitle(m_title, &rest);
+    if (!sign.isEmpty()) {
+        m_agentSigns = true;
+        static const QRegularExpression generic("^(?:claude(?: code)?|codex)$", QRegularExpression::CaseInsensitiveOption);
+        if (!generic.match(rest).hasMatch()) a.title = rest.left(80);
+    }
+    if (!a.hooked) {
+        if (!sign.isEmpty()) {
+            if (sign == "working") a.to("working");
+            else if (a.state == "working") a.to("done");
+        } else if (!m_lastInput.isValid() || m_lastInput.elapsed() > 1000) { // not just an echo
+            if (!m_agentOutput.isValid() || m_agentOutput.elapsed() > 1500) m_agentBurst.start();
+            m_agentOutput.start();
+            if (m_agentBurst.elapsed() > 1500) a.to("working");
+            m_agentQuiet.start();
+        }
+    }
+    changeAgent(a);
+}
+
+QVariantMap TerminalView::lastRun(bool withOutput) const
+{
+    QVariantMap m{{"command", m_lastCommand}, {"exit_code", m_lastExit}, {"running", m_commandRunning}};
+    if (!withOutput) return m;
+    GhosttySelection s{};
+    m["output"] = lastOutput(s) ? selectionText(&s) : QString();
+    return m;
+}
+
+// What was typed at the prompt that is just being left. The cells know.
+QString TerminalView::typedCommand() const
+{
+    if (m_marks.empty() || m_marks.back().manual) return {};
+    GhosttyPointCoordinate from{};
+    uint16_t to = 0;
+    if (ghostty_tracked_grid_ref_point(m_marks.back().ref, GHOSTTY_POINT_TAG_ACTIVE, &from) != GHOSTTY_SUCCESS) return {};
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &to);
+    QString out;
+    for (uint32_t y = from.y; y <= to && y < uint32_t(m_rows); ++y) {
+        QString line;
+        bool wrapped = false;
+        for (int x = 0; x < m_cols; ++x) {
+            GhosttyPoint pt{};
+            pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+            pt.value.coordinate = {uint16_t(x), y};
+            GhosttyGridRef r{};
+            GhosttyCell c = 0;
+            if (ghostty_terminal_grid_ref(m_term, pt, &r) != GHOSTTY_SUCCESS || ghostty_grid_ref_cell(&r, &c) != GHOSTTY_SUCCESS) continue;
+            if (!x) {
+                GhosttyRow row = 0;
+                if (ghostty_grid_ref_row(&r, &row) == GHOSTTY_SUCCESS) ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrapped);
+            }
+            GhosttyCellSemanticContent kind = GHOSTTY_CELL_SEMANTIC_OUTPUT;
+            GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+            uint32_t cp = 0;
+            ghostty_cell_get(c, GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &kind);
+            ghostty_cell_get(c, GHOSTTY_CELL_DATA_WIDE, &wide);
+            ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+            // A shell may leave the last cell of a full line untouched where a space belongs.
+            const bool gap = wrapped && !line.isEmpty() && cp <= 0x20;
+            if ((kind != GHOSTTY_CELL_SEMANTIC_INPUT && !gap) || wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
+            const char32_t u = cp >= 0x20 ? cp : U' ';
+            line += QString::fromUcs4(&u, 1);
+        }
+        out += wrapped ? line : line.trimmed() + '\n';
+    }
+    return out.trimmed();
 }
 
 QString TerminalView::title() const
 {
-    if (!m_title.isEmpty()) return m_title;
+    if (!m_title.isEmpty()) {
+        QString rest;
+        return m_agent.name.isEmpty() || Agent::fromTitle(m_title, &rest).isEmpty() ? m_title : rest;
+    }
     if (!m_process.isEmpty()) return m_process;
     return QStringLiteral("shell");
 }
@@ -427,7 +721,7 @@ QString TerminalView::currentDirectory() const
     return m_cwd;
 }
 
-void TerminalView::sendBytes(const QByteArray &b) { writePty(b); }
+void TerminalView::sendBytes(const QByteArray &b) { writeUser(b); }
 
 void TerminalView::sendEscaped(const QString &text)
 {
@@ -442,6 +736,5 @@ void TerminalView::sendEscaped(const QString &text)
         else if (c == 'x' && i + 2 < in.size()) { out += char(in.mid(i + 1, 2).toInt(nullptr, 16)); i += 2; }
         else out += c;
     }
-    writePty(out);
-    emit typed(out);
+    if (writeUser(out)) emit typed(out);
 }

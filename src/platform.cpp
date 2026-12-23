@@ -1,4 +1,4 @@
-// itCRT - the few things that differ between Linux and macOS. GPL-3.0-or-later.
+// axeTerm - the few things that differ between Linux and macOS. GPL-3.0-or-later.
 #include "platform.h"
 #include <QDir>
 #include <QDirIterator>
@@ -21,10 +21,10 @@ QString Platform::loginShell()
 static QString resourcesDir()
 {
     static const QString dir = [] {
-        const QString out = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/itcrt";
-        QDirIterator it(":/itcrt/shell-integration", QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString src = it.next(), dst = out + src.mid(int(qstrlen(":/itcrt")));
+        const QString out = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/axeterm";
+        for (const char *part : {":/axeterm/shell-integration", ":/axeterm/claude"})
+        for (QDirIterator it(part, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories); it.hasNext();) {
+            const QString src = it.next(), dst = out + src.mid(int(qstrlen(":/axeterm")));
             QFile in(src), have(dst);
             if (!in.open(QIODevice::ReadOnly)) continue;
             const QByteArray data = in.readAll();
@@ -37,6 +37,8 @@ static QString resourcesDir()
     }();
     return dir;
 }
+
+QString Platform::claudePlugin() { return resourcesDir() + "/claude"; }
 
 void Platform::injectShellIntegration(const QString &shell, QStringList &args, QHash<QString, QString> &env)
 {
@@ -75,6 +77,6 @@ void Platform::notify(const QString &title, const QString &body)
                              "-e", "end run", title, body});
 #else
     const QString exe = QStandardPaths::findExecutable("notify-send");
-    if (!exe.isEmpty()) QProcess::startDetached(exe, {"--app-name=itCRT", "--", title, body.toHtmlEscaped()});
+    if (!exe.isEmpty()) QProcess::startDetached(exe, {"--app-name=axeTerm", "--", title, body.toHtmlEscaped()});
 #endif
 }

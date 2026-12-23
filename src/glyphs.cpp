@@ -1,4 +1,4 @@
-// itCRT - font shaping and the glyph atlas. GPL-3.0-or-later.
+// axeTerm - font shaping and the glyph atlas. GPL-3.0-or-later.
 #include "glyphs.h"
 #include <QFontMetrics>
 #include <QFontMetricsF>
@@ -24,7 +24,8 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
     const bool pixel = key.pixels > 0;
     for (int s = 0; s < 4; ++s) {
         QFont f;
-        f.setFamilies({key.family, QStringLiteral("JetBrainsMono Nerd Font Mono"), QStringLiteral("monospace")});
+        const QString own = s == (Bold | Italic) ? key.boldItalic : s == Bold ? key.bold : s == Italic ? key.italic : QString();
+        f.setFamilies({own.isEmpty() ? key.family : own, key.family, QStringLiteral("JetBrainsMono Nerd Font Mono"), QStringLiteral("monospace")});
         f.setStyleHint(QFont::Monospace);
         f.setPixelSize(pixel ? key.pixels : qMax(4, int(std::lround(key.pixelSize))));
         f.setBold(s & Bold);
@@ -39,6 +40,20 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
             f.setFeature("calt", 0);
             f.setFeature("clig", 0);
         }
+        if (s == 0 && !key.styleName.isEmpty()) f.setStyleName(key.styleName);
+        for (const QString &v : key.variation.split(',', Qt::SkipEmptyParts)) { // "wght=450"
+            bool ok = false;
+            const auto axis = QFont::Tag::fromString(v.section('=', 0, 0).trimmed());
+            const float to = v.section('=', 1).toFloat(&ok);
+            if (axis && ok) f.setVariableAxis(*axis, to);
+        }
+        for (QString t : key.features.split(',', Qt::SkipEmptyParts)) { // "ss01, cv02=3, -calt"
+            t = t.trimmed();
+            const bool off = t.startsWith('-');
+            if (off || t.startsWith('+')) t.remove(0, 1);
+            const auto tag = QFont::Tag::fromString(t.section('=', 0, 0).trimmed());
+            if (tag) f.setFeature(*tag, off ? 0 : t.contains('=') ? t.section('=', 1).toUInt() : 1);
+        }
         m_fonts[s] = f;
     }
     const QRawFont raw = QRawFont::fromFont(m_fonts[0]);
@@ -50,8 +65,8 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
     m_cw = qMax(2, int(std::lround(advance + key.letterSpacing)));
     m_ch = qMax(4, int(std::lround(natural * key.lineHeight)));
     m_baseline = int(std::lround(ascent)) + int(std::lround((m_ch - natural) / 2 + key.baselineShift));
-    m_thick = qMax(1, int(std::lround(key.pixelSize / 14)));
-    m_underline = qMin(m_ch - m_thick, m_baseline + qMax(m_thick + 1, int(std::lround(raw.descent() * 0.45))));
+    m_thick = key.underlineThickness > 0 ? qMin(key.underlineThickness, m_ch / 2) : qMax(1, int(std::lround(key.pixelSize / 14)));
+    m_underline = qBound(0, m_baseline + qMax(m_thick + 1, int(std::lround(raw.descent() * 0.45))) + int(std::lround(key.underlineOffset)), m_ch - m_thick);
     m_image = QImage(1024, 512, QImage::Format_RGBA8888_Premultiplied);
     m_image.fill(Qt::transparent);
     // The top left corner is solid white; plain rectangles sample from it.
@@ -117,6 +132,7 @@ const AtlasRect &GlyphCache::glyph(const QRawFont &font, quint32 index, double s
     run.setGlyphIndexes({index});
     run.setPositions({QPointF(0, 0)});
     p.drawGlyphRun(QPointF(0, 0), run);
+    if (m_key.thicken && m_key.pixels == 0) p.drawGlyphRun(QPointF(0.4 / scale, 0), run);
     p.end();
     // White text gives equal channels; anything else is a color glyph.
     bool color = false;

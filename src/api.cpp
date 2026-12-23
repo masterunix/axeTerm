@@ -1,0 +1,390 @@
+// axeTerm - what scripts and plugins can ask for, and what they are told. GPL-3.0-or-later.
+#include "ai.h"
+#include "api.h"
+#include "config.h"
+#include "platform.h"
+#include "terminalview.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QStandardPaths>
+#include <QTimer>
+
+static Api *g_api = nullptr;
+Api *Api::instance() { return g_api; }
+
+Api::Api(QObject *parent) : QObject(parent)
+{
+    g_api = this;
+    connect(Config::instance(), &Config::changed, this, &Api::syncPlugins);
+    QTimer::singleShot(0, this, &Api::syncPlugins);
+}
+
+Api::~Api()
+{
+    for (const QString &n : m_plugins.keys()) stopPlugin(n);
+    g_api = nullptr;
+}
+
+static QByteArray line(const QJsonObject &o) { return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n'; }
+
+// ---- requests -------------------------------------------------------------------
+
+QJsonObject Api::describe(TerminalView *t) const
+{
+    return {{"pane", t->paneId()}, {"title", t->title()}, {"folder", t->currentDirectory()}, {"process", t->process()},
+            {"focused", t->hasActiveFocus()}, {"last_focus", t->lastFocus()}, {"columns", t->gridSize().width()}, {"rows", t->gridSize().height()},
+            {"running", t->running()}, {"agent", QJsonObject::fromVariantMap(t->agent())}};
+}
+
+QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, const QString &plugin, QString *error)
+{
+    auto fail = [&](const QString &why) { *error = why; return QJsonObject(); };
+    const QJsonObject ok{{"ok", true}};
+    const QString id = p.value("pane").toString(), text = p.value("text").toString();
+    TerminalView *t = TerminalView::panes().value(id);
+
+    static const QStringList forPanes = {"hook", "status", "title", "badge", "tab_color", "notify"};
+    if (forPanes.contains(method)) {
+        if (!t) return fail("no such pane");
+        if (method == "hook") t->agentHook(p.value("agent").toString(), p.value("event").toObject());
+        else if (method == "status") {
+            static const QStringList states = {"idle", "working", "waiting", "done", "failed", "none"};
+            const QString s = p.value("state").toString();
+            if (!states.contains(s)) return fail("state is one of " + states.join(", "));
+            t->agentStatus(p.value("agent").toString("agent").left(30), s, text.left(200), p.value("task").toString().left(80));
+        }
+        else if (method == "title") t->setProperty("givenTitle", text.simplified().left(200));
+        else if (method == "badge") t->setProperty("givenBadge", text.simplified().left(100));
+        else if (method == "tab_color") {
+            if (!text.isEmpty() && !QColor::isValidColorName(text)) return fail("not a color");
+            t->setProperty("givenColor", text);
+        }
+        else emit t->notification(p.value("title").toString("axeTerm").left(100), p.value("body").toString().left(500));
+        return ok;
+    }
+
+    if (trust != Full) return fail("not allowed: set \"api = true\" in the configuration to let scripts do this");
+    if (method == "list") {
+        QJsonArray l;
+        for (auto *v : TerminalView::panes()) l << describe(v);
+        return {{"panes", l}};
+    }
+    if (method == "log") { qInfo("%s: %s", qPrintable(plugin), qPrintable(text)); return ok; }
+    if (method == "say") { emit said(text.left(300)); return ok; }
+    if (method == "command") { // an entry in the command palette
+        if (plugin.isEmpty()) return fail("only plugins have commands");
+        const QString own = p.value("id").toString(), title = p.value("title").toString();
+        if (own.isEmpty() || title.isEmpty()) return fail("needs id and title");
+        m_commands.removeIf([&](const QVariant &c) { return c.toMap()["plugin"] == plugin && c.toMap()["id"] == own; });
+        m_commands << QVariantMap{{"plugin", plugin}, {"id", own}, {"title", title.left(100)}};
+        emit commandsChanged();
+        return ok;
+    }
+    if (method == "status_bar") {
+        if (plugin.isEmpty()) return fail("only plugins have a place in the status bar");
+        m_status[plugin] = text.simplified().left(80);
+        emit statusTextChanged();
+        return ok;
+    }
+    if (method == "action") {
+        const QString what = p.value("action").toString();
+        if (what.isEmpty()) return fail("needs action");
+        if (!id.isEmpty() && !t) return fail("no such pane");
+        emit performIn(t, what);
+        return ok;
+    }
+    auto hide = [&](const QString &s) { return p.value("redact").toBool() && Config::instance()->value("ai-redact").toBool() ? Ai::redact(s) : s; };
+    if (!t) return fail(QStringList{"text", "send", "focus", "last_run"}.contains(method) ? "no such pane" : "unknown method " + method);
+    if (method == "text") {
+        const QString what = p.value("what").toString("all");
+        QString out = what == "selection" ? t->selectedText() : t->screenText();
+        if (what == "screen") out = out.split('\n').last(qMin<qsizetype>(out.count('\n') + 1, t->gridSize().height())).join('\n');
+        return {{"text", hide(out)}};
+    }
+    if (method == "last_run") {
+        QVariantMap r = t->lastRun();
+        for (const char *k : {"command", "output"}) r[k] = hide(r.value(k).toString());
+        return QJsonObject::fromVariantMap(r);
+    }
+    if (method == "send") {
+        if (p.value("paste").toBool()) t->pasteText(text, true);
+        else t->sendBytes(text.toUtf8());
+        return ok;
+    }
+    if (method == "focus") { emit revealPane(t); return ok; }
+    return fail("unknown method " + method);
+}
+
+void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
+{
+    QJsonParseError bad;
+    const QJsonObject in = QJsonDocument::fromJson(raw, &bad).object();
+    QJsonObject out;
+    if (in.contains("id")) out["id"] = in["id"];
+    QString error;
+    const Trust trust = Config::instance()->value("api").toBool() ? Full : Pane;
+    if (bad.error != QJsonParseError::NoError) error = bad.errorString();
+    else if (in.value("method").toString() == "subscribe") {
+        if (trust != Full) error = "not allowed: set \"api = true\" in the configuration to let scripts do this";
+        else {
+            QSet<QString> want;
+            for (const QJsonValue &v : in.value("params").toObject().value("events").toArray()) want << v.toString();
+            if (!m_listeners.contains(s)) connect(s, &QObject::destroyed, this, [this, s] { m_listeners.remove(s); });
+            m_listeners[s] = want;
+            out["result"] = QJsonObject{{"ok", true}};
+        }
+    } else {
+        out["result"] = call(in.value("method").toString(), in.value("params").toObject(), trust, {}, &error);
+    }
+    if (!error.isEmpty()) { out.remove("result"); out["error"] = error; }
+    s->write(line(out));
+    s->flush();
+}
+
+// ---- events ---------------------------------------------------------------------
+
+void Api::tell(const QString &event, QJsonObject what)
+{
+    if (m_plugins.isEmpty() && m_listeners.isEmpty()) return;
+    what["event"] = event;
+    const QByteArray l = line(what);
+    for (const Plugin &p : std::as_const(m_plugins))
+        // One that does not read is not allowed to fill our memory.
+        if (p.process && p.process->state() == QProcess::Running && p.process->bytesToWrite() < (1 << 20)) p.process->write(l);
+    for (auto it = m_listeners.cbegin(); it != m_listeners.cend(); ++it)
+        if ((it.value().isEmpty() || it.value().contains(event)) && it.key()->bytesToWrite() < (1 << 20)) { it.key()->write(l); it.key()->flush(); }
+}
+
+void Api::adopt(TerminalView *t)
+{
+    const QString id = t->paneId();
+    tell("pane_opened", {{"pane", id}});
+    connect(t, &QObject::destroyed, this, [this, id] { tell("pane_closed", {{"pane", id}}); emit agentsChanged(); });
+    connect(t, &TerminalView::titleChanged, this, [this, t, id] { tell("title", {{"pane", id}, {"title", t->title()}}); });
+    connect(t, &TerminalView::cwdChanged, this, [this, t, id] { tell("folder", {{"pane", id}, {"folder", t->cwd()}}); });
+    connect(t, &TerminalView::processChanged, this, [this, t, id] { tell("process", {{"pane", id}, {"process", t->process()}}); });
+    connect(t, &TerminalView::bell, this, [this, id] { tell("bell", {{"pane", id}}); });
+    connect(t, &TerminalView::commandStarted, this, [this, id](const QString &c) { tell("command_started", {{"pane", id}, {"command", c}}); });
+    connect(t, &TerminalView::commandFinished, this, [this, t, id](int code, int secs) {
+        tell("command_finished", {{"pane", id}, {"command", t->lastRun(false).value("command").toString()}, {"exit_code", code}, {"seconds", secs}});
+    });
+    connect(t, &QQuickItem::activeFocusChanged, this, [this, id](bool on) { if (on) tell("focus", {{"pane", id}}); });
+    connect(t, &TerminalView::agentChanged, this, [this, t, id] {
+        tell("agent", {{"pane", id}, {"agent", QJsonObject::fromVariantMap(t->agent())}});
+        emit agentsChanged();
+    });
+}
+
+QVariantList Api::agents() const
+{
+    static const QStringList order = {"waiting", "failed", "done", "working", "idle"};
+    QVariantList l;
+    for (auto *t : TerminalView::panes()) {
+        QVariantMap a = t->agent();
+        if (a.isEmpty()) continue;
+        a["pane"] = t->paneId();
+        a["folder"] = t->folder();
+        a["title"] = t->title();
+        l << a;
+    }
+    std::sort(l.begin(), l.end(), [&](const QVariant &x, const QVariant &y) {
+        const QVariantMap a = x.toMap(), b = y.toMap();
+        const auto i = order.indexOf(a["state"].toString()), j = order.indexOf(b["state"].toString());
+        return i != j ? i < j : a["since"].toLongLong() < b["since"].toLongLong();
+    });
+    return l;
+}
+
+QString Api::nextAgent() const
+{
+    for (const QVariant &v : agents()) {
+        const QVariantMap a = v.toMap();
+        auto *t = TerminalView::panes().value(a["pane"].toString());
+        const QString s = a["state"].toString();
+        if (t && !t->hasActiveFocus() && (s == "waiting" || ((s == "done" || s == "failed") && a["unseen"].toBool()))) return t->paneId();
+    }
+    return {};
+}
+
+void Api::reveal(const QString &pane) { if (auto *t = TerminalView::panes().value(pane)) emit revealPane(t); }
+
+// ---- plugins ----------------------------------------------------------------------
+
+QString Api::pluginDir() { return QFileInfo(Config::instance()->path()).absolutePath() + "/plugins"; }
+
+// A plugin is an executable file, or a folder with an executable called "main" in it.
+QString Api::programOf(const QString &name)
+{
+    if (name.isEmpty() || name.contains('/') || name.startsWith('.')) return {};
+    const QDir dir(pluginDir());
+    const QFileInfo own(dir.filePath(name));
+    if (own.isFile()) return own.isExecutable() ? own.absoluteFilePath() : QString();
+    for (const QFileInfo &i : QDir(own.absoluteFilePath()).entryInfoList({"main", "main.*"}, QDir::Files))
+        if (i.isExecutable()) return i.absoluteFilePath();
+    return {};
+}
+
+QVariantList Api::plugins() const
+{
+    QStringList names;
+    for (const QFileInfo &i : QDir(pluginDir()).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) names << i.fileName();
+    const QStringList on = Config::instance()->list("plugin");
+    for (const QString &n : on) if (!names.contains(n)) names << n;
+    QVariantList l;
+    for (const QString &n : std::as_const(names)) {
+        const Plugin p = m_plugins.value(n);
+        l << QVariantMap{{"name", n}, {"on", on.contains(n)}, {"running", p.process && p.process->state() == QProcess::Running},
+                         {"error", !p.error.isEmpty() ? p.error : programOf(n).isEmpty() ? tr("nothing executable there") : QString()}};
+    }
+    return l;
+}
+
+void Api::setPlugin(const QString &name, bool on)
+{
+    if (on && m_plugins.contains(name) && !m_plugins[name].process) m_plugins.remove(name); // forget old failures
+    Config::instance()->setListed("plugin", name, on);
+}
+
+void Api::syncPlugins()
+{
+    const QStringList want = Config::instance()->list("plugin");
+    bool changed = false;
+    for (const QString &n : m_plugins.keys())
+        if (!want.contains(n)) { stopPlugin(n); changed = true; }
+    for (const QString &n : want)
+        if (!m_plugins.contains(n)) { startPlugin(n); changed = true; }
+    if (changed) emit pluginsChanged();
+}
+
+void Api::startPlugin(const QString &name)
+{
+    Plugin &p = m_plugins[name];
+    const QString program = programOf(name);
+    if (program.isEmpty()) { p.error = tr("nothing executable called that in %1").arg(pluginDir()); return; }
+    p.stopping = false;
+    p.process = new QProcess(this);
+    QProcess *proc = p.process;
+    proc->setWorkingDirectory(QFileInfo(program).absolutePath());
+    proc->setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    connect(proc, &QProcess::readyReadStandardOutput, this, [this, name, proc] {
+        while (proc->canReadLine()) pluginLine(name, proc->readLine());
+        if (proc->bytesAvailable() > (8 << 20)) proc->kill(); // that is no line
+    });
+    connect(proc, &QProcess::started, this, &Api::pluginsChanged);
+    auto ended = [this, name, proc] {
+        if (m_plugins.value(name).process != proc) return;
+        Plugin &p = m_plugins[name];
+        p.process = nullptr;
+        forget(name);
+        proc->deleteLater();
+        if (p.stopping) return;
+        if (++p.crashes < 3) {
+            p.error = tr("ended, starting it again");
+            QTimer::singleShot(1000 * p.crashes, this, [this, name] { if (m_plugins.contains(name) && !m_plugins[name].process) startPlugin(name); });
+        } else {
+            p.error = tr("ended three times, given up");
+            emit said(tr("The plugin %1 keeps ending").arg(name));
+        }
+        emit pluginsChanged();
+    };
+    connect(proc, &QProcess::finished, this, ended);
+    connect(proc, &QProcess::errorOccurred, this, [ended](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) ended(); });
+    p.error.clear();
+    proc->start(program, QStringList());
+    proc->write(line({{"event", "hello"}, {"version", AXETERM_VERSION}, {"name", name}, {"folder", QFileInfo(program).absolutePath()}}));
+}
+
+void Api::stopPlugin(const QString &name)
+{
+    const Plugin p = m_plugins.take(name);
+    forget(name);
+    if (!p.process) return;
+    p.process->disconnect(this);
+    p.process->closeWriteChannel(); // the polite way: end of input
+    p.process->terminate();
+    if (!p.process->waitForFinished(300)) p.process->kill();
+    p.process->waitForFinished(200);
+    p.process->deleteLater();
+}
+
+void Api::forget(const QString &plugin)
+{
+    if (m_commands.removeIf([&](const QVariant &c) { return c.toMap()["plugin"] == plugin; })) emit commandsChanged();
+    if (m_status.remove(plugin)) emit statusTextChanged();
+}
+
+void Api::pluginLine(const QString &name, const QByteArray &raw)
+{
+    const QJsonObject in = QJsonDocument::fromJson(raw).object();
+    if (in.isEmpty()) return;
+    QString error;
+    QJsonObject out, result = call(in.value("method").toString(), in.value("params").toObject(), Full, name, &error);
+    if (!in.contains("id") && error.isEmpty()) return;
+    if (in.contains("id")) out["id"] = in["id"];
+    if (error.isEmpty()) out["result"] = result;
+    else out["error"] = error;
+    if (auto *p = m_plugins.value(name).process) p->write(line(out));
+}
+
+void Api::runCommand(const QString &plugin, const QString &id, const QString &pane)
+{
+    if (auto *p = m_plugins.value(plugin).process) p->write(line({{"event", "command"}, {"id", id}, {"pane", pane}}));
+}
+
+QString Api::statusText() const
+{
+    QStringList l;
+    for (const QString &s : m_status) if (!s.isEmpty()) l << s;
+    return l.join("  ");
+}
+
+// ---- Claude Code -------------------------------------------------------------------
+
+static QString claudeDir()
+{
+    const QString d = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    return d.isEmpty() ? QDir::homePath() + "/.claude" : d;
+}
+
+bool Api::claudeInstalled() const { return !QStandardPaths::findExecutable("claude").isEmpty(); }
+
+bool Api::claudeConnected() const
+{
+    QFile f(claudeDir() + "/settings.json");
+    return f.open(QIODevice::ReadOnly) && QJsonDocument::fromJson(f.readAll()).object().value("enabledPlugins").toObject().value("axeterm@axeterm").toBool();
+}
+
+// Claude Code's own plugin commands do the work, so that its settings are never
+// edited from outside and "claude plugin" can undo it.
+void Api::connectClaude(bool on)
+{
+    const QString claude = QStandardPaths::findExecutable("claude");
+    if (claude.isEmpty()) { emit said(tr("Claude Code is not installed")); return; }
+    QList<QStringList> steps;
+    if (on) steps = {{"plugin", "marketplace", "add", Platform::claudePlugin()}, {"plugin", "install", "axeterm@axeterm"}};
+    else steps = {{"plugin", "uninstall", "axeterm@axeterm"}, {"plugin", "marketplace", "remove", "axeterm"}};
+    auto *p = new QProcess(this);
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    p->setStandardInputFile(QProcess::nullDevice());
+    p->setWorkingDirectory(QDir::homePath());
+    auto left = std::make_shared<QList<QStringList>>(steps);
+    auto next = [this, p, left, claude, on](int code) {
+        if (code != 0) {
+            const QString why = QString::fromUtf8(p->readAll()).simplified();
+            emit said(tr("Claude Code said: %1").arg(why.right(200)));
+        } else if (!left->isEmpty()) {
+            p->start(claude, left->takeFirst());
+            return;
+        } else {
+            emit said(on ? tr("Connected. Claude sessions started from now on report here") : tr("Disconnected from Claude Code"));
+        }
+        p->deleteLater();
+        emit claudeChanged();
+    };
+    connect(p, &QProcess::finished, this, [next](int code) { next(code); });
+    p->start(claude, left->takeFirst());
+}

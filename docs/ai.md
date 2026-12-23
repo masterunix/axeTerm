@@ -1,0 +1,60 @@
+# Working with AI
+
+## Agents in tabs
+
+Run Claude Code, Codex or another agent in a tab, and the tab tells you about it:
+
+- It takes the name of the task.
+- A spinner means it is working, **?** that it waits for you, **✓** that it is done, **!** that it failed. The signs for "done" and
+  "failed" go away once you have looked.
+- Pointing at the tab shows the current step, such as "Edits login.ts". Vertical tabs show it all the time.
+- You get a notification when an agent you are not looking at needs you or finishes.
+
+Ctrl+Shift+L lists the agents of every tab and window. Ctrl+Shift+J goes to the one that needs you most.
+
+**Connect Claude Code** in Settings, AI, to have it report every step. This installs a small plugin with Claude Code's own
+`claude plugin` command. It does nothing in other terminals and takes about two milliseconds a step. Without it, and for other
+agents, axeTerm goes by the title they set and by their output, which shows working and done but not waiting.
+
+Anything else can report as well: `axectl status working "Runs the tests"`, then `axectl status done`.
+
+## Asking
+
+Ctrl+Shift+Y opens the panel. The command palette and the menu of the right mouse button also have:
+
+- **Explain with AI**: the selection, or the output of the last command.
+- **Fix the last command with AI**
+- **Describe a command to AI**
+
+An answer with a command has a button that puts it at your prompt. Enter in the empty box does the same. It is never run for you.
+
+The first time you choose who answers. axeTerm starts that program on your computer, so it uses the account you are signed in to
+there, and axeTerm itself stores no keys. For a local model, set `ai-command = ollama run llama3.2`.
+
+**What is sent:** your question, the text it is about, the name of the folder and of the operating system, and the conversation so far.
+Nothing is sent before you ask. What looks like a password or key is replaced by `[removed]`; that is a safety net and no guarantee.
+`claude` and `codex` are started without tools or in a read-only sandbox, because text on a screen can come from anybody.
+
+To ask from anywhere, bind a key of your desktop to `axeterm --action ai_ask`.
+
+## Letting AI apps look into the terminal
+
+axeTerm comes with an [MCP](https://modelcontextprotocol.io) server, `axeterm-mcp`. An app that is connected can list panes, read one,
+get the last command with its output, and put a command at the prompt. It cannot run anything.
+
+Set `api = true` first ("Scripts may control panes" in Settings, AI). Then, for example:
+
+```sh
+claude mcp add axeterm -- axeterm-mcp
+codex mcp add axeterm -- axeterm-mcp
+```
+
+Apps with a settings file take this:
+
+```json
+{ "mcpServers": { "axeterm": { "command": "axeterm-mcp" } } }
+```
+
+**ChatGPT's "Work with Apps" on macOS** reads terminals through the system's accessibility interface, but only those on a list that
+OpenAI keeps: Terminal, iTerm, Warp and Prompt. axeTerm offers its text through that interface, so nothing is missing on this side, but it
+is not on the list.

@@ -1,27 +1,21 @@
-// itCRT - every action, look and theme, a few letters away. GPL-3.0-or-later.
+// axeTerm - every action, look and theme, a few letters away. GPL-3.0-or-later.
 import QtQuick
-import ItCRT
+import AxeTerm
 
 Item {
     id: palette
     required property var win
     property bool open: false
     property var hits: []
+    property var chosen: null   // a list of its own instead of the commands: { title, hint, run() }
+    property string prompt: ""
+    property var source: null    // asked again for every letter typed
     anchors.fill: parent
     visible: open
 
-    readonly property var actions: [
-        ["New tab", "new_tab"], ["Close pane", "close_pane"], ["Split right", "split_right"], ["Split down", "split_down"],
-        ["Zoom pane", "toggle_zoom"], ["Equalize panes", "equalize_panes"], ["Type in all panes at once", "toggle_broadcast"],
-        ["Next pane", "next_pane"], ["Rename tab", "rename_tab"], ["New window", "new_window"], ["Find", "search"],
-        ["Copy output of last command", "copy_last_output"], ["Jump to previous prompt", "previous_prompt"],
-        ["Jump to next prompt", "next_prompt"], ["Clear scrollback", "clear"], ["Reset terminal", "reset"],
-        ["Select all", "select_all"], ["Copy", "copy"], ["Paste", "paste"], ["Larger text", "increase_font"],
-        ["Smaller text", "decrease_font"], ["Default text size", "reset_font"], ["Next look", "next_look"], ["Text color…", "pick_text_color"], ["Screen color…", "pick_screen_color"],
-        ["Toggle effects", "toggle_effects"], ["Fullscreen", "toggle_fullscreen"], ["Settings", "settings"],
-        ["Edit configuration file", "open_config"], ["Reload configuration", "reload_config"], ["Close window", "close_window"]]
-
-    function show() {
+    function choose(text, entries, live) { prompt = text; chosen = entries; source = live || null; begin() }
+    function show() { prompt = "Type a command, look or color theme"; chosen = null; source = null; begin() }
+    function begin() {
         open = true
         input.text = ""
         filter()
@@ -29,11 +23,14 @@ Item {
     }
     function hide() { if (open) { open = false; win.refocus() } }
     function all() {
-        const l = actions.map(a => ({ title: a[0], action: a[1], hint: Config.shortcutFor(a[1]) }))
+        const l = win.actions.map(a => ({ title: a[0], action: a[1], hint: Config.shortcutFor(a[1]) }))
         for (const k of Config.looks()) l.push({ title: "Look: " + k.title, action: "look:" + k.name, hint: "" })
         for (const [n, t] of [["top", "top"], ["bottom", "bottom"], ["left", "left (vertical)"], ["right", "right (vertical)"]])
             l.push({ title: "Tabs: " + t, action: "set:tab-position=" + n, hint: "" })
         for (const t of ["auto"].concat(Config.themes())) l.push({ title: "Colors: " + t, action: "set:theme=" + t, hint: "" })
+        for (const p of Config.entries("profile")) l.push({ title: "Open: " + p.name, action: "run:" + p.value, hint: "" })
+        for (const p of Config.entries("snippet")) l.push({ title: "Snippet: " + p.name, action: "text:" + p.value, hint: "" })
+        for (const c of Api.commands) l.push({ title: c.title, action: "plugin:" + c.plugin + ":" + c.id, hint: c.plugin })
         return l
     }
     // Letters in order; consecutive ones and word starts count for more.
@@ -50,8 +47,9 @@ Item {
         return s - text.length / 100
     }
     function filter() {
+        if (source) { hits = source(input.text); list.currentIndex = 0; return }
         const q = input.text.toLowerCase()
-        let l = all()
+        let l = chosen || all()
         if (q) l = l.map(e => ({ e: e, s: score(e.title, q) })).filter(e => e.s >= 0).sort((a, b) => b.s - a.s).map(e => e.e)
         hits = l.slice(0, 200)
         list.currentIndex = 0
@@ -59,7 +57,8 @@ Item {
     function run(i) {
         const h = hits[i]
         hide()
-        if (h) win.perform(h.action)
+        if (h && h.run) h.run()
+        else if (h) win.perform(h.action)
     }
 
     MouseArea { anchors.fill: parent; onClicked: palette.hide(); onWheel: {} }
@@ -85,7 +84,7 @@ Item {
             Keys.onReturnPressed: palette.run(list.currentIndex)
             Keys.onUpPressed: list.decrementCurrentIndex()
             Keys.onDownPressed: list.incrementCurrentIndex()
-            Text { visible: !input.text; text: "Type a command, look or color theme"; color: Config.foreground; opacity: 0.4; font: input.font }
+            Text { visible: !input.text; text: palette.prompt; color: Config.foreground; opacity: 0.4; font: input.font }
         }
         Rectangle { x: 1; y: 52; width: parent.width - 2; height: 1; color: Qt.alpha(Config.foreground, 0.14) }
         ListView {
@@ -102,6 +101,9 @@ Item {
                 width: list.width; height: 32
                 Text {
                     x: 14; anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 40 - (entry.modelData.hint ? 150 : 0)
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     text: entry.modelData.title
                     color: Config.foreground
                     font { family: Config.opts.fontFamily; pixelSize: 13 }

@@ -1,6 +1,6 @@
-// itCRT - right-click menu. GPL-3.0-or-later.
+// axeTerm - right-click menu. GPL-3.0-or-later.
 import QtQuick
-import ItCRT
+import AxeTerm
 
 Item {
     id: menu
@@ -11,9 +11,12 @@ Item {
     visible: open
     function popup(x, y) {
         const has = win.term && win.term.hasSelection
-        items = [["Copy", "copy", has], ["Paste", "paste", true], ["Copy last output", "copy_last_output", true], null,
+        show(x, y, [["Copy", "copy", has], ["Paste", "paste", true], ["Copy last output", "copy_last_output", true], ["Explain with AI", "ai_explain", true], null,
                  ["Split right", "split_right", true], ["Split down", "split_down", true], ["New tab", "new_tab", true], null,
-                 ["Find", "search", true], ["Clear", "clear", true], ["Settings", "settings", true], null, ["Close pane", "close_pane", true]]
+                 ["Find", "search", true], ["Clear", "clear", true], ["Settings", "settings", true], null, ["Close pane", "close_pane", true]])
+    }
+    function show(x, y, entries) {
+        items = entries
         open = true
         box.x = Math.min(x, width - box.width - 6)
         box.y = Math.max(6, Math.min(y, height - box.height - 6))

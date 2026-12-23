@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(itCRT VERSION 0.1.0 LANGUAGES C CXX)
+project(axeTerm VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,26 +24,27 @@ if(NOT GHOSTTY_VT_LIB OR NOT GHOSTTY_VT_INCLUDE)
 endif()
 
 # Everything but main(), shared by the application and its tests.
-qt_add_library(itcrtcore OBJECT
+qt_add_library(axetermcore OBJECT
+    src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/glyphs.cpp src/glyphs.h
     src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
-target_include_directories(itcrtcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
-target_compile_definitions(itcrtcore PUBLIC ITCRT_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
-target_compile_options(itcrtcore PRIVATE -Wall -Wextra)
-target_link_libraries(itcrtcore PUBLIC Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Sql "${GHOSTTY_VT_LIB}")
+target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
+target_compile_definitions(axetermcore PUBLIC AXETERM_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
+target_compile_options(axetermcore PRIVATE -Wall -Wextra)
+target_link_libraries(axetermcore PUBLIC Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Sql "${GHOSTTY_VT_LIB}")
 if(NOT APPLE)
-    target_link_libraries(itcrtcore PUBLIC util)
+    target_link_libraries(axetermcore PUBLIC util)
 endif()
 
-qt_add_shaders(itcrtcore shaders PREFIX "/itcrt" GLSL "300es,330" HLSL 50 MSL 12 FILES
+qt_add_shaders(axetermcore shaders PREFIX "/axeterm" GLSL "300es,330" HLSL 50 MSL 12 FILES
     shaders/cells.vert shaders/cells.frag shaders/screen.vert shaders/screen.frag shaders/blur.frag shaders/persist.frag)
 
 file(GLOB ui RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS ui/*.qml)
-qt_add_resources(itcrtcore ui PREFIX "/itcrt" FILES ${ui})
+qt_add_resources(axetermcore ui PREFIX "/axeterm" FILES ${ui})
 
 set_source_files_properties(app/qml/images/allNoise512.png PROPERTIES QT_RESOURCE_ALIAS noise.png)
-qt_add_resources(itcrtcore noise PREFIX "/itcrt" FILES app/qml/images/allNoise512.png)
+qt_add_resources(axetermcore noise PREFIX "/axeterm" FILES app/qml/images/allNoise512.png)
 
 set(font_dir app/qml/fonts)
 set(fonts
@@ -78,40 +79,54 @@ foreach(f ${fonts})
     get_filename_component(n ${f} NAME)
     set_source_files_properties(${f} PROPERTIES QT_RESOURCE_ALIAS ${n})
 endforeach()
-qt_add_resources(itcrtcore fonts PREFIX "/itcrt/fonts" FILES ${fonts})
+qt_add_resources(axetermcore fonts PREFIX "/axeterm/fonts" FILES ${fonts})
 
 file(GLOB themes RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/themes/*)
-file(GLOB_RECURSE shell RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/shell-integration/*)
-qt_add_resources(itcrtcore data PREFIX "/itcrt" BASE resources FILES resources/config.default resources/icon.png ${themes} ${shell})
+file(GLOB_RECURSE shell RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/shell-integration/* resources/claude/*)
+qt_add_resources(axetermcore data PREFIX "/axeterm" BASE resources FILES resources/config.default resources/icon.png ${themes} ${shell})
 
-qt_add_executable(itcrt src/main.cpp)
+qt_add_executable(axeterm src/main.cpp)
 if(APPLE)
-    target_sources(itcrt PRIVATE resources/itcrt.icns)
-    set_source_files_properties(resources/itcrt.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(axeterm PRIVATE resources/axeterm.icns)
+    set_source_files_properties(resources/axeterm.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
-target_link_libraries(itcrt PRIVATE itcrtcore)
+target_link_libraries(axeterm PRIVATE axetermcore)
+# Runs for every step an agent takes, so it is kept apart from Qt.
+add_executable(axectl src/axectl.cpp)
+qt_add_executable(axeterm-mcp src/mcp.cpp)
+target_link_libraries(axeterm-mcp PRIVATE Qt6::Core Qt6::Network)
+target_compile_definitions(axeterm-mcp PRIVATE AXETERM_VERSION="${PROJECT_VERSION}")
+set_target_properties(axeterm-mcp PROPERTIES MACOSX_BUNDLE OFF)
+set_target_properties(axectl PROPERTIES AUTOMOC OFF MACOSX_BUNDLE OFF)
 
-set_target_properties(itcrt PROPERTIES
+set_target_properties(axeterm PROPERTIES
     MACOSX_BUNDLE ON
-    MACOSX_BUNDLE_GUI_IDENTIFIER io.github.masterunix.itcrt
-    MACOSX_BUNDLE_BUNDLE_NAME itCRT
-    MACOSX_BUNDLE_ICON_FILE itcrt.icns
+    MACOSX_BUNDLE_GUI_IDENTIFIER io.github.masterunix.axeterm
+    MACOSX_BUNDLE_BUNDLE_NAME axeTerm
+    MACOSX_BUNDLE_ICON_FILE axeterm.icns
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
 include(GNUInstallDirs)
-install(TARGETS itcrt BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS axeterm BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(APPLE)
+    install(TARGETS axectl axeterm-mcp RUNTIME DESTINATION axeterm.app/Contents/MacOS)
+else()
+    install(TARGETS axectl axeterm-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 if(NOT APPLE)
-    install(FILES resources/itcrt.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES resources/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps RENAME itcrt.png)
+    install(FILES resources/axeterm.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES resources/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps RENAME axeterm.png)
 endif()
 
-option(ITCRT_TESTS "Build the tests" ON)
-if(ITCRT_TESTS)
+option(AXETERM_TESTS "Build the tests" ON)
+if(AXETERM_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     enable_testing()
     foreach(name terminal ui)
         qt_add_executable(test_${name} tests/test_${name}.cpp)
-        target_link_libraries(test_${name} PRIVATE itcrtcore Qt6::Test)
+        target_link_libraries(test_${name} PRIVATE axetermcore Qt6::Test)
+        target_compile_definitions(test_${name} PRIVATE AXECTL="$<TARGET_FILE:axectl>" AXEMCP="$<TARGET_FILE:axeterm-mcp>")
+        add_dependencies(test_${name} axectl axeterm-mcp)
         add_test(NAME ${name} COMMAND test_${name})
         # The null backend runs the full scene graph without needing a GPU.
         set_tests_properties(${name} PROPERTIES
