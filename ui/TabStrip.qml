@@ -19,10 +19,11 @@ Item {
     readonly property string expand: Config.opts.tabExpand
     readonly property int rail: 46
     readonly property int full: Math.max(120, Config.opts.tabWidth)
-    readonly property bool open: vertical && (expand === "always" || (expand === "hover" && (hover.hovered || linger.running || renaming >= 0)))
+    readonly property bool open: vertical && (expand === "always" || renaming !== null || (expand === "hover" && (hover.hovered || linger.running)))
     // Space taken from the terminal. Expanding on hover never changes it.
     readonly property int reserved: !visible ? 0 : vertical ? (expand === "always" ? full : rail) : 34
-    property int renaming: -1
+    property var renaming: null // the page whose name is being typed
+    readonly property alias marked: list.currentIndex // the one that is drawn as the active tab
     function rowAt(i) { return list.itemAtIndex(i) }
 
     property bool glassy: false // the effects see to the transparency
@@ -103,21 +104,22 @@ Item {
         onHeightChanged: settle.restart()
         Timer { id: settle; interval: 170; onTriggered: { list.spacing = 0.01; list.spacing = 0 } } // changing it lays everything out again
 
-        delegate: Item {
+        delegate: FocusScope { // the list gives the keyboard to its current one: that is the name being typed
             id: tab
             required property int index
             required property var page
             readonly property bool active: index === strip.current
             readonly property bool hot: over.hovered // of the whole tab, or the close button would hide itself
             HoverHandler { id: over }
-            readonly property bool small: page.pinned && !strip.vertical // only its number
+            readonly property bool editing: strip.renaming === page
+            readonly property bool small: page.pinned && !strip.vertical && !editing // only its number
             readonly property bool roomy: !small && (!strip.vertical || strip.width > strip.rail + 2)
             // The first of a group carries its name; a folded group is only that.
             readonly property string group: page.group
             readonly property bool first: { strip.win.groupStamp; strip.tabs.count; return group !== "" && (index === 0 || strip.tabs.get(index - 1)?.page?.group !== group) }
             readonly property bool away: group !== "" && strip.win.folded.includes(group)
             readonly property int head: !first ? 0 : strip.vertical ? 22 : Math.min(120, groupWidth.width + 18)
-            readonly property int bodyWidth: strip.vertical ? list.width : away ? 0 : small ? list.pinWidth : list.tabWidth
+            readonly property int bodyWidth: strip.vertical ? list.width : away ? 0 : small ? list.pinWidth : editing ? Math.max(200, list.tabWidth) : list.tabWidth
             readonly property int bodyHeight: !strip.vertical ? list.height : away ? 0 : told && strip.expand !== "never" ? 50 : 34
             readonly property alias body: body
             // Not the colors that say how things are going.
@@ -241,7 +243,7 @@ Item {
                     if (m.button === Qt.MiddleButton) { if (!tab.page.pinned) strip.win.closeTab(tab.index) }
                     else if (m.button === Qt.RightButton) { strip.win.selectTab(tab.index); const at = mapToItem(null, m.x, m.y); strip.win.tabMenu(at.x, at.y) }
                 }
-                onDoubleClicked: strip.renaming = tab.index
+                onDoubleClicked: strip.renaming = tab.page
             }
             Item { // An opening bar uncovers this. Nothing in it moves or gets shortened anew on the way.
                 width: strip.vertical ? strip.full : body.width
@@ -285,7 +287,7 @@ Item {
                 }
                 Letters {
                     id: label
-                    visible: tab.roomy && strip.renaming !== tab.index
+                    visible: tab.roomy && !tab.editing
                     anchors { left: strip.edge === "right" ? parent.left : badge.right; leftMargin: strip.edge === "right" ? 12 : badge.visible ? 7 : 0; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: (tab.hot || tab.page.pinned) && tab.roomy ? 30 : 12; verticalCenter: parent.verticalCenter; verticalCenterOffset: second.visible ? -8 : 0 }
                     text: tab.page.title + (tab.page.panes.length > 1 ? " (" + tab.page.panes.length + ")" : "") + (tab.page.broadcast ? "  ⇉" : "")
                     elide: tab.told && tab.page.agent.task ? Text.ElideRight : Text.ElideMiddle // paths matter at both ends
@@ -302,7 +304,7 @@ Item {
                     opacity: tab.toned && tab.fresh ? 1 : 0.6
                 }
                 Rectangle {
-                    visible: tab.roomy && tab.hot && strip.renaming !== tab.index && !tab.page.pinned
+                    visible: tab.roomy && tab.hot && !tab.editing && !tab.page.pinned
                     anchors { right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                     width: 16; height: strip.letters + 5
                     color: close.containsMouse ? strip.ink : "transparent"
@@ -310,13 +312,13 @@ Item {
                     MouseArea { id: close; anchors.fill: parent; hoverEnabled: true; onClicked: strip.win.closeTab(tab.index) }
                 }
                 Text { // pinned, where others have their cross
-                    visible: tab.roomy && tab.page.pinned && strip.renaming !== tab.index
+                    visible: tab.roomy && tab.page.pinned && !tab.editing
                     anchors { right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 11; verticalCenter: parent.verticalCenter }
                     text: "\ueba0"; color: strip.ink; opacity: 0.6
                     font { family: "JetBrainsMono Nerd Font Mono"; pixelSize: 14 }
                 }
                 Loader {
-                    active: strip.renaming === tab.index
+                    active: tab.editing
                     anchors { left: strip.edge === "right" ? parent.left : badge.right; leftMargin: strip.edge === "right" ? 12 : 6; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
                     sourceComponent: TextInput {
                         text: tab.page.title
@@ -326,13 +328,13 @@ Item {
                         selectedTextColor: strip.base
                         font { family: strip.cfg.opts.fontFamily; pixelSize: strip.letters }
                         function done(keep) {
-                            if (strip.renaming < 0) return
+                            if (!strip.renaming) return
                             if (keep && tab.page.tmux) tab.page.tmux.rename(tab.page.tmuxWindow, text.trim())
                             else if (keep) tab.page.customTitle = text.trim() // empty: automatic again
-                            strip.renaming = -1
+                            strip.renaming = null
                             strip.win.refocus()
                         }
-                        Component.onCompleted: { forceActiveFocus(); selectAll() }
+                        Component.onCompleted: { forceActiveFocus(); selectAll(); Qt.callLater(() => { if (tab.editing) list.positionViewAtIndex(tab.index, ListView.Contain) }) }
                         Keys.onReturnPressed: done(true)
                         Keys.onEscapePressed: done(false)
                         onActiveFocusChanged: if (!activeFocus) done(true)

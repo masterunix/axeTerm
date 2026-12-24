@@ -672,7 +672,9 @@ Config *Config::profile(const QString &name)
     if (Config *c = m_profiles.value(name)) return c;
     const QString file = profileFile(name);
     if (file.isEmpty() || !QFileInfo(file).isFile()) return this;
-    return m_profiles[name] = new Config(file, this);
+    auto *c = new Config(file, this);
+    connect(c, &Config::said, this, &Config::said);
+    return m_profiles[name] = c;
 }
 
 static QString slug(const QString &title);
@@ -1211,6 +1213,23 @@ bool Config::setsLater(const QString &file, const QString &key, int index, int d
     return false;
 }
 
+// What an included file says stays as it is, because others may include it as well. But whoever changes that here has to know.
+void Config::tellIncluded(const QStringList &keys, int index)
+{
+    QFile f(m_path);
+    if (!f.open(QIODevice::ReadOnly)) return;
+    for (const QString &raw : QString::fromUtf8(f.readAll()).split('\n')) {
+        if (raw.section('=', 0, 0).trimmed() != "config-file") continue;
+        const QString file = included(m_path, unquote(raw.section('=', 1).trimmed()));
+        QStringList held;
+        for (const QString &k : keys) if (setsLater(file, k, index)) held << k;
+        if (held.isEmpty()) continue;
+        const QString more = held.size() > 4 ? tr(" and %n more", nullptr, int(held.size() - 3)).replace("%n", QString::number(held.size() - 3)) : QString();
+        emit said(tr("%1 still sets %2").arg(QFileInfo(file).fileName(), (more.isEmpty() ? held : held.first(3)).join(", ") + more));
+        return;
+    }
+}
+
 void Config::flush()
 {
     if (m_pending.isEmpty()) return;
@@ -1275,6 +1294,7 @@ void Config::applyLook(const QString &name)
     set("look", name);
     flush();
     load();
+    tellIncluded(masked + kThemeKeys);
 }
 
 void Config::nextLook()
@@ -1590,6 +1610,8 @@ void Config::unset(const QString &key)
     m_pending.append({key, QString()});
     flush();
     load();
+    const QString index = key.section('#', 1);
+    if (isSet(key)) tellIncluded({key.section('#', 0, 0)}, index.isEmpty() ? -1 : index.toInt());
 }
 
 QColor Config::color(const QString &which) const

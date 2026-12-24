@@ -861,6 +861,260 @@ private slots:
         t->printForTest("exit\r\n\x1b]133;C\x07logout\r\n");
         QCOMPARE(last(), QString("exit|logout|-1"));
     }
+    void longCommandsAreRead()
+    {
+        const QByteArray prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+        for (const QSize size : {QSize(800, 480), QSize(800, 1400)}) {
+            auto *t = open("sleep 30", size);
+            const int cols = t->gridSize().width(), rows = t->gridSize().height();
+            for (int n : {1, rows - 2, rows - 1, rows, 37, 38, 39, 40, 41, 120}) {
+                for (int less : {0, 7}) { // and where it ends just at the edge: "$ echo " are seven
+                    QSignalSpy began(t, &TerminalView::commandStarted), ended(t, &TerminalView::commandFinished);
+                    const QByteArray command = "echo " + QByteArray(n * cols - less, 'a');
+                    t->printForTest("\x1b[2J\x1b[3J\x1b[H" + prompt + command + "\r\n\x1b]133;C\x07RESULT\r\n\x1b]133;D;0\x07" + prompt);
+                    QCoreApplication::processEvents();
+                    const QVariantMap m = t->lastRun();
+                    const QByteArray at = QByteArray::number(rows) + " rows, " + QByteArray::number(n) + " of command, less " + QByteArray::number(less);
+                    QVERIFY2(m["command"].toString().toUtf8() == command, at);
+                    QVERIFY2(m["output"].toString().trimmed() == "RESULT", at);
+                    QCOMPARE(began.size(), 1);
+                    QCOMPARE(ended.size(), 1);
+                }
+            }
+            // One that printed nothing does not take what the next one did.
+            t->printForTest("\x1b[2J\x1b[3J\x1b[H" + prompt + "silent\r\n\x1b]133;C\x07\x1b]133;D;0\x07" + prompt + "loud\r\n\x1b]133;C\x07LOUD\r\n\x1b]133;D;0\x07" + prompt);
+            QCOMPARE(t->runAt(0)["command"].toString(), QString("silent"));
+            QCOMPARE(t->runAt(0)["output"].toString(), QString());
+            QCOMPARE(t->runAt(1)["output"].toString().trimmed(), QString("LOUD"));
+        }
+        // A prompt that is gone for good says nothing, and breaks nothing.
+        setOption("scrollback-lines", 100);
+        auto *t = open("sleep 30");
+        t->printForTest(prompt + "echo " + QByteArray(4000 * 1000, 'b') + "\r\n\x1b]133;C\x07RESULT\r\n\x1b]133;D;0\x07" + prompt);
+        QCOMPARE(t->lastRun()["exit_code"].toInt(), 0);
+    }
+    void logsShowWhatWasSeen()
+    {
+        setOption("log-format", "plain");
+        setOption("log-name", "seen");
+        auto *t = open("sleep 60");
+        setOption("log-directory", m_dir.filePath("seen"));
+        const auto logged = [&](const QList<QByteArray> &pieces) {
+            QFile f(t->toggleLog());
+            t->printForTest("\x1b[2J\x1b[H");
+            for (const QByteArray &b : pieces) t->printForTest(b);
+            t->toggleLog();
+            const QByteArray all = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("cannot be read");
+            f.remove();
+            return QString::fromUtf8(all).split('\n').value(0);
+        };
+        const QList<QByteArray> lines = {"Hello\b!", "OK\b\bNO", "Done\b\b\b\bNEW!", "\b\bfirst", "100%\rOK", "100%\r\x1b[KOK", "abc\r\x1b[C\x1b[CX", "lss\b\x1b[K -l", "one two\b\b\b\x1b[Pwo", "ac\b\x1b[@b",
+            "\xe6\x9d\xb1\xe4\xba\xac\b\bx", "\xe6\x9d\xb1\xe4\xba\xac\b\b\bx", "caf" "e\xcc\x81\b!", "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb ok\b\bno", "a\tb\b\bX", "a\tb\r12345", "\x1b[31mred\x1b[0m\b\bub",
+            "%" + QByteArray(30, ' ') + "\r \r\r\x1b[0m\x1b[J$ ls", "12345678\x1b[4DX\x1b[2GY", "gone\x1b[2K\rhere", "abcdef\x1b[3G\x1b[2X", "far\x1b[5Capart"};
+        for (const QByteArray &l : lines) {
+            t->printForTest("\x1b[2J\x1b[H" + l);
+            const QString seen = t->visibleRows().value(0);
+            QVERIFY(!seen.isEmpty());
+            const auto same = [&](QString got) {
+                QString wide; // a tab in a log stands for blanks
+                for (const QChar c : got) { if (c == '\t') do wide += ' '; while (wide.size() % 8); else wide += c; }
+                while (wide.endsWith(' ')) wide.chop(1);
+                return wide == seen;
+            };
+            const QString got = logged({l + "\r\n"});
+            QVERIFY2(same(got), qPrintable(QString::fromLatin1(l.toPercentEncoding(" %!")) + ": " + got + " instead of " + seen));
+            QList<QByteArray> single;
+            for (const char c : l + "\r\n") single << QByteArray(1, c);
+            QVERIFY(same(logged(single)));
+        }
+        QCOMPARE(logged({"a\tb  \r\n"}), QString("a\tb  ")); // nothing went over it, so it stays as it is
+        QCOMPARE(logged({"x" + QByteArray("\x1b[9999C").repeated(3000) + "y\r\n"}).size(), t->gridSize().width()); // like the screen
+        setOption("log-format", "raw");
+        QCOMPARE(logged({"Hello\b!\r\n"}).section("\x1b[H", 1), QString("Hello\b!\r"));
+    }
+    void namesOfLogs()
+    {
+        setOption("log-format", "asciinema");
+        setOption("log-name", "{title}");
+        const QString dir = m_dir.filePath("names");
+        auto *t = open("sleep 60");
+        setOption("log-directory", dir);
+        const QString cjk = QString::fromUtf8("\xe7\xb8\xae"), smile = QString::fromUtf8("\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb");
+        for (const QString &title : {QString(96, 'a'), cjk.repeated(96), smile.repeated(40), "x" + cjk.repeated(90)})
+            for (int again : {0, 1}) {
+                t->printForTest("\x1b]0;" + title.toUtf8() + "\x07");
+                const QString path = t->toggleLog();
+                t->toggleLog();
+                QVERIFY2(!path.isEmpty(), qPrintable(title.left(5)));
+                const QString name = QFileInfo(path).completeBaseName();
+                QVERIFY(QFile::encodeName(QFileInfo(path).fileName()).size() <= 255);
+                const QString own = again ? name.chopped(2) : name;
+                QVERIFY(title.startsWith(own) && own.size() > 60 && !name.contains(QChar::ReplacementCharacter));
+                if (title.startsWith(smile)) QCOMPARE(own.size() % smile.size(), 0); // none is torn apart
+            }
+        // One that cannot be written is told
+        QSignalSpy told(t, &TerminalView::said);
+        setOption("log-directory", "/proc/none");
+        QCOMPARE(t->toggleLog(), QString());
+        QTRY_COMPARE(told.size(), 1);
+        QVERIFY(told[0][0].toString().contains("/proc/none"));
+        // By itself it begins before anybody can say what runs
+        setOption("log-name", "{process}");
+        const QString own = m_dir.filePath("own");
+        setOption("log-directory", own);
+        open("sleep 61");
+        open("cat");
+        QCOMPARE(QDir(own).entryList(QDir::Files, QDir::Name), QStringList({"cat.cast", "sleep.cast"}));
+    }
+    void aSecondQuestionAtOnce()
+    {
+        Config *c = m_cfg.get();
+        file("config", "look = ibm-3278\nconfirm-close = false\ntrigger = send:y\\r ^Continue\\?\n");
+        c->reload();
+        file("ask.sh", "printf 'Continue? '\nread -r a\necho \"GOT-$a\"\nsleep $1\nprintf 'Continue? '\nread -r b\necho \"THEN-$b\"\nsleep 60\n");
+        for (const char *pause : {"0", "0.3"}) {
+            auto *t = open("sh " + m_dir.filePath("ask.sh") + " " + pause);
+            QTRY_VERIFY(t->screenText().contains("THEN-y"));
+        }
+        // By hand in the meantime: nothing is added to that.
+        auto *t = record("");
+        t->printForTest("\r\nContinue? ");
+        QTRY_COMPARE(keys(), QByteArray("y\r"));
+        t->printForTest("\r\nContinue? ");
+        QTest::qWait(160);
+        const bool still = keys() == "y\r"; // a slow computer may be through already
+        QVERIFY(t->pasteText("n", true));
+        QTest::qWait(400);
+        QCOMPARE(keys(), still ? QByteArray("y\rn") : QByteArray("y\ry\rn"));
+        file("config", "look = ibm-3278\nconfirm-close = false\n");
+        c->reload();
+    }
+    void everyQuestionHasItsOwner()
+    {
+        const auto begin = [](Agent &a) {
+            for (const char *e : {R"({"hook_event_name":"SessionStart","source":"startup"})", R"({"hook_event_name":"SubagentStart","agent_id":"1"})",
+                     R"({"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make test"}})",
+                     R"({"hook_event_name":"PermissionRequest","agent_id":"1","tool_name":"Read","tool_input":{"file_path":"/tmp/config"}})"}) a.hook(QJsonDocument::fromJson(e).object());
+        };
+        const auto on = [](Agent &a, const char *e) { a.hook(QJsonDocument::fromJson(e).object()); };
+        {
+            Agent a;
+            begin(a);
+            QCOMPARE(a.message, QString("May I? Reads config"));
+            on(a, R"({"hook_event_name":"PostToolUse","agent_id":"1","tool_name":"Read"})");
+            QCOMPARE(a.state, QString("waiting"));
+            QCOMPARE(a.message, QString("May I? Runs make test"));
+            on(a, R"({"hook_event_name":"PostToolUse","tool_name":"Bash"})");
+            QCOMPARE(a.state, QString("working"));
+            QCOMPARE(a.message, QString());
+        }
+        {
+            Agent a;
+            begin(a);
+            on(a, R"({"hook_event_name":"PostToolUse","tool_name":"Bash"})");
+            QCOMPARE(a.message, QString("May I? Reads config"));
+            on(a, R"({"hook_event_name":"SubagentStop","agent_id":"1"})");
+            QCOMPARE(a.state, QString("working"));
+        }
+        {
+            Agent a;
+            begin(a);
+            on(a, R"({"hook_event_name":"SubagentStop","agent_id":"1"})"); // it gave up
+            QCOMPARE(a.message, QString("May I? Runs make test"));
+            on(a, R"({"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission"})");
+            QCOMPARE(a.message, QString("May I? Runs make test")); // says less
+        }
+        {
+            Agent a;
+            on(a, R"({"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which color?"}]}})");
+            QCOMPARE(a.message, QString("Which color?"));
+            on(a, R"({"hook_event_name":"PreToolUse","tool_name":"ExitPlanMode"})");
+            QCOMPARE(a.message, QString());
+            on(a, R"({"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude Code needs your approval for the plan"})");
+            QCOMPARE(a.message, QString("Claude Code needs your approval for the plan"));
+        }
+    }
+    void seeThroughCursor()
+    {
+        file("config", "look = plain\nconfirm-close = false\n");
+        m_cfg->reload();
+        setOption("cursor-style", "block");
+        setOption("cursor-blink", false);
+        setOption("cursor-color", "#00ff00");
+        auto *t = show("\x1b[48;2;255;0;0mAB\xe6\x9d\xb1\x1b[0mC\r");
+        QTRY_VERIFY(t->screenText().contains("AB"));
+        QTRY_VERIFY(t->hasActiveFocus());
+        const auto back = [&](int x) { QTest::qWait(60); return t->drawnForTest(x, 0)["back"].value<QColor>(); };
+        const QColor red("#ff0000");
+        for (const auto &[at, column, under] : {std::tuple<const char *, int, QColor>("\x1b[1;1H", 0, red), {"\x1b[1;3H", 2, red}, {"\x1b[1;3H", 3, red}, {"\x1b[1;5H", 4, m_cfg->background()}}) {
+            t->printForTest(at);
+            setOption("cursor-opacity", 0);
+            QCOMPARE(back(column), under);
+            setOption("cursor-opacity", 0.5);
+            const QColor half = back(column);
+            QVERIFY2(std::abs(half.red() - under.red() / 2) < 3 && std::abs(half.green() - (under.green() + 255) / 2) < 3, qPrintable(half.name()));
+            setOption("cursor-opacity", 1);
+            QCOMPARE(back(column), QColor("#00ff00"));
+        }
+        QCOMPARE(back(1), red);
+        t->selectAll();
+        const QColor chosen = back(1);
+        t->printForTest("\x1b[1;1H");
+        t->selectAll();
+        setOption("cursor-opacity", 0);
+        QCOMPARE(back(0), chosen);
+        cleanup();
+        file("config", "look = ibm-3278\nconfirm-close = false\n");
+        m_cfg->reload();
+    }
+    void ownFontForBoxes()
+    {
+        QString family;
+        for (const char *f : {"DejaVu Serif", "DejaVu Sans", "Noto Sans Mono", "Liberation Mono", "Menlo", "Courier New"})
+            if (family.isEmpty() && QFontDatabase::hasFamily(f) && QRawFont::fromFont(QFont(f)).supportsCharacter(char32_t(0x2500))) family = f;
+        if (family.isEmpty()) QSKIP("no font with lines");
+        auto *t = show("A\xe2\x94\x80\xe2\x96\x88");
+        QTRY_VERIFY(t->screenText().contains("A"));
+        const auto glyph = [&](int x) { QTest::qWait(60); return t->drawnForTest(x, 0)["glyph"].toRectF().size(); };
+        const QSizeF own = glyph(1), block = glyph(2);
+        QVERIFY(!own.isEmpty());
+        setOption("font-codepoint-map", "U+2500-U+257F=" + family);
+        const QSizeF theirs = glyph(1);
+        QVERIFY(!theirs.isEmpty() && theirs != own);
+        QCOMPARE(glyph(2), block); // not among them
+        setOption("font-codepoint-map", "U+2500-U+257F=No Such Font");
+        QCOMPARE(glyph(1), own);
+        m_cfg->unset("font-codepoint-map");
+        QCOMPARE(glyph(1), own);
+    }
+    void highlightsToTheEnd()
+    {
+        Config *c = m_cfg.get();
+        for (const bool whole : {false, true}) {
+            file("config", "look = ibm-3278\nconfirm-close = false\ntrigger = highlight" + QByteArray(whole ? "-line" : "") + ":#ff0000 ^(Build|\xe6\x9d\xb1 e\xcc\x81) done$\n");
+            c->reload();
+            for (const QSize size : {QSize(800, 480), QSize(400, 300)}) {
+                auto *t = open("sleep 60", size);
+                const auto red = [&](const QByteArray &line, int x) { t->printForTest("\x1b[2J\x1b[H" + line + "\r\n"); QTest::qWait(60); return t->drawnForTest(x, 0)["back"].value<QColor>() == QColor("#ff0000"); };
+                QVERIFY(red("Build done", 0));
+                QVERIFY(red("Build done", 9));
+                QCOMPARE(red("Build done", 10), whole);
+                QVERIFY(red("\xe6\x9d\xb1 e\xcc\x81 done", 8));
+                QVERIFY(!red("Build done ", 0)); // a blank that was written
+                QVERIFY(!red("Build  done", 0));
+            }
+        }
+        // As wide as the window
+        auto *t = open("sleep 60");
+        const QByteArray full(t->gridSize().width(), 'z');
+        file("config", "look = ibm-3278\nconfirm-close = false\ntrigger = highlight:#ff0000 ^z+$\n");
+        c->reload();
+        t->printForTest("\x1b[2J\x1b[H" + full);
+        QTest::qWait(60);
+        QCOMPARE(t->drawnForTest(int(full.size()) - 2, 0)["back"].value<QColor>(), QColor("#ff0000")); // the cursor is on the last one;
+        file("config", "look = ibm-3278\nconfirm-close = false\n");
+        c->reload();
+    }
     void inputMethodsLikeKeys()
     {
         setOption("scroll-on-keystroke", false);
@@ -1604,6 +1858,36 @@ private slots:
             QVERIFY(QFile::exists(d.filePath("looks/x.look")));
         }
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void includedFilesHaveTheLastWord()
+    {
+        const auto read = [&] { QFile f(m_dir.filePath("inc/more.conf")); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        QDir(m_dir.path()).mkpath("inc");
+        const QByteArray more = "background = #ff0011\nbloom = 0.79\nconfirm-close = false\nconfig-file = deeper.conf\n";
+        file("inc/deeper.conf", "noise = 0.4\n");
+        file("inc/more.conf", more);
+        Config c(file("inc/config", "look = amber\nconfig-file = more.conf\n"));
+        QSignalSpy told(&c, &Config::said);
+        c.applyLook("plain");
+        QCOMPARE(told.size(), 1);
+        const QString said = told.takeFirst()[0].toString();
+        QVERIFY2(said.startsWith("more.conf still sets ") && said.contains("background") && said.contains("bloom") && said.contains("noise") && !said.contains("confirm"), qPrintable(said));
+        QCOMPARE(c.background(), QColor("#ff0011"));
+        c.unset("bloom");
+        QCOMPARE(told.size(), 1);
+        QCOMPARE(told.takeFirst()[0].toString(), QString("more.conf still sets bloom"));
+        c.unset("confirm-quit"); // nobody says anything about it
+        c.set("bloom", 0.1); // ours goes behind it
+        c.flush();
+        c.unset("bloom");
+        QCOMPARE(told.size(), 1);
+        QCOMPARE(read(), more);
+        file("inc/plain", "look = amber\nbackground = #ff0011\n");
+        Config own(m_dir.filePath("inc/plain"));
+        QSignalSpy quiet(&own, &Config::said);
+        own.applyLook("plain");
+        own.unset("bloom");
+        QCOMPARE(quiet.size(), 0);
     }
     void looksAreNotLost()
     {

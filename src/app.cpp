@@ -183,7 +183,9 @@ bool App::eventFilter(QObject *o, QEvent *e)
     auto *w = qobject_cast<QQuickWindow *>(o);
     if (!w) return false;
     auto *k = static_cast<QKeyEvent *>(e);
-    if (const auto to = m_remapping ? k->modifiers() : Config::instance()->remapped(k->modifiers()); to != k->modifiers()) {
+    auto *terminal = qobject_cast<TerminalView *>(w->activeFocusItem());
+    const Config *config = terminal ? terminal->config() : Config::instance(); // a profile may have its own keys
+    if (const auto to = m_remapping ? k->modifiers() : config->remapped(k->modifiers()); to != k->modifiers()) {
         QString text = k->text();
         const bool plain = !(to & (Qt::ControlModifier | Qt::MetaModifier));
         if (k->key() >= 0x20 && k->key() < 0x7f && (text.isEmpty() || text[0] < QChar(0x20)))
@@ -203,18 +205,17 @@ bool App::eventFilter(QObject *o, QEvent *e)
     }
     static const QList<int> held = {Qt::Key_Shift, Qt::Key_Control, Qt::Key_Alt, Qt::Key_AltGr, Qt::Key_Meta,
                                     Qt::Key_Super_L, Qt::Key_Super_R, Qt::Key_CapsLock, Qt::Key_NumLock};
-    auto *terminal = qobject_cast<TerminalView *>(w->activeFocusItem());
     QString spec;
     if (terminal && !held.contains(k->key())) {
         // Begun in another pane, or with keys that have changed since: that is over.
-        if (m_typedIn != terminal || !terminal->config()->hasSequences()) m_typed.clear();
+        if (m_typedIn != terminal || !config->hasSequences()) m_typed.clear();
         m_typedIn = terminal;
         const bool begun = !m_typed.isEmpty();
         bool pending = false;
-        spec = terminal->config()->sequenceFor(m_typed, k, &pending);
+        spec = config->sequenceFor(m_typed, k, &pending);
         if (pending || (begun && spec.isEmpty())) return true; // wait for the rest, or give up on it
     }
-    if (spec.isEmpty()) spec = (terminal ? terminal->config() : Config::instance())->actionFor(k);
+    if (spec.isEmpty()) spec = config->actionFor(k);
     if (spec.isEmpty()) return false;
     // "performable:copy" leaves the key to the program when there is nothing to copy.
     if (spec.startsWith("performable:")) {

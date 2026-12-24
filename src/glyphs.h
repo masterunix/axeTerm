@@ -47,6 +47,7 @@ public:
     const ShapedRun &shape(const QString &text, const QList<quint16> &cells, int style, bool wide);
     // Box drawing, blocks, braille and powerline shapes that must tile exactly.
     static bool isSprite(char32_t c);
+    bool mapped(char32_t c);
     const AtlasRect &sprite(char32_t c);
     const AtlasRect &undercurl();
 
@@ -83,4 +84,5 @@ private:
     QHash<GlyphKey, AtlasRect> m_glyphs;
     QHash<char32_t, AtlasRect> m_sprites;
     QHash<QString, ShapedRun> m_runs;
+    QHash<char32_t, bool> m_mapped;
 };

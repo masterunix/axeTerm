@@ -3,6 +3,7 @@
 The file is `~/.config/axeterm/config` on both systems, one `key = value` per line, `#` for comments. It is applied when saved.
 Mistakes are reported in the window and at the top of the settings panel, where the search field finds options by name or key.
 `config-file = other.conf` reads another file at that point (`?other.conf`: if it exists), relative to this one.
+axeTerm never changes an included file. If one still sets what you put back or what another look would bring, a message says which.
 
 ## Looks and effects
 
@@ -124,7 +125,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `tab-inherit-directory` `split-inherit-directory` `window-inherit-directory` | `true` | Start in the folder of the pane you came from |
 | `wait-after-command` | `false` | Keep a pane open when its program ends |
 | `term` | `xterm-256color` | |
-| `log-name` | `axeterm-{date}-{time}-{id}` | Name of the file, also with `{folder}` `{process}` `{title}` `{host}`. A recording never goes into the file of another: it gets a number |
+| `log-name` | `axeterm-{date}-{time}-{id}` | Name of the file, also with `{folder}` `{process}` `{title}` `{host}`, as they are when it begins. A recording never goes into the file of another: it gets a number |
 | `log-directory` | | Record every pane into a file there |
 | `open-with` | | Opens files you Ctrl+click, also names like `src/main.c:12`: `code -g {file}:{line}`. Without it their folder is shown |
 | `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |
@@ -289,7 +290,8 @@ More in [ai.md](ai.md) and [plugins.md](plugins.md).
 Settings, Keys: click a shortcut and press the new one, which replaces all the action had. Or in the file:
 `keybind = ctrl+shift+s=split_right` adds or replaces one, `keybind = f11=unbind` frees the keys, `keybind = clear` drops
 all defaults. `ctrl+b>c=new_tab` needs one key after the other, like tmux. `ctrl+c=performable:copy` copies when something is
-selected and otherwise leaves the key to the program. `key-remap = super=ctrl, ctrl=super` makes modifiers trade places everywhere in axeTerm.
+selected and otherwise leaves the key to the program. `key-remap = super=ctrl, ctrl=super` makes modifiers trade places everywhere in axeTerm,
+or in the panes of a profile that says so.
 `text:` types something: `keybind = ctrl+shift+l=text:git log\r`.
 
 | Action | Linux | macOS |

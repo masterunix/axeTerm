@@ -856,15 +856,15 @@ void TerminalView::selectAll()
     if (ghostty_terminal_select_all(m_term, &s) == GHOSTTY_SUCCESS) setSelection(&s);
 }
 
-bool TerminalView::outputOf(const Mark &m, GhosttySelection &out) const
+bool TerminalView::outputOf(const Mark &m, GhosttySelection &out, uint32_t until) const
 {
     GhosttyPointCoordinate at{};
     if (ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return false;
-    // The output starts somewhere below the prompt line(s).
-    for (uint32_t dy = 1; dy < 40; ++dy) {
+    // The output starts somewhere below the prompt and the command, however many rows those take.
+    for (uint32_t y = at.y + 1; y < until; ++y) {
         GhosttyPoint pt{};
         pt.tag = GHOSTTY_POINT_TAG_SCREEN;
-        pt.value.coordinate = {0, at.y + dy};
+        pt.value.coordinate = {0, y};
         GhosttyGridRef ref{};
         GhosttySelection s{};
         if (ghostty_terminal_grid_ref(m_term, pt, &ref) != GHOSTTY_SUCCESS) return false;
@@ -878,8 +878,12 @@ bool TerminalView::outputOf(const Mark &m, GhosttySelection &out) const
 bool TerminalView::lastOutput(GhosttySelection &out) const
 {
     // The prompt we are sitting at has run nothing yet, if it is there at all.
-    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it)
-        if (!it->manual && it->at) return outputOf(*it, out);
+    uint32_t below = UINT32_MAX;
+    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
+        if (it->manual) continue;
+        if (it->at) return outputOf(*it, out, below);
+        if (GhosttyPointCoordinate at{}; ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) == GHOSTTY_SUCCESS) below = at.y;
+    }
     return false;
 }
 
@@ -904,18 +908,18 @@ QString TerminalView::typedNow() const
 
 QVariantMap TerminalView::runAt(int row, bool output) const
 {
+    uint32_t below = UINT32_MAX;
     for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
-        GhosttyPointCoordinate at{};
-        if (it->manual || it->command.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_VIEWPORT, &at) != GHOSTTY_SUCCESS) continue;
+        GhosttyPointCoordinate at{}, whole{};
+        if (it->manual || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &whole) != GHOSTTY_SUCCESS) continue;
+        const uint32_t next = std::exchange(below, whole.y);
+        if (it->command.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_VIEWPORT, &at) != GHOSTTY_SUCCESS) continue;
         // Prompts of several lines: the command is somewhere below.
         if (row < int(at.y) || row > int(at.y) + 3) continue;
         if (row != int(at.y) && !lineText(row, row).text.contains(it->command.section('\n', 0, 0).left(m_cols / 2))) continue;
         if (!output) return {{"command", it->command}};
         GhosttySelection s{};
-        GhosttyPointCoordinate a{}, b{};
-        const bool own = outputOf(*it, s) && ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a) == GHOSTTY_SUCCESS
-            && (it == m_marks.rbegin() || std::none_of(m_marks.rbegin(), it, [&](const Mark &m) { return !m.manual && ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &b) == GHOSTTY_SUCCESS && b.y <= a.y; }));
-        return {{"command", it->command}, {"output", own ? selectionText(&s) : QString()}, {"exit_code", it->exit}};
+        return {{"command", it->command}, {"output", outputOf(*it, s, next) ? selectionText(&s) : QString()}, {"exit_code", it->exit}};
     }
     return {};
 }
@@ -951,10 +955,7 @@ QVariantList TerminalView::runs(bool selected) const
         const uint32_t next = std::exchange(below, at.y);
         if (it->command.isEmpty() || it->exit < 0 || at.y > last || next <= first) continue;
         GhosttySelection s{};
-        GhosttyPointCoordinate from{};
-        // One without output must not take that of the next.
-        const bool own = outputOf(*it, s) && ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &from) == GHOSTTY_SUCCESS && from.y < next;
-        l.prepend(QVariantMap{{"command", it->command}, {"output", own ? selectionText(&s) : QString()}, {"exit_code", it->exit}});
+        l.prepend(QVariantMap{{"command", it->command}, {"output", outputOf(*it, s, next) ? selectionText(&s) : QString()}, {"exit_code", it->exit}});
     }
     return l;
 }
@@ -997,6 +998,7 @@ TerminalView::Line TerminalView::lineText(int first, int last) const
             const int at = y * m_cols + x;
             l.text += text;
             l.cells.insert(l.cells.size(), text.size(), {at, at + (wide == GHOSTTY_CELL_WIDE_WIDE ? 1 : 0)});
+            if (cp) l.written = l.text.size();
         }
     }
     return l;

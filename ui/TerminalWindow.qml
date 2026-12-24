@@ -17,7 +17,8 @@ Window {
     property bool killed: false
     property string sessionId: ""  // under which the next start finds it
     property double used: 0        // when it was last in front
-    readonly property var page: current >= 0 && tabs.count > current ? tabs.get(current).page : null
+    property var kept: null // the one in front, while others go away around it
+    readonly property var page: kept || (current >= 0 && tabs.count > current ? tabs.get(current).page : null)
     readonly property var term: page && page.current ? page.current.term : null
     readonly property alias tabModel: tabs
     readonly property var cfg: term ? term.config : Config // the window looks like the pane in use
@@ -172,10 +173,9 @@ Window {
         const p = page, i = current
         if (p.tmux) { say("tmux keeps its windows by itself"); return }
         buried = buried.concat([p])
-        p.visible = false
-        tabs.remove(i)
-        current = -1
-        selectTab(Math.min(i, tabs.count - 1))
+        p.visible = p.chosen = false // out of sight, it is not one of several
+        if (chosenPages().length === 1) chooseNone()
+        takeOut(i, Math.min(i, tabs.count - 2))
         say("Hidden. It keeps running")
     }
     function unbury(p) {
@@ -375,7 +375,7 @@ Window {
         selectTab(indexOf(p))
         p.open(from, cmd, same)
         if (size) p.current.term.fontSize = size
-        p.focusPane(p.current)
+        p.settle(p.current)
     }
     // A closed tab keeps running out of sight for a few seconds, so that
     // reopening it brings back the real thing.
@@ -387,14 +387,33 @@ Window {
             const left = i === current && Config.opts.tabCloseFocus === "left"
             const next = i < current || current === tabs.count - 1 || left ? current - 1 : current
             parted = parted.concat([{ page: p, at: i, until: Date.now() + secs * 1000 }])
-            p.visible = false
-            tabs.remove(i)
-            current = -1
-            selectTab(Math.max(0, next))
+            p.visible = p.chosen = false
+            takeOut(i, next)
             undoTimer.restart()
             return true
         }
         return false
+    }
+    // Whoever types into a panel or a field goes on typing there, whatever ends meanwhile.
+    function elsewhere() {
+        for (let f = activeFocusItem; f; f = f.parent) { if (f === area) return null; if (f === win.contentItem) return activeFocusItem === f ? null : activeFocusItem }
+        return null
+    }
+    // One tab leaves the bar. If it was in front, "next" is.
+    function takeOut(i, next) {
+        if (strip.renaming === tabs.get(i).page) strip.renaming = null
+        if (i !== current && page) {
+            kept = page
+            tabs.remove(i)
+            if (i < current) --current
+            kept = null
+            return
+        }
+        const at = elsewhere()
+        tabs.remove(i)
+        current = -1
+        selectTab(Math.max(0, next))
+        if (at && at.visible && !cover()) at.forceActiveFocus()
     }
     function shut(p) { p.last = p.last || p.save(); for (const q of p.panes.slice()) p.closePane(q) }
     Timer {
@@ -421,10 +440,8 @@ Window {
             if (p.last) closed = closed.concat([p.last]).slice(-20)
             if (tabs.count === 1 && buried.length) unbury(buried[buried.length - 1]) // what runs out of sight is not over
             if (tabs.count === 1) { closing = ended = true; killed = p.killed; close(); return }
-            tabs.remove(i)
+            takeOut(indexOf(p), next) // the one that came back may have gone before it
             p.destroy()
-            current = -1
-            selectTab(Math.max(0, next))
             return
         }
     }
@@ -563,15 +580,16 @@ Window {
         else if (p.group && near(to - 1) !== p.group && near(to + 1) !== p.group && groups().length && allPages().filter(q => q.group === p.group).length > 1) p.group = ""
         ++groupStamp
     }
-    function cover() { for (const o of [dialog, reader, replay, overview, agentList, composer]) if (o.open) return o; return null } // nobody types into what is behind it
+    function cover() { for (const o of [dialog, colors, reader, replay, overview, agentList, composer]) if (o.open) return o; return null } // nobody types into what is behind it
     function refocus() { const o = cover(); if (o) o.takeFocus ? o.takeFocus() : o.forceActiveFocus(); else if (page && page.current) page.current.forceActiveFocus() }
     function pickColor(title, color, then, back) { colors.show(title, color, then, back) }
-    // For an option: cancelling leaves the file without it if it had none.
-    // Picking one of these ends a chosen theme. Changing one's mind brings it back.
-    function pickLookColor(title, which) {
-        const key = which + "-color", was = [key, "theme"].map(k => [k, Config.isSet(k), Config.value(k)])
-        pickColor(title, Config.color(which), c => settingsLazy.load().colorize(key, c), () => { for (const [k, had, v] of was) if (had) Config.set(k, v); else Config.unset(k) })
+    // A theme brings its own colors, so picking one of these two ends it. Changing one's mind brings it back.
+    function pickLookColor(title, which, config) { // config: that of a profile, or the main one
+        const target = config || Config, key = which + "-color", was = [key, "theme"].map(k => [k, target.isSet(k), target.value(k)])
+        pickColor(title, target.color(which), c => { if (target.value("theme") !== "auto") target.set("theme", "auto"); target.set(key, String(c)) },
+            () => { for (const [k, had, v] of was) if (had) target.set(k, v); else target.unset(k) })
     }
+    // For an option: cancelling leaves the file without it if it had none.
     function pickOption(key, title, color, then, config) { // config: that of a profile, or the main one
         const target = config || Config
         const had = target.isSet(key)
@@ -635,7 +653,7 @@ Window {
         case "stay_awake": App.setAwake(!App.awake()); toast.show(App.awake() ? "The computer stays awake as long as this is on" : "The computer may sleep again"); break
         case "smart_select": { if (!t.smartSelectAtMouse()) toast.show("Point at something first"); break }
         case "last_tab": selectTab(tabs.count - 1); break
-        case "rename_tab": if (strip.visible) strip.renaming = current; break
+        case "rename_tab": if (strip.visible) strip.renaming = page; break
         case "pick_tab_color": { const p = page; { const was = p.ownTint; pickColor("Color of tab", p.tint || cfg.accent, c => p.ownTint = String(c), () => p.ownTint = was) } break }
         case "tab_color": page.ownTint = arg; break
         case "duplicate_tab": { const s = page.save(), at = Math.max(current + 1, pins()); if (!s) { say("tmux makes its windows itself"); break } s.pinned = false; addPage(at).restore(s); selectTab(at); break }
@@ -844,7 +862,7 @@ Window {
         case "copy_path": App.copyText(t.currentDirectory()); toast.show("Copied " + t.currentDirectory()); break
         case "open_folder": App.openFolder(t.currentDirectory()); break
         case "save_output": { const f = t.saveOutput(); toast.show(f ? "Saved " + f : "The output could not be saved"); break }
-        case "toggle_logging": { const f = t.toggleLog(); toast.show(f ? "Logging to " + f : t.logging ? "" : "Logging stopped"); break }
+        case "toggle_logging": { const was = t.logging, f = t.toggleLog(); if (f || was) toast.show(f ? "Logging to " + f : "Logging stopped"); break }
         case "alert_when_done": page.current.alertWhenDone = !page.current.alertWhenDone; break
         case "toggle_read_only": t.readOnly = !t.readOnly; break
         case "toggle_mouse_reporting": t.mouseReporting = !t.mouseReporting; toast.show(t.mouseReporting ? "Programs get the mouse" : "The mouse only selects"); break
@@ -927,6 +945,7 @@ Window {
     Connections {
         target: Config
         function onChanged() { if (Config.errors.length) toast.show(Config.errors[0]) }
+        function onSaid(text) { if (win.active) win.say(text) }
     }
 
     Item { // the finished picture, for shaders of the user's own

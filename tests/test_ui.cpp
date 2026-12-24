@@ -15,6 +15,7 @@
 #include <QQmlExpression>
 #include <QQuickStyle>
 #include <QQuickTextDocument>
+#include <QTextBlock>
 #include <QTextDocument>
 #include <QSGRendererInterface>
 #include <QScreen>
@@ -2638,6 +2639,350 @@ for line in sys.stdin:
         QCOMPARE(m_app->windows().size(), 1);
         QVERIFY(hidden);
         QCOMPARE(term(), hidden.data());
+    }
+    void pinnedAndHiddenComesBack()
+    {
+        for (const bool pinned : {true, false})
+            for (const bool byItself : {true, false}) {
+                while (tabs() > 1) { act("goto_tab:2"); act("close_tab"); QTRY_VERIFY(term() && term()->hasActiveFocus()); }
+                if (js("page.pinned").toBool()) js("setPinned(0, false)");
+                js("page.customTitle = 'keep'");
+                if (pinned) js("setPinned(0, true)");
+                QPointer<TerminalView> hidden(term());
+                if (byItself) act("run:sleep 0.4"); else act("new_tab");
+                act("goto_tab:1");
+                act("bury_tab");
+                QCOMPARE(tabs(), 1);
+                QVERIFY(term() != hidden);
+                if (!byItself) act("close_tab");
+                QTRY_COMPARE(term(), hidden.data());
+                QCOMPARE(tabs(), 1);
+                QCOMPARE(js("buried.length").toInt(), 0);
+                QCOMPARE(js("page.customTitle").toString(), QString("keep"));
+                QTRY_VERIFY(term()->hasActiveFocus());
+                act("new_tab");
+                QCOMPARE(tabs(), 2);
+            }
+    }
+    // Whatever ends or begins meanwhile: the rest of what is typed goes where it began.
+    void typingStaysWhereItBegan()
+    {
+        for (int i = 0; i < 4; ++i) act("new_tab");
+        act("goto_tab:4");
+        QPointer<TerminalView> front(term());
+        const auto endOne = [&](int i) {
+            const int before = tabs();
+            js(QString("shut(tabModel.get(%1).page)").arg(i));
+            QTRY_COMPARE(tabs(), before - 1);
+            QTest::qWait(50);
+            QCOMPARE(term(), front.data());
+        };
+        // Find, before and behind the one in front
+        act("search");
+        type("fo");
+        endOne(1);
+        type("nt");
+        endOne(3);
+        type("size");
+        QCOMPARE(js("search.open").toBool(), true);
+        QCOMPARE(js("search.children.length > 0 && activeFocusItem.text").toString(), QString("fontsize"));
+        key(Qt::Key_Escape);
+        QVERIFY(front->hasActiveFocus());
+        // A color
+        act("new_tab");
+        act("goto_tab:3");
+        act("pick_text_color");
+        type("12");
+        endOne(0);
+        QCOMPARE(js("colors.open").toBool(), true);
+        type("3456");
+        QCOMPARE(m_cfg->color("text"), QColor("#123456"));
+        key(Qt::Key_Escape);
+        QVERIFY(!m_cfg->isSet("text-color"));
+        QVERIFY(front->hasActiveFocus());
+        // The name of a tab
+        act("rename_tab");
+        type("ab");
+        endOne(0);
+        type("cd");
+        key(Qt::Key_Return);
+        QCOMPARE(js("page.title").toString(), QString("abcd"));
+        // A split that ends beside the one in front
+        act("split_right");
+        auto *left = js("page.panes[0]").value<QObject *>();
+        front = term();
+        act("search");
+        type("spl");
+        QMetaObject::invokeMethod(js("page").value<QObject *>(), "closePane", Q_ARG(QVariant, QVariant::fromValue(left)));
+        QTest::qWait(50);
+        QCOMPARE(panes(), 1);
+        type("it");
+        QCOMPARE(js("activeFocusItem.text").toString(), QString("split"));
+        key(Qt::Key_Escape);
+        QVERIFY(front->hasActiveFocus());
+        // The tab in front ends while somebody looks for a setting
+        act("close_other_tabs");
+        QTRY_COMPARE(tabs(), 1);
+        act("new_tab");
+        act("settings");
+        js("settings.find('')");
+        type("cur");
+        js("shut(page)");
+        QTRY_COMPARE(term(), front.data());
+        QTest::qWait(50);
+        type("sor");
+        QCOMPARE(js("activeFocusItem.text").toString(), QString("cursor"));
+        js("settings.hide()");
+        QTRY_VERIFY(front->hasActiveFocus());
+        QTest::qWait(100);
+        QVERIFY2(front->screenText().trimmed().isEmpty(), qPrintable(front->screenText()));
+    }
+    void newOnesBehindAPanel()
+    {
+        const auto quiet = [&] { type("test"); QTest::qWait(120); for (const QVariant &v : js("allPanes().map(p => p.term.screenText())").toList()) if (v.toString().contains("test")) return false; return true; };
+        act("tab_overview");
+        QCOMPARE(js("overview.open").toBool(), true);
+        key(Qt::Key_T, kCtrl | Qt::ShiftModifier);
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(js("overview.open").toBool(), true);
+        QVERIFY(!term()->hasActiveFocus());
+        QVERIFY(quiet());
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(term()->hasActiveFocus());
+        QCOMPARE(current(), 1);
+        print("# Sample\r\n");
+        term()->selectAll();
+        act("read");
+        for (const char *what : {"split_right", "new_float"}) {
+            const int before = panes();
+            act(what);
+            QCOMPARE(panes(), before + 1);
+            QCOMPARE(js("reader.open").toBool(), true);
+            QVERIFY(!term()->hasActiveFocus());
+            QVERIFY(quiet());
+        }
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(term()->hasActiveFocus());
+        QCOMPARE(js("page.panes.indexOf(page.current)").toInt(), 2);
+    }
+    void theActiveTabIsMarked()
+    {
+        const auto fine = [&](const char *what) {
+            QTest::qWait(30);
+            const bool ok = js("strip.marked").toInt() == current() && js("strip.rowAt(strip.marked).page === page").toBool();
+            if (!ok) qWarning("%s: %d is marked, %d is active", what, js("strip.marked").toInt(), current());
+            return ok;
+        };
+        for (int i = 0; i < 6; ++i) act("new_tab");
+        act("goto_tab:4");
+        QVERIFY(fine("chosen"));
+        for (const char *s : {"shut(tabModel.get(0).page)", "shut(tabModel.get(tabModel.count - 1).page)", "moveTab(0, 3)", "moveTab(3, 0)", "moveTab(current, 0)", "moveTab(0, 2)", "setPinned(3, true)", "addPage(0).open('', 'cat')",
+                 "closeTab(0)", "reopenTab()", "bury()", "unbury(buried[0])", "shut(tabModel.get(0).page)", "shut(tabModel.get(0).page)"}) {
+            js(s);
+            QVERIFY(fine(s));
+        }
+    }
+    void hiddenTabsAreNotChosen()
+    {
+        for (const bool closed : {false, true}) {
+            set("undo-timeout", 5);
+            while (tabs() < 4) act("new_tab");
+            for (int i = 0; i < 4; ++i) js(QString("tabModel.get(%1).page.customTitle = '%2'").arg(i).arg(QChar('A' + i)));
+            act("goto_tab:2");
+            act("choose_tabs");
+            act(closed ? "close_tab" : "bury_tab");
+            act("choose_tabs:none");
+            if (closed) act("reopen_tab"); else js("unbury(buried[0])");
+            QCOMPARE(js("chosenPages().length").toInt(), 0);
+            QCOMPARE(js("page.customTitle").toString(), QString("B"));
+            act("goto_tab:1");
+            js("chooseTab([0, 1, 2, 3].find(i => tabModel.get(i).page.customTitle === 'C'), false)");
+            QCOMPARE(js("chosenPages().map(p => p.customTitle).join()").toString(), QString("A,C"));
+            act("choose_tabs:none");
+        }
+        // One that is left of two is not several
+        act("goto_tab:1");
+        js("chooseTab(1, false)");
+        act("bury_tab");
+        QCOMPARE(js("chosenPages().length").toInt(), 0);
+        m_cfg->unset("undo-timeout");
+    }
+    void renamingAPinnedTab()
+    {
+        act("new_tab");
+        act("rename_tab");
+        QTest::qWait(250);
+        type("abc");
+        key(Qt::Key_Return);
+        js("setPinned(1, true)");
+        act("goto_tab:1");
+        QTest::qWait(250);
+        const double pinned = js("strip.rowAt(0).width").toDouble();
+        QVERIFY(pinned < 60);
+        for (const Qt::Key end : {Qt::Key_Return, Qt::Key_Escape}) {
+            act("rename_tab");
+            QTest::qWait(250);
+            type("xyz");
+            QCOMPARE(js("activeFocusItem.text").toString(), QString("xyz"));
+            QVERIFY2(js("activeFocusItem.width").toDouble() > 100, qPrintable(js("activeFocusItem.width").toString()));
+            key(end);
+            QTest::qWait(250);
+            QCOMPARE(js("strip.rowAt(0).width").toDouble(), pinned);
+            QCOMPARE(js("page.customTitle").toString(), QString("xyz"));
+        }
+        // With so many that each is small
+        for (int i = 0; i < 18; ++i) act("new_tab");
+        act("rename_tab");
+        QTest::qWait(250);
+        QVERIFY(js("activeFocusItem.width").toDouble() > 100);
+        const QPointF at = m_win->activeFocusItem()->mapToItem(nullptr, QPointF(m_win->activeFocusItem()->width(), 0));
+        QVERIFY2(at.x() <= m_win->width(), qPrintable(QString::number(at.x())));
+        key(Qt::Key_Escape);
+        set("tab-position", "left");
+        set("tab-expand", "never");
+        act("rename_tab");
+        QTest::qWait(300);
+        QVERIFY(js("activeFocusItem.width").toDouble() > 60);
+        key(Qt::Key_Escape);
+        m_cfg->unset("tab-expand");
+    }
+    void codeIsShownAsItStands()
+    {
+        const auto document = [&] { return m_win->findChild<QObject *>("words")->property("textDocument").value<QQuickTextDocument *>()->textDocument(); };
+        const auto read = [&](const QString &text) {
+            js("reader.show(" + QString::fromUtf8(QJsonDocument(QJsonArray{text}).toJson(QJsonDocument::Compact)) + "[0])");
+            return document()->toPlainText();
+        };
+        QCOMPARE(read("# Example\n\n~~~js\nif(a<b) { }\nif(a < b) { }\n~~~\n"), QString("Example\nif(a<b) { }\nif(a < b) { }"));
+        QCOMPARE(read("```\n<div>hello</div> ~ ![x](y)\n```\n"), QString("<div>hello</div> ~ ![x](y)"));
+        QCOMPARE(read("The tag `<a>` and ``<b> ` ~`` but <c>\n"), QString("The tag <a> and <b> ` ~ but <c>"));
+        QCOMPARE(read("````\n```\n<x>\n````\n"), QString("```\n<x>"));
+        // Nothing gets out by looking like code. Every one of these was once a picture somewhere.
+        const QString image = "<img src=http://127.0.0.1:9/y.png>", mark = "![x](http://127.0.0.1:9/x.png)";
+        for (const QString &bad : {image, mark}) {
+            QStringList l = {"%1", "\\`%1`", "\\%1", "a ` b\nc ` %1 ` d", "# a ` b\nc ` %1 ` d", "# a ` b\n%1\nc ` d", "|a|b|\n|---|---|\n| ` %1 | ` |", "|a|b|\n|---|---|\n| ` | %1 | ` |", "- a\n  ```\n%1\n```",
+                "  ```\n```\n%1\n```", "- a\n  ```\nfoo\n```\n```\n%1\n```", "> ```\n%1\n> ```", "> ```\n> x\n```\n```\n%1", "```\n```\n%1", "~~~\n```\n~~~\n%1\n```", "``` a`b\n%1\n```", "```\n    ```\n```\n%1", "`` a ` %1 ` b",
+                "1. ```\n%1\n```\n%1", "`a\n\n%1`", "```a```\n%1", "~~~~\n~~~\n~~~~\n%1", "[a]: x '`\n%1 `'", "<a `> %1 `", "* `\n* %1 `", "\t```\n%1\n\t```", "a\\\\`%1`", "` %1 ``", "`` %1 `", "`%1", "` a `` b ` c ` %1 ``"};
+            for (const QString &t : l) {
+                read(t.arg(bad));
+                QVERIFY2(!document()->toHtml().contains("<img"), qPrintable(t));
+                for (QTextBlock b = document()->begin(); b.isValid(); b = b.next())
+                    for (auto it = b.begin(); !it.atEnd(); ++it) QVERIFY2(!it.fragment().charFormat().isImageFormat(), qPrintable(t));
+            }
+        }
+        js("reader.hide()");
+    }
+    void quotedBlanksStay()
+    {
+        print("name,size\r\n\"  text  \",3\r\n\"ab  cd\",4\r\n\"   \" ,5\r\n  padded , 6\r\n");
+        term()->selectAll();
+        act("read");
+        QCOMPARE(js("reader.table(term.selectedText()).map(r => r[0]).join('|')").toString(), QString("name|  text  |ab  cd|   |padded"));
+        const QString shown = m_win->findChild<QObject *>("words")->property("textDocument").value<QQuickTextDocument *>()->textDocument()->toPlainText();
+        QVERIFY2(shown.contains("\n  text  \n3\nab  cd\n4\n   \n5\npadded\n6"), qPrintable(shown));
+        js("reader.hide()");
+    }
+    void ringAroundTheCursor()
+    {
+        print("\x1b[2J\x1b[H");
+        const auto ring = [&] {
+            for (QQuickItem *i : js("page.current").value<QQuickItem *>()->childItems()) if (i->property("cx").isValid()) return QPointF(i->property("cx").toDouble(), i->property("cy").toDouble());
+            return QPointF();
+        };
+        for (const double zoom : {0., 20.}) {
+            if (zoom) term()->setProperty("fontSize", zoom);
+            for (const char *to : {"\x1b[3;9H", "\x1b[8;21H"}) {
+                print(to);
+                QTest::qWait(100);
+                act("find_cursor");
+                const QPointF want = term()->mapToItem(js("page.current").value<QQuickItem *>(), term()->property("cursorRect").toRectF().center());
+                QVERIFY(want.x() > 50);
+                QVERIFY2((ring() - want).manhattanLength() < 2, qPrintable(QString("%1,%2 for %3,%4").arg(ring().x()).arg(ring().y()).arg(want.x()).arg(want.y())));
+            }
+        }
+        act("reset_font");
+    }
+    void keysOfAProfile()
+    {
+        QDir().mkpath(m_dir.filePath("profiles"));
+        for (const auto &[name, text] : {std::pair("swapped", "key-remap = alt=ctrl\n"), {"other", "key-remap = ctrl=alt\n"}}) {
+            QFile f(m_dir.filePath(QString("profiles/%1.conf").arg(name)));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        }
+        const auto sent = [&] { QSignalSpy typed(term(), &TerminalView::typed); key(Qt::Key_B, Qt::AltModifier); return typed.value(0).value(0).toByteArray(); };
+        QCOMPARE(sent(), QByteArray("\x1b" "b"));
+        act("set_profile:swapped");
+        QCOMPARE(sent(), QByteArray("\x02"));
+        key(Qt::Key_T, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(tabs(), 2);
+        act("set_profile:other");
+        key(Qt::Key_T, kCtrl | Qt::ShiftModifier);
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(sent(), QByteArray("\x1b" "b"));
+        act("goto_tab:1");
+        QCOMPARE(sent(), QByteArray("\x02"));
+        act("tab_overview"); // belongs to no profile
+        key(Qt::Key_T, kCtrl | Qt::ShiftModifier);
+        QCOMPARE(tabs(), 3);
+        key(Qt::Key_Escape);
+        QTRY_VERIFY(term()->hasActiveFocus());
+    }
+    void colorsAndTheirTheme()
+    {
+        QDir().mkpath(m_dir.filePath("profiles"));
+        QFile f(m_dir.filePath("profiles/tinted.conf"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("theme = dracula\n");
+        f.close();
+        Config *own = m_cfg->profile("tinted");
+        QVERIFY(own != m_cfg.get());
+        set("theme", "dracula");
+        // Another one was looked at in the settings, and has nothing to do with this
+        act("settings");
+        js("settings.edit('tinted')");
+        js("settings.hide()");
+        for (const char *which : {"text", "screen"})
+            for (const bool keep : {false, true}) {
+                act(QString("pick_%1_color").arg(which));
+                type("123456");
+                key(keep ? Qt::Key_Return : Qt::Key_Escape);
+                m_cfg->reload();
+                own->reload();
+                QCOMPARE(m_cfg->isSet(QString(which) + "-color"), keep);
+                QCOMPARE(m_cfg->value("theme").toString(), QString(keep ? "auto" : "dracula"));
+                QVERIFY(!own->isSet(QString(which) + "-color"));
+                QCOMPARE(own->value("theme").toString(), QString("dracula"));
+                m_cfg->unset(QString(which) + "-color");
+                set("theme", "dracula");
+            }
+        // From the settings, of either one, with a color that was there or without
+        for (Config *c : {m_cfg.get(), own})
+            for (const bool had : {false, true}) {
+                if (had) { c->set("text-color", "#abcdef"); }
+                js(c == own ? "settings.edit('tinted')" : "settings.edit('')");
+                act("settings");
+                js("settings.find('text-color')");
+                QTest::qWait(300);
+                QQuickItem *swatch = nullptr;
+                QList<QQuickItem *> all{js("settings").value<QQuickItem *>()};
+                while (!all.isEmpty() && !swatch) { QQuickItem *i = all.takeFirst(); if (i->isVisible()) { if (i->property("which").toString() == "text") swatch = i; all += i->childItems(); } }
+                QVERIFY(swatch);
+                QTest::mouseClick(m_win, Qt::LeftButton, {}, swatch->mapToScene(QPointF(swatch->width() / 2, swatch->height() / 2)).toPoint());
+                QTest::qWait(30);
+                QCOMPARE(js("colors.open").toBool(), true);
+                type("345678");
+                QCOMPARE(c->value("theme").toString(), QString("auto"));
+                key(Qt::Key_Escape);
+                c->reload();
+                QCOMPARE(c->value("theme").toString(), QString("dracula"));
+                QCOMPARE(c->isSet("text-color"), had);
+                if (had) QCOMPARE(c->color("text"), QColor("#abcdef"));
+                c->unset("text-color");
+                js("settings.edit('')");
+                js("settings.hide()");
+            }
+        m_cfg->unset("theme");
     }
     void colorsGoWhereTheyBelong()
     {

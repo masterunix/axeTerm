@@ -628,13 +628,88 @@ bool TerminalView::smartSelect(int column, int row)
 
 // ---- logs -----------------------------------------------------------------------------
 
-// Without codes, and without what was painted over
-QByteArray TerminalView::plainLine(QByteArray l) const
+// Without codes, and with what was written later in the place of what stood there. A tab stays a tab.
+QString TerminalView::shownLine(const QByteArray &raw) const
 {
-    static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]");
-    QString line = QString::fromUtf8(l).remove(codes);
+    static const QRegularExpression codes("\x1b\\[([0-9;]*)([@CDGJKPX`])|\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x09\\x0b\\x0c\\x0d\\x0e-\\x1f]");
+    static const QRegularExpression moves("[\\x08\r]|\x1b\\[[0-9;]*[@CDGPX`]|\x1b\\[[1-3][JK]"), other("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]");
+    QString line = QString::fromUtf8(raw);
     while (line.endsWith('\r')) line.chop(1);
-    return line.section('\r', -1).toUtf8();
+    if (!line.contains(moves)) { // most of them
+        if (line.contains('\x1b')) { // tabs are matched as well, and stay
+            QString out;
+            qsizetype from = 0;
+            for (auto it = codes.globalMatch(line); it.hasNext();) {
+                const auto m = it.next();
+                out += QStringView(line).sliced(from, m.capturedStart() - from);
+                if (m.capturedView() == u"\t") out += '\t';
+                from = m.capturedEnd();
+            }
+            return out + QStringView(line).sliced(from);
+        }
+        return line.remove(other);
+    }
+    QStringList cells; // what stands in each; the rest of one that takes several is empty
+    qsizetype at = 0;
+    const auto cut = [&](qsizetype i) { // of a wide one that goes in part, nothing is left
+        if (i <= 0 || i >= cells.size() || !cells[i].isEmpty()) return;
+        qsizetype from = i, to = i;
+        while (from > 0 && cells[from].isEmpty()) --from;
+        while (to < cells.size() && cells[to].isEmpty()) ++to;
+        for (qsizetype k = from; k < to; ++k) cells[k] = QStringLiteral(" ");
+    };
+    const auto blank = [&](qsizetype from, qsizetype to) {
+        cut(from);
+        cut(to);
+        for (qsizetype k = from; k < qMin(to, cells.size()); ++k) cells[k] = QStringLiteral(" ");
+    };
+    const auto put = [&](const QString &text, int width) {
+        while (cells.size() < at) cells << QStringLiteral(" ");
+        cut(at);
+        cut(at + width);
+        while (cells.size() < at + width) cells << QString();
+        cells[at] = text;
+        for (int k = 1; k < width; ++k) cells[at + k].clear();
+        at += width;
+    };
+    const auto write = [&](QStringView text) {
+        const QList<uint> u = text.toUcs4();
+        for (qsizetype i = 0; i < u.size();) {
+            uint8_t width = 0;
+            const auto n = qsizetype(ghostty_unicode_grapheme_width(u.constData() + i, size_t(u.size() - i), &width));
+            const QString one = QString::fromUcs4(reinterpret_cast<const char32_t *>(u.constData() + i), n);
+            i += n;
+            if (width) put(one, width);
+            else if (at > 0 && at <= cells.size()) { // an accent that comes by itself
+                qsizetype k = at - 1;
+                while (k > 0 && cells[k].isEmpty()) --k;
+                cells[k] += one;
+            }
+        }
+    };
+    qsizetype from = 0;
+    for (auto it = codes.globalMatch(line); it.hasNext();) {
+        const auto m = it.next();
+        write(QStringView(line).sliced(from, m.capturedStart() - from));
+        from = m.capturedEnd();
+        const QChar c = m.capturedView()[0], what = m.hasCaptured(2) ? m.capturedView(2)[0] : QChar();
+        const qsizetype given = m.capturedView(1).toString().section(';', 0, 0).toInt(), n = qBound(1, given, 9999), rowEnd = (at / m_cols + 1) * m_cols - 1;
+        if (c == '\r') at = 0;
+        else if (c == '\b') at = qMax<qsizetype>(0, at - 1);
+        else if (c == '\t') { if (at >= cells.size()) put(QStringLiteral("\t"), int(8 - at % 8)); else at = (at / 8 + 1) * 8; }
+        else if (what.isNull()) continue;
+        else if (what == 'C') at = qMax(at, qMin(at + n, rowEnd));
+        else if (what == 'D') at = qMax<qsizetype>(0, at - n);
+        else if (what == 'G' || what == '`') at = qMin<qsizetype>(n, m_cols) - 1;
+        else if (what == 'X') blank(at, at + n);
+        else if (what == 'P') { if (at < cells.size()) { cut(at); cut(at + n); cells.remove(at, qMin(n, cells.size() - at)); } }
+        else if (what == '@') { if (at < cells.size()) { cut(at); cells.insert(at, qMin<qsizetype>(n, m_cols), QStringLiteral(" ")); } }
+        else if (!given) { cut(at); if (at < cells.size()) cells.resize(at); } // J and K: the rest of it
+        else if (given == 1) blank(0, at + 1);
+        else cells.clear();
+    }
+    write(QStringView(line).sliced(from));
+    return cells.join(QString());
 }
 
 // Where a code or a character begins of which the end is still to come
@@ -666,7 +741,7 @@ void TerminalView::logLine(QByteArray b, bool whole)
 {
     while (b.endsWith('\r')) b.chop(1);
     if (m_logPart && b.contains('\r')) m_log.write("\n"); // what is there already stays
-    m_log.write(plainLine(b));
+    m_log.write(shownLine(b).toUtf8());
     if (whole) m_log.write("\n");
     m_logPart = !whole;
 }
@@ -703,7 +778,7 @@ void TerminalView::closeLog()
 {
     if (!m_log.isOpen()) return;
     // The last line may well have no end yet.
-    if (m_logFormat == "plain" && (m_logPart || !plainLine(m_logLine).isEmpty())) logLine(m_logLine, true);
+    if (m_logFormat == "plain" && (m_logPart || !shownLine(m_logLine).isEmpty())) logLine(m_logLine, true);
     m_logLine.clear();
     m_log.close();
 }
@@ -900,7 +975,7 @@ bool TerminalView::pull(const Trigger &t, const QRegularExpressionMatch &m, cons
     // A flood of the rest is one event, or a program could keep the machine busy.
     qint64 &last = m_pulled[t.kind + t.text];
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    if (now - last < (t.kind == "send" || t.kind == "password" ? 200 : 1000)) return true;
+    if (now - last < (t.kind == "send" || t.kind == "password" ? kAnswerRest : 1000)) return true;
     last = now;
     if (t.kind == "mark") { addMark(filled(t.text, m)); } // the line is not finished yet, so this is it
     else if (t.kind == "bell") later([this] { emit bell(); });

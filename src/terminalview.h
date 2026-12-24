@@ -64,7 +64,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(bool progressError READ progressError NOTIFY progressChanged)
     Q_PROPERTY(double fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(QString preedit READ preedit NOTIFY preeditChanged)
-    Q_PROPERTY(QRectF cursorRect READ cursorRect NOTIFY preeditChanged)
+    Q_PROPERTY(QRectF cursorRect READ cursorRect NOTIFY cursorRectChanged)
     Q_PROPERTY(double displayScale MEMBER m_displayScale WRITE setDisplayScale NOTIFY displayScaleChanged)
     // How much a pixel font is enlarged; 1 for ordinary fonts.
     Q_PROPERTY(double pixelZoom READ pixelZoom NOTIFY zoomChanged)
@@ -124,6 +124,7 @@ public:
     // As if the program had printed it.
     Q_INVOKABLE void printForTest(const QByteArray &b) { feed(b.constData(), size_t(b.size())); updateMeta(); damage(); }
     void watchForTest() { watchAgent(); }
+    QVariantMap drawnForTest(int column, int row) const; // what lies in the middle of a cell: the color behind, and where in the atlas its character is from
     void agentHook(const QString &name, const QJsonObject &event);
     void programStatus(const QString &id, const Report &r);
     void agentStatus(const QString &name, const QString &state, const QString &text, const QString &task);
@@ -271,6 +272,7 @@ signals:
     void softChanged();
     void displayScaleChanged();
     void preeditChanged();
+    void cursorRectChanged();
     void cursorJumped(const QRectF &from, const QRectF &to); // in this item's units
     void runningChanged();
     void finished(int code);
@@ -355,16 +357,15 @@ private:
     void lookForSticky();
     void writeLog(const char *data, size_t len);
     void closeLog();
-    QByteArray plainLine(QByteArray line) const;
     void archive() const;
     QStringList scpOptions() const;
     void copyFiles(const QStringList &args, const QString &before, const QString &after, const QString &failed);
     void watchOutput(const char *data, size_t len);
     void answerQuestion();
-    static QString plainText(const QByteArray &raw); // without codes, trimmed
-    QString openLog(const QString &dir);
+    QString shownLine(const QByteArray &raw) const; // as it stands on the screen: without codes and what was painted over
+    QString openLog(const QString &dir, const QString &program = {});
     // As it reads, and in which cells each unit of it is: y * columns + x, from and to
-    struct Line { QString text; QList<std::pair<int, int>> cells; };
+    struct Line { QString text; QList<std::pair<int, int>> cells; qsizetype written = 0; }; // written: up to the last cell that has something
     Line lineText(int first, int last) const;
     Line lineAt(int row) const; // with the rows it is wrapped onto
     static int unitAt(const Line &l, int cell); // -1 behind its end
@@ -374,7 +375,7 @@ private:
     void openLink(const QString &link);
     void copyModeKey(QKeyEvent *e);
     bool lastOutput(GhosttySelection &s) const;
-    bool outputOf(const Mark &m, GhosttySelection &s) const;
+    bool outputOf(const Mark &m, GhosttySelection &s, uint32_t until) const; // until: the row of the next prompt
     QString typedCommand(bool toCursor = false) const;
     Mark *lastPrompt();
     static QString cluster(const GhosttyGridRef &r);
@@ -432,6 +433,7 @@ private:
     bool m_replaying = false;        // what is written now is old: prompts in it are no news
     bool m_byLine = false, m_answered = false; // a question at the end of m_line has been dealt with
     QTimer m_asking;
+    static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
     struct { bool direct = false; QString title, command; QVariantList reports; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
@@ -450,6 +452,7 @@ private:
     bool m_all = true, m_geometryDirty = true;
     GhosttyRenderStateColors m_colors{};
     GhosttyRenderStateCursor m_cursor{};
+    QRectF m_cursorShown; // where the window was told that it is
     int m_cursorRow = -1;
     double m_phosphor = 0;
     bool m_opaque = false, m_soft = false;

@@ -44,23 +44,49 @@ Rectangle {
     }
     function cells(line, by) {
         const l = []
-        let now = "", quoted = false
+        let now = "", quoted = false, kept = null // kept: what stood between quotes, with its blanks
+        const done = () => { l.push(kept === null ? now.trim() : kept + now.replace(/\s+$/, "")); now = ""; kept = null }
         for (let i = 0; i < line.length; ++i) {
             const c = line[i]
-            if (c === '"' && quoted) { if (line[i + 1] === '"') now += line[++i]; else quoted = false } // two of them are one
-            else if (c === '"' && !now.trim()) quoted = true // anywhere else it is a character like others
-            else if (c === by && !quoted) { l.push(now.trim()); now = "" }
+            if (c === '"' && quoted) { if (line[i + 1] === '"') now += line[++i]; else { quoted = false; kept = now; now = "" } } // two of them are one
+            else if (c === '"' && !now.trim() && kept === null) { quoted = true; now = "" } // anywhere else it is a character like others
+            else if (c === by && !quoted) done()
             else now += c
         }
-        return quoted ? line.split(by).map(v => v.trim()) : l.concat([now.trim()])
+        if (quoted) return line.split(by).map(v => v.trim())
+        done()
+        return l
+    }
+    // Nothing in a text may fetch anything: no pictures, no HTML. And the home folder strikes nothing out.
+    function plain(text) { return text.replace(/~+|!\[|<(?=[a-zA-Z\/!?])/g, m => m === "~" ? "\\~" : m === "![" ? "&#33;[" : m === "<" ? "&lt;" : m) }
+    // Code shows what stands there, so it has to stay as it is. But only what is code beyond doubt.
+    function harmless(text) {
+        let fence = "", certain = true, lost = false // certain: every ` of this paragraph has found its other one
+        return text.split("\n").map(line => {
+            const mark = (line.match(/^ {0,3}(`{3,}|~{3,})\s*$/) || [])[1]
+            if (fence) { if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = ""; return line }
+            const begin = lost ? null : line.match(/^(`{3,}(?=[^`]*$)|~{3,})/)
+            if (begin) { fence = begin[0]; certain = true; return fence + plain(line.slice(fence.length)) }
+            if (/^[\s>*+\-\d.)]+(```|~~~)/.test(line)) lost = true // in a list or a quotation: who knows where that ends
+            if (!line.trim()) { certain = true; return line }
+            let out = "", from = 0
+            for (let run; certain && !lost && (run = line.slice(from).match(/`+/));) {
+                const at = from + run.index, n = run[0].length
+                let end = at + n, met = false
+                for (let next; !met && (next = line.slice(end).match(/^[^`]+(`+)/)); end += next[0].length) met = next[1].length === n
+                if (!met || line[at - 1] === "\\" || line.slice(at, end).includes("|")) { certain = false; break }
+                out += plain(line.slice(from, at)) + line.slice(at, end)
+                from = end
+            }
+            return out + plain(line.slice(from))
+        }).join("\n")
     }
     function show(text) {
         const rows = table(text)
-        const safe = s => s.replace(/[\\|*_`~&<>\[\]]/g, m => "\\" + m)
-        // Nothing in it may fetch anything: no pictures, no HTML.
+        // Blanks at the ends and several in a row would be gone.
+        const safe = s => s.replace(/[\\|*_`~&<>\[\]]/g, m => "\\" + m).replace(/^ +| +$| {2,}/g, m => "\u00a0".repeat(m.length))
         words.text = rows ? "| " + rows[0].map(safe).join(" | ") + " |\n|" + rows[0].map(() => "---").join("|") + "|\n" + rows.slice(1).map(r => "| " + r.map(safe).join(" | ") + " |").join("\n")
-                          : text.replace(/^(```|~~~)[\s\S]*?^\1|`[^`\n]*`|~+/gm, m => m === "~" ? "\\~" : m) // the home folder strikes nothing out
-                                .replace(/!\[/g, "\\![").replace(/<(?=[a-zA-Z\/!])/g, "&lt;")
+                          : harmless(text)
         flick.contentY = 0
         open = true
         forceActiveFocus()

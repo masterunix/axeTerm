@@ -26,8 +26,6 @@ Rectangle {
     Keys.onEscapePressed: hide()
     function show() { open = true; forceActiveFocus() }
     function find(text) { finder.text = text; finder.forceActiveFocus() }
-    // A chosen theme brings its own colors, so picking one here ends it.
-    function colorize(key, c) { if (panel.o.theme !== "auto") panel.target.set("theme", "auto"); panel.target.set(key, String(c)) }
     FileDialog {
         id: importDialog
         title: "Import a look or a cool-retro-term profile"
@@ -172,7 +170,7 @@ Rectangle {
         radius: 6
         color: now
         border { width: 1; color: Qt.alpha(panel.ink, area.containsMouse ? 0.9 : 0.3) }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: panel.win.pickOption(swatch.key, swatch.title, swatch.now, c => swatch.picked(c), panel.target) }
+        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: if (swatch.key.endsWith("-color")) panel.win.pickLookColor(swatch.title, swatch.which, panel.target); else panel.win.pickOption(swatch.key, swatch.title, swatch.now, c => swatch.picked(c), panel.target) }
     }
     component Button: Rectangle {
         id: button
@@ -489,11 +487,11 @@ Rectangle {
                 Heading { text: "Colors" }
                 Row2 {
                     text: "Text"; key: "text-color"
-                    Swatch { anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 60; height: 24; which: "text"; title: "Text color"; onPicked: c => panel.colorize("text-color", c) }
+                    Swatch { anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 60; height: 24; which: "text"; title: "Text color" }
                 }
                 Row2 {
                     text: "Screen"; key: "screen-color"
-                    Swatch { anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 60; height: 24; which: "screen"; title: "Screen color"; onPicked: c => panel.colorize("screen-color", c) }
+                    Swatch { anchors { right: parent.right; verticalCenter: parent.verticalCenter } width: 60; height: 24; which: "screen"; title: "Screen color" }
                 }
                 Label { visible: !panel.query; text: "Colors programs use"; topPadding: 8; bottomPadding: 6 }
                 Grid {

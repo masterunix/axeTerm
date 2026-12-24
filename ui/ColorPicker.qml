@@ -32,6 +32,7 @@ Item {
         hex.forceActiveFocus()
         hex.selectAll()
     }
+    function takeFocus() { hex.forceActiveFocus() }
     function take(c) {
         if (c.hsvHue >= 0) h = c.hsvHue
         s = c.hsvSaturation

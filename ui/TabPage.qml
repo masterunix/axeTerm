@@ -95,7 +95,7 @@ Item {
             Object.assign(at, { across: true, ratio: 0.5, a: { pane: old }, b: { pane: p } })
         }
         relayout()
-        focusPane(p)
+        settle(p)
     }
     function open(dir, command, profile) {
         const p = makePane(dir, command, profile)
@@ -128,7 +128,7 @@ Item {
         else if (!current || left.includes(current)) current = order(tree)[0]
         for (const p of left) p.destroy()
         relayout()
-        if (visible) focusPane(current)
+        if (visible) settle(current)
     }
     // How many cells fit, if every pane has its margin and tmux's lines have theirs.
     function cells(w, h) {
@@ -152,11 +152,12 @@ Item {
         Object.assign(at, { across: across, ratio: 0.5, a: { pane: before ? p : old }, b: { pane: before ? old : p } })
         if (size && size !== p.term.fontSize) p.term.fontSize = size
         relayout()
-        focusPane(p)
+        settle(p)
         if (keep) toggleZoom()
     }
     function closePane(pane) {
         if (tmux && pane.tmuxPane) { tmux.run("kill-pane -t " + pane.tmuxPane); return } // tmux tells us when it is gone
+        const had = current === pane
         if (floating(pane)) {
             floats = floats.filter(f => f.pane !== pane)
             panes = panes.filter(p => p !== pane)
@@ -164,7 +165,7 @@ Item {
             if (current === pane) current = order(tree)[0]
             pane.destroy()
             relayout()
-            if (visible) settle(current)
+            followUp(had)
             return
         }
         const hit = find(tree, pane, null)
@@ -179,7 +180,7 @@ Item {
             current = f
             pane.destroy()
             relayout()
-            if (visible) settle(f)
+            followUp(had)
             return
         }
         if (!hit.parent) { if (!last) last = save(); tree = null; pane.destroy(); emptied(); return }
@@ -194,10 +195,12 @@ Item {
         }
         pane.destroy()
         relayout()
-        if (visible) settle(current)
+        followUp(had)
     }
-    // After one has ended: the focus goes to its neighbor, but not away from what covers them.
-    function settle(p) { if (host.cover()) { current = p; host.refocus() } else focusPane(p) }
+    // The one to type into from now on, but the keyboard stays with what covers them.
+    function settle(p) { focusPane(p, true) }
+    // After one has ended its neighbor follows, if anybody was in there.
+    function followUp(had) { const at = host.elsewhere(); if (!visible || !had) return; settle(current); if (at && at.visible && !host.cover()) at.forceActiveFocus() }
     // Takes a pane out without ending it.
     function release(pane) {
         if (floating(pane)) {
@@ -238,7 +241,7 @@ Item {
         current = pane
         paneCreated(pane)
         relayout()
-        if (visible) focusPane(pane)
+        if (visible) settle(pane)
     }
     // Lifts the current pane above the others, or puts it back among them.
     function toggleFloat() {
@@ -257,7 +260,7 @@ Item {
         floats = floats.concat([Object.assign({ pane: p, x: 0.2 + n, y: 0.15 + n, w: 0.6, h: 0.6 }, at || {})])
         floatsShown = true
         relayout()
-        if (visible) focusPane(p)
+        if (visible) settle(p)
     }
     function newFloat() {
         if (tmux || !current) return
@@ -281,7 +284,7 @@ Item {
         panes = s.panes.slice(); tree = s.tree; floats = s.floats; current = s.current
         for (const p of panes) paneCreated(p)
         relayout()
-        if (visible) focusPane(current)
+        if (visible) settle(current)
     }
     function nudge(dx, dy) { const f = floating(current); if (!f) return false; f.x = Math.max(0, f.x + dx); f.y = Math.max(0, f.y + dy); relayout(); return true }
     function swap(dx, dy) {
@@ -295,13 +298,14 @@ Item {
         relayout()
         focusPane(from)
     }
-    function focusPane(p) {
+    function focusPane(p, calm) {
         if (!p) return
         if (tmux && p.tmuxPane && tmuxChosen !== p.tmuxPane) { tmuxChosen = p.tmuxPane; tmux.run("select-pane -t " + p.tmuxPane) }
         current = p
         if (floating(p) && !floatsShown) { floatsShown = true; relayout() } // nobody types into what is not to be seen
         if (zoomed && zoomed !== p) { zoomed = null; relayout() }
-        p.forceActiveFocus()
+        if (!calm || !host.cover()) p.forceActiveFocus()
+        else host.refocus()
     }
     function order(node) { return !node ? [] : node.pane ? [node.pane] : order(node.a).concat(order(node.b)) }
     function cycle(step) {

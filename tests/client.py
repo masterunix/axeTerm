@@ -8,9 +8,14 @@ import axeterm
 
 class Writer:
     def __init__(self, reader):
-        self.reader, self.panes = reader, None
+        self.reader, self.panes, self.wrong, self.first = reader, None, None, None
 
     def write(self, data):
+        if self.first:
+            self.first()
+        if self.wrong and json.loads(data)["method"] == "send":
+            self.reader.feed_data(json.dumps({"id": json.loads(data)["id"], "error": self.wrong}).encode() + b"\n")
+            return
         self.reader.feed_data(json.dumps({"id": json.loads(data)["id"], "result": {"ok": True, **({"panes": self.panes} if self.panes else {})}}).encode() + b"\n")
 
     async def drain(self):
@@ -129,6 +134,90 @@ async def gone_before():
     app._task.cancel()
 
 
-for test in (after_the_end, last_words, bursts, closed, many_panes, gone_before):
+async def known_to_be_gone():
+    """Whoever heard that a pane was closed does not wait for it another time."""
+    for asked in (("pane_closed",), ()):
+        app, pane, reader, tell = begin()
+        app._writer.panes = [{"pane": "two"}]
+        await pane.send_line("exit")
+        tell("pane_closed")
+        await asyncio.sleep(0.05)
+        assert (await outcome(pane.wait_for(*asked)))["event"] == "pane_closed"
+        assert await outcome(pane.wait_for("command_finished")) == "Error: the pane is gone"
+        assert await outcome(pane.wait_for("pane_closed")) == "Error: the pane is gone"
+        tell("pane_opened") # brought back
+        task = asyncio.ensure_future(outcome(pane.wait_for("command_finished")))
+        await asyncio.sleep(0.05)
+        tell("command_finished", exit_code=6)
+        assert (await task)["exit_code"] == 6
+        app._task.cancel()
+
+
+async def refused():
+    """What was not typed begins nothing."""
+    for how in ("send_line", "paste"):
+        app, pane, reader, tell = begin()
+        await pane.send_line("false")
+        tell("command_finished", exit_code=1)
+        await asyncio.sleep(0.05)
+        app._writer.wrong = "the pane is read-only"
+        assert await outcome(getattr(pane, how)("other")) == "Error: the pane is read-only"
+        app._writer.wrong = None
+        tell("command_finished", exit_code=0)
+        assert (await outcome(pane.wait_for("command_finished")))["exit_code"] == 1
+        # Nor is one that is not there known from then on.
+        other = axeterm.Pane(app, {"pane": "none"})
+        app._writer.wrong, app._writer.panes = "no such pane", [{"pane": "one"}]
+        assert await outcome(getattr(other, how)("x")) == "Error: no such pane"
+        app._writer.wrong = None
+        assert "none" not in app._since and "none" not in app._recent and not app._asked
+        assert await outcome(other.wait_for("command_finished")) == "Error: the pane is gone"
+        app._task.cancel()
+
+
+async def over_at_once():
+    """The end of a command may come before the answer that it was typed."""
+    app, pane, reader, tell = begin()
+    await pane.send_line("true")
+    tell("command_finished", exit_code=9) # an older one
+    await asyncio.sleep(0.05)
+    app._writer.first = lambda: tell("command_finished", exit_code=2)
+    await pane.send_line("exit 2")
+    app._writer.first = None
+    assert (await outcome(pane.wait_for("command_finished")))["exit_code"] == 2
+    app._task.cancel()
+
+
+async def a_busy_agent():
+    """However much an agent reports, the first command that ended stays the first."""
+    for updates in (998, 999, 5000):
+        for listening in (True, False):
+            app, pane, reader, tell = begin()
+            await pane.send_line("false")
+            if listening:
+                task = asyncio.ensure_future(outcome(pane.wait_for("command_finished")))
+                await asyncio.sleep(0)
+            tell("command_finished", exit_code=1)
+            for i in range(updates):
+                tell("agent", agent={"state": "working", "detail": str(i)})
+            tell("command_finished", exit_code=0)
+            if not listening:
+                await asyncio.sleep(0.1)
+                task = asyncio.ensure_future(outcome(pane.wait_for("command_finished")))
+            assert (await task)["exit_code"] == 1, (updates, listening)
+            assert (await outcome(pane.wait_for("command_finished")))["exit_code"] == 0
+            app._task.cancel()
+    # What could not be kept is not passed over in silence.
+    app, pane, reader, tell = begin()
+    await pane.send_line("x")
+    for i in range(1002):
+        tell("command_finished", exit_code=i)
+    await asyncio.sleep(0.1)
+    assert "missing" in await outcome(pane.wait_for("command_finished"))
+    assert (await outcome(pane.wait_for("command_finished")))["exit_code"] == 2
+    app._task.cancel()
+
+
+for test in (known_to_be_gone, refused, over_at_once, a_busy_agent, after_the_end, last_words, bursts, closed, many_panes, gone_before):
     asyncio.run(test())
 print("fine")

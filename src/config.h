@@ -142,6 +142,7 @@ public:
 signals:
     void changed();
     void profilesChanged();
+    void said(const QString &text); // for the person in front
 
 private:
     struct Sequence { QList<QKeyCombination> keys; QString action; };
@@ -173,6 +174,7 @@ private:
     bool readOwn(QByteArray *all); // false if the file is there and cannot be read
     bool writeOwn(const QByteArray &all);
     static bool setsLater(const QString &file, const QString &key, int index, int depth = 0);
+    void tellIncluded(const QStringList &keys, int index = -1);
     Theme m_theme;
     Tint m_tint;
     QList<QPair<QString, QString>> m_themeLines, m_lookLines, m_inherited;

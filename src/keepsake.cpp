@@ -103,12 +103,10 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
                 if (!m.fold.isEmpty()) o["fold"] = QString::fromLatin1(m.fold.toBase64());
                 GhosttySelection out{};
                 GhosttyPointCoordinate c{};
-                if (!m.manual && outputOf(m, out) && ghostty_terminal_point_from_grid_ref(m_term, &out.start, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS
-                    && c.y > y) {
-                    auto after = std::next(it); // the next prompt; a fold or a note may well be in the output
-                    while (after != marks.cend() && after.value()->manual) ++after;
-                    if (after == marks.cend() || c.y < after.key()) outputs[c.y] << list.size();
-                }
+                auto after = std::next(it); // the next prompt; a fold or a note may well be in the output
+                while (after != marks.cend() && after.value()->manual) ++after;
+                if (!m.manual && outputOf(m, out, after == marks.cend() ? UINT32_MAX : after.key())
+                    && ghostty_terminal_point_from_grid_ref(m_term, &out.start, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y > y) outputs[c.y] << list.size();
                 list << o;
             }
             if (const auto o = outputs.find(y); o != outputs.end()) {

@@ -1,6 +1,7 @@
 // axeTerm - font shaping and the glyph atlas. GPL-3.0-or-later.
 #include "glyphs.h"
 #include "fonts.h"
+#include <QFontDatabase>
 #include <QFontMetrics>
 #include <QFontMetricsF>
 #include <QGlyphRun>
@@ -239,6 +240,20 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
         }
     }
     return *m_runs.insert(key, out);
+}
+
+// Does "font-codepoint-map" give this one to a font that has it? Then that is wanted, not our own drawing.
+bool GlyphCache::mapped(char32_t c)
+{
+    for (const Range &r : std::as_const(m_ranges)) {
+        if (c < r.from || c > r.to) continue;
+        if (const auto known = m_mapped.constFind(c); known != m_mapped.cend()) return *known;
+        QFont f = m_fonts[0];
+        f.setFamilies({r.family});
+        const QRawFont raw = QRawFont::fromFont(f);
+        return *m_mapped.insert(c, QFontDatabase::hasFamily(r.family) && raw.supportsCharacter(c));
+    }
+    return false;
 }
 
 bool GlyphCache::isSprite(char32_t c)

@@ -22,6 +22,9 @@ import sys
 __all__ = ["run", "connect", "App", "Window", "Tab", "Pane", "Error"]
 
 
+OFTEN = ("title", "folder", "process", "bell", "focus", "agent") # only the latest of these matter
+
+
 class Error(Exception):
     """What axeTerm answered when it would not do something."""
 
@@ -70,15 +73,13 @@ class Pane:
 
     async def send(self, text):
         """Type text, exactly as it is."""
-        await self.app._sending(self.id)
-        await self.app.call("send", pane=self.id, text=text)
+        await self.app._send(self.id, text=text)
 
     async def send_line(self, text):
         await self.send(text + "\r")
 
     async def paste(self, text):
-        await self.app._sending(self.id)
-        await self.app.call("send", pane=self.id, text=text, paste=True)
+        await self.app._send(self.id, text=text, paste=True)
 
     async def text(self, what="all"):
         """What it shows: "all" with the scrollback, "screen", or "selection"."""
@@ -118,7 +119,7 @@ class Pane:
         """The next such event about this pane. After send() that is the first one since then,
         even if it came before you asked: a quick command may be done by now."""
         app, wanted = self.app, set(events)
-        seen, gone = app._since.get(self.id, app._count), False
+        seen, gone = app._position(self.id), False
         queue = asyncio.Queue()
         entry = (queue, wanted | {"pane_closed"} if wanted else wanted)
         app._listeners.append(entry)
@@ -141,7 +142,13 @@ class Pane:
                     panes = (await app.call("list")).get("panes")
                     gone = panes is not None and all(p["pane"] != self.id for p in panes)
             # What came before we listened, and what came since, each once and in order.
-            past = {number: event for kept in app._recent.get(self.id, ()) for number, event in kept}
+            recent = app._recent.get(self.id, {})
+            for name, (kept, lost) in recent.items():
+                if lost > seen and name not in OFTEN and (not wanted or name in wanted): # the next one would not be the next one
+                    if self.id in app._since:
+                        app._since[self.id] = lost
+                    raise Error(f"more came than could be kept: some of {name} are missing")
+            past = {number: event for kept, _ in recent.values() for number, event in kept}
             over = app._ended
             while not queue.empty():
                 item = queue.get_nowait()
@@ -152,7 +159,7 @@ class Pane:
             for number in sorted(past):
                 if fits(number, past[number]):
                     return past[number]
-            if gone:
+            if gone or self.id in app._closed: # somebody may have been told already
                 raise Error("the pane is gone")
             while not over:
                 item = await queue.get()
@@ -179,10 +186,11 @@ class App:
     def __init__(self, reader, writer):
         self._reader, self._writer = reader, writer
         self._next, self._answers, self._listeners, self._events = 0, {}, [], None
-        # Events, numbered, for every pane by itself: many new titles must not push out the end of a command, and one
-        # busy pane not what happened in another. And the number at which something was sent to a pane.
+        # Events, numbered, for every pane and every kind by itself, with the number of the last one that was dropped:
+        # many new titles must not push out the end of a command, and one busy pane not what happened in another.
+        # And the number at which something was sent to a pane, for those that take it and while that is not known yet.
         # Only for panes that something was sent to, and of those that are closed for the latest hundred.
-        self._recent, self._count, self._since, self._closed = {}, 0, {}, collections.deque()
+        self._recent, self._count, self._since, self._asked, self._closed = {}, 0, {}, {}, collections.deque()
         self._ended = False
         self._task = asyncio.ensure_future(self._read())
 
@@ -194,8 +202,13 @@ class App:
                     self._count += 1
                     pane = message.get("pane")
                     if pane in self._recent:
-                        often, seldom = self._recent[pane]
-                        (often if message["event"] in ("title", "folder", "process", "bell", "focus") else seldom).append((self._count, message))
+                        kept, lost = self._recent[pane].get(message["event"]) or (collections.deque(), 0)
+                        kept.append((self._count, message))
+                        if len(kept) > (200 if message["event"] in OFTEN else 1000):
+                            lost = kept.popleft()[0]
+                        self._recent[pane][message["event"]] = kept, lost
+                        if message["event"] == "pane_opened" and pane in self._closed: # brought back
+                            self._closed.remove(pane)
                         if message["event"] == "pane_closed":
                             self._closed.append(pane)
                             if len(self._closed) > 100:
@@ -240,10 +253,31 @@ class App:
                 self._events = None
             raise
 
-    async def _sending(self, pane):
+    def _position(self, pane):
+        """What came up to here is known. While something is being sent, that already counts."""
+        return max([*self._asked.get(pane, ()), *([self._since[pane]] if pane in self._since else [])], default=self._count)
+
+    async def _send(self, pane, **what):
         await self._subscribe()
-        self._since[pane] = self._count
-        self._recent.setdefault(pane, (collections.deque(maxlen=200), collections.deque(maxlen=1000)))
+        # Listen first: the command may be over before we hear that it was typed. If it is refused, nothing has begun.
+        at = self._count
+        self._recent.setdefault(pane, {})
+        self._asked.setdefault(pane, []).append(at)
+        taken = True
+        try:
+            await self.call("send", pane=pane, **what)
+        except Error:
+            taken = self._ended
+            raise
+        finally:
+            asked = self._asked[pane]
+            asked.remove(at)
+            if not asked:
+                del self._asked[pane]
+            if taken:
+                self._since[pane] = max(at, self._since.get(pane, -1))
+            elif pane not in self._since and not asked:
+                self._recent.pop(pane, None)
 
     async def events(self, *names):
         """Events as they happen: async for event in app.events("bell", "agent")"""

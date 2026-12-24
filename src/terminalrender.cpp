@@ -192,7 +192,6 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
     m_progressTimer.setInterval(15000);
     connect(&m_progressTimer, &QTimer::timeout, this, [this] { m_progress = -1; emit progressChanged(); });
     m_asking.setSingleShot(true);
-    m_asking.setInterval(150);
     connect(&m_asking, &QTimer::timeout, this, &TerminalView::answerQuestion);
     m_metaTimer.setSingleShot(true);
     m_metaTimer.setInterval(250); // the foreground process changes without telling us
@@ -520,6 +519,23 @@ void TerminalView::quad(QList<Vertex> &out, double x, double y, const AtlasRect 
         << Vertex{x0, y1, u0, v1, r, g, b, uchar(al)} << Vertex{x1, y1, u1, v1, r, g, b, uchar(al)};
 }
 
+QVariantMap TerminalView::drawnForTest(int column, int row) const
+{
+    const float x = float((m_padX + (column + 0.5) * m_font->cellWidth()) / m_dpr), y = float((m_padY + (row + 0.5) * m_font->cellHeight()) / m_dpr);
+    if (row < 0 || row >= m_lines.size()) return {};
+    QColor back = QColor(m_colors.background.r, m_colors.background.g, m_colors.background.b);
+    const auto &b = m_lines[row].back, &f = m_lines[row].front;
+    for (qsizetype i = 0; i + 3 < b.size(); i += 4)
+        if (b[i].x <= x && b[i + 3].x > x && b[i].y <= y && b[i + 3].y > y) { // premultiplied, one over the other
+            const int rest = 255 - b[i].a;
+            back = QColor(b[i].r + back.red() * rest / 255, b[i].g + back.green() * rest / 255, b[i].b + back.blue() * rest / 255);
+        }
+    QRectF glyph;
+    for (qsizetype i = 0; i + 3 < f.size(); i += 4)
+        if (f[i].x <= x && f[i + 3].x > x && f[i + 3].u > 2) glyph = QRectF(QPointF(f[i].u, f[i].v), QPointF(f[i + 3].u, f[i + 3].v));
+    return {{"back", back}, {"glyph", glyph}};
+}
+
 void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, bool)
 {
     Row &row = m_lines[y];
@@ -544,7 +560,8 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     }
     QList<std::pair<Span, QColor>> marked;
     if (!m_look.highlights.isEmpty()) {
-        const Line line = lineText(y, y);
+        Line line = lineText(y, y);
+        line.text.truncate(line.written); // the end of the text, not of the window
         for (const Trigger &t : std::as_const(m_look.highlights))
             for (auto it = t.pattern.globalMatch(line.text); it.hasNext();) {
                 const auto m = it.next();
@@ -571,6 +588,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         runLen = 0;
     };
 
+    QList<std::pair<int, QColor>> veils; // cells under a see-through cursor
     int bgFrom = 0;
     QColor bgRun;
     bool bgIsCursor = false;
@@ -665,21 +683,22 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             ownBg = true;
         }
         const bool underCursor = block && (x == m_cursor.viewport_x || (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL && x == m_cursor.viewport_x + 1));
+        const bool solid = underCursor && m_look.cursorOpacity >= 1;
         if (underCursor) {
-            const QColor under = b;
-            b = col.cursor_has_value ? q(col.cursor) : q(col.foreground);
-            const QColor was = f;
+            const QColor under = b, was = f;
+            QColor c = col.cursor_has_value ? q(col.cursor) : q(col.foreground);
             f = theme.cursorText.isValid() ? theme.cursorText : q(col.background);
-            if (m_look.smartCursor) { b = was; f = under; } // iTerm2's: the cell turned around
-            if (m_look.cursorOpacity < 1) { // see-through: the text turns only as far as the block does
-                b = mixed(q(col.background), b, m_look.cursorOpacity);
+            if (m_look.smartCursor) { c = was; f = under; } // iTerm2's: the cell turned around
+            if (solid) { b = c; ownBg = true; }
+            else { // see-through: it lies over the cell, and the text turns only as far as the block does
                 f = mixed(was, f, m_look.cursorOpacity);
+                c.setAlphaF(float(m_look.cursorOpacity));
+                if (c.alpha()) veils.append({x, c});
             }
-            ownBg = true;
         }
 
         const QColor want = ownBg ? b : QColor();
-        if (want != bgRun || underCursor != bgIsCursor) { flushBg(x); bgRun = want; bgIsCursor = underCursor; }
+        if (want != bgRun || solid != bgIsCursor) { flushBg(x); bgRun = want; bgIsCursor = solid; }
 
         const int style = (st.flags & GHOSTTY_STYLE_FLAG_BOLD ? GlyphCache::Bold : 0) | (st.flags & GHOSTTY_STYLE_FLAG_ITALIC ? GlyphCache::Italic : 0);
         const bool blinks = m_look.textBlink && (st.flags & GHOSTTY_STYLE_FLAG_BLINK);
@@ -689,7 +708,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             GhosttyCodepointBuffer g{cps, 16, 0};
             ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &g);
             const size_t n = qMin(g.len, g.cap);
-            if (n == 1 && GlyphCache::isSprite(cps[0])) {
+            if (n == 1 && GlyphCache::isSprite(cps[0]) && !m_font->mapped(cps[0])) {
                 flush();
                 quad(row.front, m_padX + x * cw, top, m_font->sprite(cps[0]), f);
             } else if (n == 0 || (n == 1 && cps[0] == ' ') || cps[0] == 0x10EEEE) {
@@ -730,6 +749,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     }
     flush();
     flushBg(m_cols);
+    for (const auto &[x, c] : std::as_const(veils)) rect(row.back, m_padX + x * cw, top, cw, ch, c);
 
     if (cursorHere && !block && (hasActiveFocus() || !m_look.hideUnfocused) && (m_blinkOn || !m_cursor.blinking || !hasActiveFocus())) {
         QColor c = col.cursor_has_value ? q(col.cursor) : q(col.foreground);
@@ -813,6 +833,7 @@ void TerminalView::updatePolish()
         const QRectF now = cursorRect();
         if (std::abs(now.x() - cursorWas.x()) > 2.5 * now.width() || std::abs(now.y() - cursorWas.y()) > 0.5 * now.height()) emit cursorJumped(cursorWas, now);
     }
+    if (const QRectF now = cursorRect(); now != m_cursorShown) { m_cursorShown = now; emit cursorRectChanged(); }
     uint16_t rows = 0, cols = 0;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);

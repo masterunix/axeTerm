@@ -15,6 +15,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTextBoundaryFinder>
 #include <QUrl>
 #include <cmath>
 #include <sys/un.h>
@@ -246,7 +247,7 @@ void TerminalView::start()
     if (session) { session->hold(m_id, m_pty->fd(), m_pty->pid()); session->touch(); }
     if (!m_later.isEmpty()) QTimer::singleShot(2000, this, &TerminalView::typeLater); // a shell that does not tell us about prompts
     listenToPty();
-    if (const QString d = cfg->value("log-directory").toString(); !d.isEmpty()) openLog(d);
+    if (const QString d = cfg->value("log-directory").toString(); !d.isEmpty()) openLog(d, shell);
     if (const QString t = cfg->value("initial-text").toString(); !t.isEmpty() && !custom) sendEscaped(t);
     if (!m_out.isEmpty()) m_writable->setEnabled(true);
 }
@@ -464,14 +465,6 @@ void TerminalView::vt(const char *data, size_t len)
     for (const auto &e : prompts) afterPrompt(e);
 }
 
-QString TerminalView::plainText(const QByteArray &raw)
-{
-    static const QRegularExpression codes("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[PX^_][^\x1b]*\x1b\\\\|[ -/]*[0-~])|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]");
-    QString line = QString::fromUtf8(raw).remove(codes);
-    while (line.endsWith('\r')) line.chop(1);
-    return line.section('\r', -1).trimmed(); // what was painted over is not on the screen either
-}
-
 // Triggers see whole lines, without their escape codes.
 void TerminalView::watchOutput(const char *data, size_t len)
 {
@@ -482,7 +475,7 @@ void TerminalView::watchOutput(const char *data, size_t len)
         QString line;
         for (const Trigger &t : config()->triggers()) {
             if (t.kind.startsWith("highlight")) continue;
-            if (line.isNull()) line = plainText(m_line.mid(from, nl - from));
+            if (line.isNull()) line = shownLine(m_line.mid(from, nl - from)).trimmed();
             if (line.isEmpty()) break;
             if (m_answered && (t.kind == "send" || t.kind == "password")) continue;
             if (const auto m = t.pattern.match(line); m.hasMatch() && !pull(t, m, line)) break;
@@ -491,26 +484,29 @@ void TerminalView::watchOutput(const char *data, size_t len)
     }
     m_line.remove(0, from);
     if (m_line.size() > 65536) m_line.clear();
-    if (!m_line.isEmpty() && !m_answered) m_asking.start();
+    if (!m_line.isEmpty() && !m_answered) m_asking.start(150);
 }
 
 // Whoever waits for an answer does not end the line. When nothing more comes, look at what there is.
 void TerminalView::answerQuestion()
 {
     if (m_line.isEmpty() || m_line.size() > 4096 || m_answered) return;
-    const QString line = plainText(m_line);
+    const QString line = shownLine(m_line).trimmed();
     for (const Trigger &t : config()->triggers()) {
         if (line.isEmpty() || (t.kind != "send" && t.kind != "password" && t.kind != "stop")) continue;
         const auto m = t.pattern.match(line);
         if (!m.hasMatch()) continue;
         if (t.kind == "stop") return;
+        // The same answer went out a moment ago. This is another question, which has to wait its turn.
+        if (const qint64 wait = m_pulled.value(t.kind + t.text) + kAnswerRest - QDateTime::currentMSecsSinceEpoch(); wait > 0) { m_asking.start(int(qMin(wait, kAnswerRest))); return; }
         m_answered = true;
         pull(t, m, line);
         return;
     }
 }
 
-QString TerminalView::openLog(const QString &wanted)
+// program: what is about to run here, as long as nobody can say what does
+QString TerminalView::openLog(const QString &wanted, const QString &program)
 {
     QString dir = wanted;
     if (dir.startsWith('~')) dir.replace(0, 1, QDir::homePath());
@@ -519,11 +515,17 @@ QString TerminalView::openLog(const QString &wanted)
     const QDateTime now = QDateTime::currentDateTime();
     QString name = config()->value("log-name").toString();
     for (const auto &[key, value] : std::initializer_list<std::pair<const char *, QString>>{{"{date}", now.toString("yyyyMMdd")}, {"{time}", now.toString("HHmmss")},
-             {"{id}", QString::number(QCoreApplication::applicationPid()) + '-' + QString::number(++count)}, {"{folder}", folder()}, {"{process}", m_process},
-             {"{title}", title()}, {"{host}", m_sshHost.isEmpty() ? QSysInfo::machineHostName() : m_sshHost}}) name.replace(key, value);
+             {"{id}", QString::number(QCoreApplication::applicationPid()) + '-' + QString::number(++count)}, {"{folder}", folder()}, {"{process}", m_process.isEmpty() ? program : m_process},
+             {"{title}", m_title.isEmpty() && m_process.isEmpty() && !program.isEmpty() ? program : title()}, {"{host}", m_sshHost.isEmpty() ? QSysInfo::machineHostName() : m_sshHost}}) name.replace(key, value);
     static const QRegularExpression odd("[/\\x00-\\x1f]");
-    name = name.replace(odd, "-").left(180);
+    name = name.replace(odd, "-");
     while (name.startsWith('.')) name.remove(0, 1); // neither hidden nor somewhere else
+    // A file name has room for 255 bytes, with the number and the ending. Many characters take more than one.
+    for (QTextBoundaryFinder f(QTextBoundaryFinder::Grapheme, name); QFile::encodeName(name).size() > 240;) {
+        f.setPosition(name.size());
+        name.truncate(qMax<qsizetype>(0, f.toPreviousBoundary()));
+        f = QTextBoundaryFinder(QTextBoundaryFinder::Grapheme, name);
+    }
     if (name.isEmpty()) name = "axeterm";
     closeLog();
     const QString format = config()->value("log-format").toString();
@@ -536,7 +538,11 @@ QString TerminalView::openLog(const QString &wanted)
         m_log.setFileName(dir + '/' + name + ".log");
         m_log.open(QIODevice::WriteOnly | QIODevice::Append);
     }
-    if (!m_log.isOpen()) return {};
+    if (!m_log.isOpen()) { // nobody should find out only when the log is needed
+        const QString why = tr("Could not record into %1: %2").arg(m_log.fileName(), m_log.errorString());
+        QMetaObject::invokeMethod(this, [this, why] { emit said(why); }, Qt::QueuedConnection);
+        return {};
+    }
     m_logFormat = format; // as long as this file is open, whatever the configuration says later
     m_logLine.clear();
     m_logPart = false;
@@ -1041,19 +1047,24 @@ QString TerminalView::typedCommand(bool toCursor) const
 {
     const Mark *now = const_cast<TerminalView *>(this)->lastPrompt();
     if (!now) return {};
-    GhosttyPointCoordinate from{};
-    uint16_t to = 0;
-    if (ghostty_tracked_grid_ref_point(now->ref, GHOSTTY_POINT_TAG_ACTIVE, &from) != GHOSTTY_SUCCESS) return {};
-    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &to);
+    // A long one may have begun above what is in view.
+    GhosttyPointCoordinate from{}, last{};
+    GhosttyPoint cursor{};
+    GhosttyGridRef below{};
+    cursor.tag = GHOSTTY_POINT_TAG_ACTIVE;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &cursor.value.coordinate.y);
+    if (ghostty_tracked_grid_ref_point(now->ref, GHOSTTY_POINT_TAG_SCREEN, &from) != GHOSTTY_SUCCESS || ghostty_terminal_grid_ref(m_term, cursor, &below) != GHOSTTY_SUCCESS
+        || ghostty_terminal_point_from_grid_ref(m_term, &below, GHOSTTY_POINT_TAG_SCREEN, &last) != GHOSTTY_SUCCESS) return {};
+    const uint32_t to = last.y;
     QString out;
-    for (uint32_t y = from.y; y <= to && y < uint32_t(m_rows); ++y) {
+    for (uint32_t y = from.y; y <= to; ++y) {
         QString line;
         bool wrapped = false;
         uint16_t end = uint16_t(m_cols);
         if (toCursor && y == to) ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &end);
         for (int x = 0; x < end; ++x) {
             GhosttyPoint pt{};
-            pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+            pt.tag = GHOSTTY_POINT_TAG_SCREEN;
             pt.value.coordinate = {uint16_t(x), y};
             GhosttyGridRef r{};
             GhosttyCell c = 0;
