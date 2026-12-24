@@ -224,15 +224,17 @@ Window {
             else if (restoreState.shown === "maximized") showMaximized()
             else if (restoreState.shown === "fullscreen") showFullScreen()
             const hidden = []
-            for (const t of restoreState.tabs) if (t) {
+            let front = null // the one that was, or the last before it that came back
+            for (const [i, t] of restoreState.tabs.entries()) if (t) {
                 const p = addPage()
                 try { p.restore(t) } catch (e) { console.warn("A tab did not come back:", e) } // the others still can
                 if (!p.current) tabs.remove(tabs.count - 1)
                 else if (t.hidden) hidden.push(p)
+                else if (!front || i <= (restoreState.current || 0)) front = p
             }
             for (const p of hidden) if (tabs.count > 1) for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === p) { tabs.remove(i); buried = buried.concat([p]); break }
             folded = restoreState.folded || []
-            selectTab(Math.max(0, Math.min(restoreState.current || 0, tabs.count - 1)))
+            selectTab(Math.max(0, indexOf(front)))
         }
         if (!tabs.count) { newTab(startDirectory, command); if (hold) term.hold = true }
     }

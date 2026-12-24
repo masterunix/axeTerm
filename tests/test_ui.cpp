@@ -3222,6 +3222,25 @@ for line in sys.stdin:
         QTest::qWait(30);
         for (const char *k : {"resize-overlay-position", "window-padding-color", "background-opacity-cells"}) m_cfg->unset(k);
     }
+    void theActiveTabOfOldLayouts()
+    {
+        const QByteArray gone = "null", bad = "{\"title\":\"x\"}";
+        const auto tab = [](const char *name) { return QByteArray("{\"title\":\"") + name + "\",\"tree\":{\"cwd\":\"/\"}}"; };
+        const auto opened = [&](const QList<QByteArray> &l, int current) {
+            m_app->newWindow("", "", QJsonDocument::fromJson("{\"current\":" + QByteArray::number(current) + ",\"tabs\":[" + l.join(',') + "]}").object().toVariantMap());
+            auto *w = qobject_cast<QQuickWindow *>(QGuiApplication::topLevelWindows().last());
+            const QString s = QQmlExpression(qmlContext(w), w, "tabModel.count + ' ' + page.customTitle").evaluate().toString();
+            w->setProperty("closing", true);
+            w->close();
+            return s;
+        };
+        QCOMPARE(opened({tab("a"), tab("b"), gone, tab("focus"), tab("end")}, 3), QString("4 focus"));
+        QCOMPARE(opened({gone, bad, tab("focus"), gone, tab("end")}, 2), QString("2 focus"));
+        QCOMPARE(opened({tab("a"), tab("focus"), gone, tab("end")}, 1), QString("3 focus"));
+        QCOMPARE(opened({tab("a"), gone, tab("end")}, 1).section(' ', 0, 0), QString("2")); // it was the one that is gone
+        QCOMPARE(opened({tab("a"), gone}, 1), QString("1 a"));
+        QCOMPARE(opened({tab("a"), tab("focus")}, 1), QString("2 focus"));
+    }
     void arrangements()
     {
         qputenv("XDG_STATE_HOME", m_dir.path().toUtf8());

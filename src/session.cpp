@@ -383,7 +383,10 @@ QVariantMap Session::sane(const QVariantMap &w)
 {
     QSet<QString> seen;
     QVariantList tabs;
+    int current = int(numberIn(w["current"], 0, 100000, 0)), index = -1; // counts those that are left out as well
+    const int front = current;
     for (const QVariant &v : w["tabs"].typeId() == QMetaType::QVariantList ? w["tabs"].toList() : QVariantList()) {
+        ++index;
         const QVariantMap t = mapIn(v);
         QVariantMap tree = saneNode(t["tree"], seen);
         QVariantList floats;
@@ -393,7 +396,7 @@ QVariantMap Session::sane(const QVariantMap &w)
             if (tree.isEmpty()) { tree = pane; continue; } // a tab needs something that does not float
             floats << QVariantMap{{"x", numberIn(m["x"], -1, 1, 0.2)}, {"y", numberIn(m["y"], -1, 1, 0.2)}, {"w", numberIn(m["w"], 0.05, 1, 0.6)}, {"h", numberIn(m["h"], 0.05, 1, 0.6)}, {"pane", pane}};
         }
-        if (tree.isEmpty()) continue;
+        if (tree.isEmpty()) { if (index < front) --current; continue; }
         QString tint = textIn(t["tint"]);
         if (!tint.isEmpty() && !QColor::isValidColorName(tint)) tint.clear();
         QVariantMap out{{"title", textIn(t["title"])}, {"tint", tint}, {"group", textIn(t["group"])}, {"tree", tree}, {"floats", floats}};
@@ -402,7 +405,7 @@ QVariantMap Session::sane(const QVariantMap &w)
         tabs << out;
     }
     if (tabs.isEmpty()) return {};
-    QVariantMap out{{"tabs", tabs}, {"current", int(numberIn(w["current"], 0, 100000, 0))}, {"folded", textsIn(w["folded"])}};
+    QVariantMap out{{"tabs", tabs}, {"current", current}, {"folded", textsIn(w["folded"])}};
     if (const QString id = textIn(w["id"]); !id.isEmpty() && id.size() < 100) out["id"] = id;
     if (const double used = numberIn(w["used"], 0, 1e15, 0); used > 0) out["used"] = used;
     if (const QString s = textIn(w["shown"]); !s.isEmpty()) out["shown"] = s;
