@@ -154,7 +154,7 @@ if(AXETERM_TESTS)
         set_tests_properties(client PROPERTIES TIMEOUT 60)
     endif()
     if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux") # reads /proc
-        foreach(how quitting crashing crashingAtOnce terminating restarting renewing several leaving dropDownFirst dropDownLast withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths keeperGone fewerLines programTwice programAgain folded arranged switchedOff programs scripts atOnce fullDisk elevenWindows writeRetry damaged wrongDoor nowhere reconnecting)
+        foreach(how quitting crashing crashingAtOnce terminating restarting renewing several leaving dropDownFirst dropDownLast withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths keeperGone fewerLines programTwice programAgain staysAsSet folded arranged switchedOff programs scripts atOnce fullDisk elevenWindows writeRetry damaged wrongDoor nowhere reconnecting)
             add_test(NAME restore-${how} COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/restore.py ${CMAKE_BINARY_DIR} ${how})
             set_tests_properties(restore-${how} PROPERTIES TIMEOUT 90)
         endforeach()

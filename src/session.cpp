@@ -366,9 +366,9 @@ static QVariantMap saneNode(const QVariant &v, QSet<QString> &seen, int depth = 
         return {{"across", n["across"].typeId() != QMetaType::Bool || n["across"].toBool()}, {"ratio", numberIn(n["ratio"], 0.01, 0.99, 0.5)}, {"a", a}, {"b", b}};
     }
     QVariantMap out;
-    for (const char *k : {"cwd", "profile", "ssh", "command", "type", "started", "shown", "url", "givenTitle", "givenBadge", "givenColor"})
+    for (const char *k : {"cwd", "profile", "ssh", "command", "type", "started", "shown", "log", "url", "givenTitle", "givenBadge", "givenColor"})
         if (n.contains(k)) out[k] = textIn(n[k]);
-    for (const char *k : {"direct", "hold"}) if (n[k].typeId() == QMetaType::Bool) out[k] = n[k];
+    for (const char *k : {"direct", "hold", "readOnly"}) if (n[k].typeId() == QMetaType::Bool) out[k] = n[k];
     if (const double f = numberIn(n["font"], 4, 200, 0); f > 0) out["font"] = f;
     if (n.contains("reports")) out["reports"] = n["reports"].typeId() == QMetaType::QVariantList ? n["reports"] : QVariant(QVariantList());
     static const QRegularExpression name("^[\\w-]{1,64}$"); // a file is called like it

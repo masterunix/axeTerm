@@ -630,6 +630,43 @@ def programAgain(w):
     w.wait(lambda: b.text(one).count("begun  now") == 2, "the program once more")
 
 
+def staysAsSet(w):
+    """What is being logged still is after a restart, and what was stopped by hand stays so. A read-only pane stays one."""
+    logs = w.home + "/logs"
+    with open(w.home + "/config", "a") as f:
+        f.write(f"log-directory = {logs}\nlog-format = plain\n")
+    everything = lambda: "".join(cat(f"{logs}/{n}") or "" for n in (os.listdir(logs) if os.path.isdir(logs) else []))
+    a = w.start()
+    one = a.first()
+    a.act("split_right")
+    two = [p["pane"] for p in a.panes() if p["pane"] != one][0]
+    a.shows("box$", two)
+    a.act("toggle_logging", two)
+    a.send("echo before-$((6*7))\r", one)
+    w.wait(lambda: "before-42" in everything(), "the log")
+    a.act("split_down", two)
+    three = [p["pane"] for p in a.panes() if p["pane"] not in (one, two)][0]
+    a.shows("box$", three)
+    a.act("toggle_read_only", three)
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    b.shows("before-42", one)
+    b.send("echo after-$((6*7))\r", one)
+    b.send("echo quiet-$((6*7))\r", two)
+    b.shows("quiet-42", two)
+    w.wait(lambda: "after-42" in everything(), "the rest in the log")
+    assert "quiet-42" not in everything()
+    b.send("echo typed\r", three)
+    time.sleep(0.3)
+    assert "typed" not in b.text(three)
+    b.act("toggle_read_only", three)
+    b.send("echo again-$((6*7))\r", three)
+    b.shows("again-42", three)
+
+
 def folded(w):
     """What is folded stays so, after a goodbye and after a crash, and opens again."""
     a = w.start()
@@ -981,7 +1018,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

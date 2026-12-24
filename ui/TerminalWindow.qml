@@ -864,7 +864,7 @@ Window {
         case "save_output": { const f = t.saveOutput(); toast.show(f ? "Saved " + f : "The output could not be saved"); break }
         case "toggle_logging": { const was = t.logging, f = t.toggleLog(); if (f || was) toast.show(f ? "Logging to " + f : "Logging stopped"); break }
         case "alert_when_done": page.current.alertWhenDone = !page.current.alertWhenDone; break
-        case "toggle_read_only": t.readOnly = !t.readOnly; break
+        case "toggle_read_only": t.readOnly = !t.readOnly; App.touch(); break
         case "toggle_mouse_reporting": t.mouseReporting = !t.mouseReporting; toast.show(t.mouseReporting ? "Programs get the mouse" : "The mouse only selects"); break
         case "toggle_status_bar": Config.set("status-bar", !Config.opts.statusBar); break
         case "toggle_toolbelt": Config.set("toolbelt", !Config.opts.toolbelt); if (!Config.opts.toolbelt) refocus(); break

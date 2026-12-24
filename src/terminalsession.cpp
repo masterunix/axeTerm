@@ -551,6 +551,7 @@ QString TerminalView::openLog(const QString &wanted, const QString &program)
     if (format == "asciinema") m_log.write(QJsonDocument(QJsonObject{{"version", 2}, {"width", m_cols}, {"height", m_rows}, {"timestamp", QDateTime::currentSecsSinceEpoch()}}).toJson(QJsonDocument::Compact) + '\n');
     m_log.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // it may well contain secrets
     emit flagsChanged();
+    if (auto *s = Session::instance()) s->touch();
     return m_log.fileName();
 }
 
@@ -559,6 +560,7 @@ QString TerminalView::toggleLog()
     if (m_log.isOpen()) {
         closeLog();
         emit flagsChanged();
+        if (auto *s = Session::instance()) s->touch();
         return {};
     }
     const QString dir = config()->value("log-directory").toString();
