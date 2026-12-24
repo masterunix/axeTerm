@@ -429,12 +429,11 @@ private:
     std::unique_ptr<Pty> m_pty;
     QSocketNotifier *m_readable = nullptr, *m_writable = nullptr;
     QByteArray m_later;              // typed once the shell is ready
-    QString m_offer;                 // what a program that was taken over was started with
     bool m_replaying = false;        // what is written now is old: prompts in it are no news
     bool m_byLine = false, m_answered = false; // a question at the end of m_line has been dealt with
     QTimer m_asking;
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title; QVariantList reports; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;

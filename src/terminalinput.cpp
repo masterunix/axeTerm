@@ -789,7 +789,7 @@ QString TerminalView::wordAtCursor() const
 QStringList TerminalView::completions() const
 {
     const QString start = wordAtCursor();
-    static const QRegularExpression word("[\\w./~@%+-]{3,}");
+    static const QRegularExpression word("[\\w./~@%+-]{3,}", QRegularExpression::UseUnicodePropertiesOption);
     QStringList l;
     QSet<QString> seen{start};
     const QStringList lines = screenText().split('\n');

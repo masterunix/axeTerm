@@ -1095,6 +1095,16 @@ private slots:
         QTRY_COMPARE(t->wordAtCursor(), QString("deploy"));
         QCOMPARE(t->completions(), QStringList({"deployment-staging", "deployment-prod"}));
         QCOMPARE(t->find("STAGING", 10).size(), 1);
+        // In any script, behind something wide, and with accents of their own
+        t = show(QString::fromUtf8("\u00fcbersicht-2 \u6771\u4eac\u30bf\u30ef\u30fc cafe\u0301-noir\r\n\U0001f600 \u00fcber").toUtf8());
+        QTRY_COMPARE(t->wordAtCursor(), QString::fromUtf8("\u00fcber"));
+        QCOMPARE(t->completions(), QStringList(QString::fromUtf8("\u00fcbersicht-2")));
+        t->printForTest(QString::fromUtf8("\r\n\u6771\u4eac").toUtf8());
+        QTRY_COMPARE(t->wordAtCursor(), QString::fromUtf8("\u6771\u4eac"));
+        QCOMPARE(t->completions(), QStringList(QString::fromUtf8("\u6771\u4eac\u30bf\u30ef\u30fc")));
+        t->printForTest(QString::fromUtf8("\r\ncafe\u0301").toUtf8());
+        QTRY_COMPARE(t->wordAtCursor(), QString::fromUtf8("cafe\u0301"));
+        QCOMPARE(t->completions(), QStringList(QString::fromUtf8("cafe\u0301-noir")));
     }
     void pastesSlowly()
     {

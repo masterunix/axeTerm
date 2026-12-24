@@ -50,7 +50,7 @@ bool TerminalView::harmless(const QString &command)
 void TerminalView::setBefore(const QVariantMap &pane)
 {
     m_hold = pane["hold"].toBool();
-    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["reports"].toList()};
+    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList()};
 }
 
 void TerminalView::typeWhenReady(const QString &text)
@@ -225,7 +225,7 @@ void TerminalView::takeUp(int fd, pid_t pid)
     });
     m_age.start();
     m_direct = m_before.direct;
-    m_offer = m_direct ? QString::fromUtf8(m_later) : QString();
+    if (m_direct && m_command.isEmpty()) m_command = m_before.command; // to offer it, or to start it again
     m_later.clear();
     listenToPty();
     const int w = m_cols * m_font->cellWidth(), h = m_rows * m_font->cellHeight();
@@ -255,13 +255,12 @@ QVariantMap TerminalView::keepsake() const
     if (const Session::Resume r = Session::resume(m_pty->foregroundPid(), m_agent.chat); !r.typed.isEmpty()) {
         if (m_direct) m["command"] = r.direct;
         else m["type"] = r.typed + '\r';
-    } else if (m_direct && m_command.isEmpty()) {
-        if (!m_offer.isEmpty()) m["type"] = m_offer;
     } else if (m_direct) {
         if (m_command.startsWith("tmux -CC")) { m["command"] = m_command; return m; } // it only attaches again
         QStringList words = Platform::splitWords(m_command);
         static const QRegularExpression plain("^[\\w@%+=:,./-]+$");
         if (!harmless(m_command)) return m;
+        if (!m_command.isEmpty()) m["started"] = m_command;
         for (QString &w : words) if (!plain.match(w).hasMatch()) w = "'" + w.replace('\'', "'\\''") + "'";
         m["type"] = words.join(' '); // running it is up to you
     } else if (m_commandRunning && harmless(m_lastCommand)) m["type"] = m_lastCommand;

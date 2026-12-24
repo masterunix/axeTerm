@@ -170,7 +170,6 @@ void TerminalView::restart()
     m_pty.reset();
     m_slowTimer.stop(); // what was meant for the old one
     m_slow.clear();
-    m_offer.clear();
     m_line.clear();
     m_answered = false;
     m_asking.stop();

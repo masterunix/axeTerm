@@ -615,6 +615,21 @@ def programTwice(w):
     assert b.text(one).count("sleep 300") == 1, b.text(one)
 
 
+def programAgain(w):
+    """Starting the program of a pane again starts that one, also after a restart of axeTerm."""
+    a = w.start("-e", "sh", "-c", "echo 'begun  now'; sleep 300")
+    one = w.wait(a.panes, "a pane")[0]["pane"]
+    a.shows("begun  now", one)
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    b.shows("begun  now", one)
+    b.act("restart", one)
+    w.wait(lambda: b.text(one).count("begun  now") == 2, "the program once more")
+
+
 def folded(w):
     """What is folded stays so, after a goodbye and after a crash, and opens again."""
     a = w.start()
@@ -966,7 +981,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
