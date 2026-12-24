@@ -519,8 +519,9 @@ void TerminalView::quad(QList<Vertex> &out, double x, double y, const AtlasRect 
         << Vertex{x0, y1, u0, v1, r, g, b, uchar(al)} << Vertex{x1, y1, u1, v1, r, g, b, uchar(al)};
 }
 
-QVariantMap TerminalView::drawnForTest(int column, int row) const
+QVariantMap TerminalView::drawnForTest(int column, int row)
 {
+    updatePolish(); // not when the next frame comes
     const float x = float((m_padX + (column + 0.5) * m_font->cellWidth()) / m_dpr), y = float((m_padY + (row + 0.5) * m_font->cellHeight()) / m_dpr);
     if (row < 0 || row >= m_lines.size()) return {};
     QColor back = QColor(m_colors.background.r, m_colors.background.g, m_colors.background.b);

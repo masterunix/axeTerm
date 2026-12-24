@@ -124,7 +124,7 @@ public:
     // As if the program had printed it.
     Q_INVOKABLE void printForTest(const QByteArray &b) { feed(b.constData(), size_t(b.size())); updateMeta(); damage(); }
     void watchForTest() { watchAgent(); }
-    QVariantMap drawnForTest(int column, int row) const; // what lies in the middle of a cell: the color behind, and where in the atlas its character is from
+    QVariantMap drawnForTest(int column, int row); // what lies in the middle of a cell: the color behind, and where in the atlas its character is from
     void agentHook(const QString &name, const QJsonObject &event);
     void programStatus(const QString &id, const Report &r);
     void agentStatus(const QString &name, const QString &state, const QString &text, const QString &task);

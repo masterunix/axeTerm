@@ -1054,7 +1054,7 @@ private slots:
         auto *t = show("\x1b[48;2;255;0;0mAB\xe6\x9d\xb1\x1b[0mC\r");
         QTRY_VERIFY(t->screenText().contains("AB"));
         QTRY_VERIFY(t->hasActiveFocus());
-        const auto back = [&](int x) { QTest::qWait(60); return t->drawnForTest(x, 0)["back"].value<QColor>(); };
+        const auto back = [&](int x) { QCoreApplication::processEvents(); return t->drawnForTest(x, 0)["back"].value<QColor>(); };
         const QColor red("#ff0000");
         for (const auto &[at, column, under] : {std::tuple<const char *, int, QColor>("\x1b[1;1H", 0, red), {"\x1b[1;3H", 2, red}, {"\x1b[1;3H", 3, red}, {"\x1b[1;5H", 4, m_cfg->background()}}) {
             t->printForTest(at);
@@ -1085,7 +1085,7 @@ private slots:
         if (family.isEmpty()) QSKIP("no font with lines");
         auto *t = show("A\xe2\x94\x80\xe2\x96\x88");
         QTRY_VERIFY(t->screenText().contains("A"));
-        const auto glyph = [&](int x) { QTest::qWait(60); return t->drawnForTest(x, 0)["glyph"].toRectF().size(); };
+        const auto glyph = [&](int x) { QCoreApplication::processEvents(); return t->drawnForTest(x, 0)["glyph"].toRectF().size(); };
         const QSizeF own = glyph(1), block = glyph(2);
         QVERIFY(!own.isEmpty());
         setOption("font-codepoint-map", "U+2500-U+257F=" + family);
@@ -1105,7 +1105,7 @@ private slots:
             c->reload();
             for (const QSize size : {QSize(800, 480), QSize(400, 300)}) {
                 auto *t = open("sleep 60", size);
-                const auto red = [&](const QByteArray &line, int x) { t->printForTest("\x1b[2J\x1b[H" + line + "\r\n"); QTest::qWait(60); return t->drawnForTest(x, 0)["back"].value<QColor>() == QColor("#ff0000"); };
+                const auto red = [&](const QByteArray &line, int x) { t->printForTest("\x1b[2J\x1b[H" + line + "\r\n"); QCoreApplication::processEvents(); return t->drawnForTest(x, 0)["back"].value<QColor>() == QColor("#ff0000"); };
                 QVERIFY(red("Build done", 0));
                 QVERIFY(red("Build done", 9));
                 QCOMPARE(red("Build done", 10), whole);
@@ -1120,7 +1120,6 @@ private slots:
         file("config", "look = ibm-3278\nconfirm-close = false\ntrigger = highlight:#ff0000 ^z+$\n");
         c->reload();
         t->printForTest("\x1b[2J\x1b[H" + full);
-        QTest::qWait(60);
         QCOMPARE(t->drawnForTest(int(full.size()) - 2, 0)["back"].value<QColor>(), QColor("#ff0000")); // the cursor is on the last one;
         file("config", "look = ibm-3278\nconfirm-close = false\n");
         c->reload();

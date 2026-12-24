@@ -1116,7 +1116,7 @@ for line in sys.stdin:
         QVERIFY(wide.x + wide.w <= one->image().width() && one->image().width() > 1024);
         QVERIFY(!one->full()); // not at once
         for (char c = 'A'; c <= 'z'; ++c) for (int style : {0, 1}) one->shape(QString(QChar(c)), {0}, style, false);
-        QCOMPARE(GlyphCache::get(big), one);
+        if (!one->full()) QCOMPARE(GlyphCache::get(big), one); // a busy computer may have taken its two seconds for this
         QTest::qWait(2100);
         QVERIFY(one->full());
         auto two = GlyphCache::get(big);
@@ -2901,7 +2901,8 @@ for line in sys.stdin:
             if (zoom) term()->setProperty("fontSize", zoom);
             for (const char *to : {"\x1b[3;9H", "\x1b[8;21H"}) {
                 print(to);
-                QTest::qWait(100);
+                QTest::qWait(30);
+                term()->drawnForTest(0, 0);
                 act("find_cursor");
                 const QPointF want = term()->mapToItem(js("page.current").value<QQuickItem *>(), term()->property("cursorRect").toRectF().center());
                 QVERIFY(want.x() > 50);

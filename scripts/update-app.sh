@@ -12,7 +12,8 @@ if [ "$(uname)" = Darwin ]; then
     echo "Installed ~/Applications/axeterm.app"
     exit
 fi
-stage=$(mktemp -d)
+stage=$(mktemp -d "$build/stage.XXXXXX") # on the disk: /tmp may be small
+trap 'rm -rf "$stage"' EXIT
 DESTDIR=$stage cmake --install "$build" --prefix "$HOME/.local" >/dev/null
 apps=$HOME/.local/share/applications
 # Launchers do not always have ~/.local/bin on their PATH.
