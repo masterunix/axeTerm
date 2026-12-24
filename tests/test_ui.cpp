@@ -57,6 +57,14 @@ class TestUi : public QObject {
     void set(const QString &k, const QVariant &v) { m_cfg->set(k, v); QTest::qWait(30); }
     void moveMouse(QPoint p) { QTest::mouseMove(m_win, p); QTest::qWait(20); }
     void key(Qt::Key k, Qt::KeyboardModifiers m = {}) { QTest::keyClick(m_win, k, m); QTest::qWait(10); }
+    void newTabKey()
+    {
+#ifdef Q_OS_MACOS
+        key(Qt::Key_T, Qt::ControlModifier); // the command key
+#else
+        key(Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+#endif
+    }
     void type(const QByteArray &s) { type(s.constData()); }
     void type(const char *s) { for (; *s; ++s) QTest::keyClick(m_win, *s); QTest::qWait(10); }
     void drag(QPoint from, QPoint to)
@@ -2742,7 +2750,7 @@ for line in sys.stdin:
         const auto quiet = [&] { type("test"); QTest::qWait(120); for (const QVariant &v : js("allPanes().map(p => p.term.screenText())").toList()) if (v.toString().contains("test")) return false; return true; };
         act("tab_overview");
         QCOMPARE(js("overview.open").toBool(), true);
-        key(Qt::Key_T, kCtrl | Qt::ShiftModifier);
+        newTabKey();
         QCOMPARE(tabs(), 2);
         QCOMPARE(js("overview.open").toBool(), true);
         QVERIFY(!term()->hasActiveFocus());
@@ -2905,25 +2913,26 @@ for line in sys.stdin:
     void keysOfAProfile()
     {
         QDir().mkpath(m_dir.filePath("profiles"));
-        for (const auto &[name, text] : {std::pair("swapped", "key-remap = alt=ctrl\n"), {"other", "key-remap = ctrl=alt\n"}}) {
+        for (const auto &[name, text] : {std::pair("swapped", "key-remap = alt=ctrl\nkeybind = ctrl+shift+y=new_local_tab\n"), {"other", "key-remap = ctrl=alt\nkeybind = ctrl+shift+y=new_local_tab\n"}}) {
             QFile f(m_dir.filePath(QString("profiles/%1.conf").arg(name)));
             QVERIFY(f.open(QIODevice::WriteOnly));
             f.write(text);
         }
         const auto sent = [&] { QSignalSpy typed(term(), &TerminalView::typed); key(Qt::Key_B, Qt::AltModifier); return typed.value(0).value(0).toByteArray(); };
-        QCOMPARE(sent(), QByteArray("\x1b" "b"));
+        const QByteArray alone = sent(); // Escape and b, or on a Mac what Option makes of it
+        QVERIFY(alone.endsWith('b'));
         act("set_profile:swapped");
         QCOMPARE(sent(), QByteArray("\x02"));
-        key(Qt::Key_T, Qt::AltModifier | Qt::ShiftModifier);
+        key(Qt::Key_Y, Qt::AltModifier | Qt::ShiftModifier);
         QCOMPARE(tabs(), 2);
         act("set_profile:other");
-        key(Qt::Key_T, kCtrl | Qt::ShiftModifier);
+        key(Qt::Key_Y, kCtrl | Qt::ShiftModifier);
         QCOMPARE(tabs(), 2);
-        QCOMPARE(sent(), QByteArray("\x1b" "b"));
+        QCOMPARE(sent(), alone);
         act("goto_tab:1");
         QCOMPARE(sent(), QByteArray("\x02"));
         act("tab_overview"); // belongs to no profile
-        key(Qt::Key_T, kCtrl | Qt::ShiftModifier);
+        newTabKey();
         QCOMPARE(tabs(), 3);
         key(Qt::Key_Escape);
         QTRY_VERIFY(term()->hasActiveFocus());

@@ -20,6 +20,8 @@
 #include <QSqlQuery>
 #include <QStyleHints>
 #include <QTemporaryDir>
+#include <csignal>
+#include <sys/time.h>
 #include <QtTest>
 
 // Qt swaps the two on a Mac: there its Control is the command key.
@@ -537,8 +539,16 @@ private slots:
     }
     void aNewPaneIsWhereItBelongs()
     {
-        // Asked at once: not our own folder and name, which the process has before the program starts
-        for (int i = 0; i < 25; ++i) {
+        // Asked at once: not our own folder and name, which the process has before the program starts.
+        // Signals come in between, as when another program ends.
+        struct sigaction ring{}, before{};
+        ring.sa_handler = [](int) {};
+        ring.sa_flags = SA_RESTART;
+        sigaction(SIGALRM, &ring, &before);
+        const auto quiet = qScopeGuard([&] { const itimerval off{}; setitimer(ITIMER_REAL, &off, nullptr); sigaction(SIGALRM, &before, nullptr); });
+        for (int i = 0; i < 50; ++i) {
+            const itimerval often{{0, i < 25 ? 0 : 300}, {0, i < 25 ? 0 : 300}};
+            setitimer(ITIMER_REAL, &often, nullptr);
             PtyOptions o;
             o.program = "/bin/sleep";
             o.argv = {"sleep", "5"};

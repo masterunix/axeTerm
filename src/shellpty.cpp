@@ -1,5 +1,7 @@
 // axeTerm - pseudo terminal, POSIX (Linux and macOS). GPL-3.0-or-later.
 #include "shellpty.h"
+#include <algorithm>
+#include <chrono>
 #include <cerrno>
 #include <climits>
 #include <csignal>
@@ -80,7 +82,12 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
         pollfd p{begun[0], POLLIN, 0};
         int why = 0;
         // a millisecond, usually; a disk that hangs does not hold us up for long
-        const bool failed = poll(&p, 1, 500) > 0 && ::read(begun[0], &why, sizeof why) == ssize_t(sizeof why);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        int ready = -1;
+        do { // a signal, as when another program ends, is no reason to go on
+            ready = poll(&p, 1, int(std::max<long long>(0, std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count())));
+        } while (ready < 0 && errno == EINTR);
+        const bool failed = ready > 0 && ::read(begun[0], &why, sizeof why) == ssize_t(sizeof why);
         close(begun[0]);
         if (failed) {
             error = "axeTerm: could not start " + o.program + ": " + std::strerror(why);
