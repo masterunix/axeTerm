@@ -106,7 +106,15 @@ Session::Session(App *app) : QObject(app), m_app(app)
             if (!on()) return;
             for (TerminalView *t : std::as_const(TerminalView::panes())) { t->holdAgain(); t->touchSaved(); }
             touch();
-        } else if (on() && Config::instance()->value("restore-lines").toInt() <= 0) dropTexts();
+        }
+        if (!on()) return;
+        const int lines = Config::instance()->value("restore-lines").toInt();
+        if (lines <= 0) dropTexts();
+        else if (lines != m_lines) { // what is saved already has another number of them
+            for (TerminalView *t : std::as_const(TerminalView::panes())) t->touchSaved();
+            touch();
+        }
+        m_lines = lines;
     });
 }
 
@@ -119,6 +127,7 @@ Session::~Session()
 void Session::begin(Kind kind, const QJsonObject &start)
 {
     m_begun = true;
+    m_lines = Config::instance()->value("restore-lines").toInt();
     m_kind = kind;
     m_start = start;
     if (on()) return;
@@ -158,10 +167,8 @@ void Session::end(bool forget)
         KeepMessage m;
         m.op = 'q';
         keepSend(m_keeper, m);
-        close(m_keeper);
-        m_keeper = -1;
     }
-    m_held.clear();
+    keeperGone();
     if (forget || (m_open.isEmpty() && m_gone.isEmpty())) QDir(m_dir).removeRecursively();
     close(m_lock);
     m_lock = -1;
@@ -317,7 +324,10 @@ void Session::closed(QQuickWindow *w, bool ended, bool killed)
 bool Session::leave()
 {
     if (!on()) return false;
-    for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->tmuxPane().isEmpty() && t->alive() && !m_held.contains(t->paneId())) return false; // it would not survive
+    if (!allKept()) { // the keeper may have ended since
+        holdAll();
+        if (!allKept()) return false; // they would not survive
+    }
     for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->tmuxPane().isEmpty()) t->touchSaved();
     flush(true);
     return true;
@@ -622,7 +632,7 @@ Session::Past Session::past(const QString &pane)
         }
         return QByteArray();
     };
-    p.text = read(pane);
+    p.text = TerminalView::lastLines(read(pane), Config::instance()->value("restore-lines").toInt()); // which may have been more then
     p.alternate = read(pane + ".alt");
     QFile::remove(file(pane + ".alt"));
     return p;
@@ -636,6 +646,37 @@ bool Session::alive(const QString &pane, int *fd, pid_t *pid)
     *pid = it->pid;
     m_alive.erase(it);
     return true;
+}
+
+void Session::holdAll()
+{
+    for (TerminalView *t : std::as_const(TerminalView::panes())) t->holdAgain();
+}
+
+void Session::keeperGone()
+{
+    if (m_keeperEnds) { m_keeperEnds->setEnabled(false); m_keeperEnds->deleteLater(); m_keeperEnds = nullptr; }
+    if (m_keeper >= 0) close(m_keeper);
+    m_keeper = -1;
+    m_held.clear();
+}
+
+bool Session::allKept()
+{
+    const auto &panes = TerminalView::panes();
+    const auto needs = [](const TerminalView *t) { return t->tmuxPane().isEmpty() && t->alive(); };
+    if (std::none_of(panes.cbegin(), panes.cend(), needs)) return true;
+    if (m_keeper < 0) return false;
+    KeepMessage m;
+    m.op = 'c';
+    int fd = -1;
+    if (!keepSend(m_keeper, m) || !keepReceive(m_keeper, m, &fd)) {
+        m.op = 'q'; // should it only be slow: another one takes its place
+        keepSend(m_keeper, m);
+        keeperGone();
+        return false;
+    }
+    return m.op == 'c' && m.pid >= m_held.size() && std::all_of(panes.cbegin(), panes.cend(), [&](const TerminalView *t) { return !needs(t) || m_held.contains(t->paneId()); });
 }
 
 void Session::hold(const QString &pane, int fd, pid_t pid)
@@ -667,14 +708,28 @@ void Session::hold(const QString &pane, int fd, pid_t pid)
         if (child < 0) { close(s[0]); return; }
         while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
         m_keeper = s[0];
+        const timeval limit{3, 0};
+        setsockopt(m_keeper, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+        m_keeperAge.start();
+        // It says nothing unless it is asked, so this is its end. Another one follows, unless they all end at once.
+        m_keeperEnds = new QSocketNotifier(m_keeper, QSocketNotifier::Read, this);
+        connect(m_keeperEnds, &QSocketNotifier::activated, this, [this] {
+            char c;
+            const ssize_t n = m_keeper < 0 ? 1 : recv(m_keeper, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+            if (n > 0 || (n < 0 && (errno == EAGAIN || errno == EINTR))) return;
+            m_quickEnds = m_keeperAge.elapsed() > 5000 ? 0 : m_quickEnds + 1;
+            keeperGone();
+            if (m_quickEnds < 4) QTimer::singleShot(m_quickEnds * 1000, this, [this] { if (on()) holdAll(); });
+        });
     }
     KeepMessage m;
     m.op = 'a';
     m.pid = int32_t(pid);
     qstrncpy(m.id, pane.toLatin1().constData(), sizeof m.id);
     if (keepSend(m_keeper, m, fd)) m_held << pane;
-    else { close(m_keeper); m_keeper = -1; m_held.clear(); // it is gone
-        if (!std::exchange(m_again, true)) for (TerminalView *t : std::as_const(TerminalView::panes())) t->holdAgain(); // a new one, for all of them
+    else {
+        keeperGone();
+        if (!std::exchange(m_again, true)) holdAll(); // a new one, for all of them
         m_again = false;
     }
 }

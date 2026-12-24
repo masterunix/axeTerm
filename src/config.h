@@ -123,6 +123,7 @@ public:
     Q_INVOKABLE QVariantMap rulesFor(const QString &folder, const QString &process, const QString &title, const QString &host = {}) const;
     Q_INVOKABLE void setPalette(int index, const QColor &color);
     Q_INVOKABLE QString saveLook(const QString &title);
+    Q_INVOKABLE bool hasLook(const QString &title) const; // one of your own, by exactly this name
     Q_INVOKABLE void deleteLook(const QString &name);
     // Accepts a look file or a profile exported from cool-retro-term.
     Q_INVOKABLE QString importLook(const QUrl &file);
@@ -171,7 +172,7 @@ private:
     QString m_unsaved;             // why the file could not be written; what was changed is still in m_pending
     bool readOwn(QByteArray *all); // false if the file is there and cannot be read
     bool writeOwn(const QByteArray &all);
-    static bool setsLater(const QString &file, const QString &key, const QString &prefix, int depth = 0);
+    static bool setsLater(const QString &file, const QString &key, int index, int depth = 0);
     Theme m_theme;
     Tint m_tint;
     QList<QPair<QString, QString>> m_themeLines, m_lookLines, m_inherited;

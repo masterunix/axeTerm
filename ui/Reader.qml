@@ -13,6 +13,8 @@ Rectangle {
     // Lines with the same number of tabs, commas or bars are a table.
     function table(text) {
         const lines = text.split("\n").filter(l => l.trim())
+        // A line of dashes under the head: Markdown has its own tables.
+        if (lines.some((l, i) => i > 0 && l.includes("|") && l.includes("-") && lines[i - 1].includes("|") && /^\s*\|?(\s*:?-+:?\s*\|)*\s*(:?-+:?\s*)?$/.test(l))) return null
         for (const by of ["\t", "|", ";", ","]) {
             const rows = lines.map(l => cells(l, by)), n = rows[0].length
             if (rows.length > 1 && n > 1 && rows.every(r => r.length === n)) return rows
@@ -43,15 +45,22 @@ Rectangle {
     function cells(line, by) {
         const l = []
         let now = "", quoted = false
-        for (const c of line) { if (c === '"') quoted = !quoted; else if (c === by && !quoted) { l.push(now.trim()); now = "" } else now += c }
-        return l.concat([now.trim()])
+        for (let i = 0; i < line.length; ++i) {
+            const c = line[i]
+            if (c === '"' && quoted) { if (line[i + 1] === '"') now += line[++i]; else quoted = false } // two of them are one
+            else if (c === '"' && !now.trim()) quoted = true // anywhere else it is a character like others
+            else if (c === by && !quoted) { l.push(now.trim()); now = "" }
+            else now += c
+        }
+        return quoted ? line.split(by).map(v => v.trim()) : l.concat([now.trim()])
     }
     function show(text) {
         const rows = table(text)
-        const safe = s => s.replace(/[\\|*_`<>\[\]]/g, m => "\\" + m)
+        const safe = s => s.replace(/[\\|*_`~&<>\[\]]/g, m => "\\" + m)
         // Nothing in it may fetch anything: no pictures, no HTML.
         words.text = rows ? "| " + rows[0].map(safe).join(" | ") + " |\n|" + rows[0].map(() => "---").join("|") + "|\n" + rows.slice(1).map(r => "| " + r.map(safe).join(" | ") + " |").join("\n")
-                          : text.replace(/!\[/g, "\\![").replace(/<(?=[a-zA-Z\/!])/g, "&lt;")
+                          : text.replace(/^(```|~~~)[\s\S]*?^\1|`[^`\n]*`|~+/gm, m => m === "~" ? "\\~" : m) // the home folder strikes nothing out
+                                .replace(/!\[/g, "\\![").replace(/<(?=[a-zA-Z\/!])/g, "&lt;")
         flick.contentY = 0
         open = true
         forceActiveFocus()

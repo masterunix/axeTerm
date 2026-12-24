@@ -436,8 +436,8 @@ QString App::saveArrangement(const QString &name)
 
 bool App::restoreArrangement(const QString &name)
 {
-    QFile f(name.startsWith('/') ? name : stateDir() + '/' + fileFor(name) + ".json");
-    if (!f.exists() && !name.startsWith('/')) f.setFileName(stateDir() + '/' + oldFileFor(name) + ".json");
+    QFile f(stateDir() + '/' + fileFor(name) + ".json");
+    if (!f.exists()) f.setFileName(name.startsWith('/') ? name : stateDir() + '/' + oldFileFor(name) + ".json"); // a file from anywhere has a path
     if (!f.open(QIODevice::ReadOnly)) return false;
     const QJsonArray windows = QJsonDocument::fromJson(f.readAll()).object().value("windows").toArray();
     for (const QJsonValue &w : windows) newWindow({}, {}, w.toVariant());

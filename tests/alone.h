@@ -16,6 +16,8 @@ inline QByteArray calls() { QFile f(folder() + "/calls"); return f.open(QIODevic
 struct Guard {
     Guard()
     {
+        qputenv("QT_QPA_PLATFORM", "offscreen"); // also for who starts a test by hand and does not think of it
+        if (!qEnvironmentVariableIsSet("QSG_RHI_BACKEND")) qputenv("QSG_RHI_BACKEND", "null");
         qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"); // portals: file dialogs, open, inhibit
         qputenv("QT_NO_XDG_DESKTOP_PORTAL", "1");
         for (const char *k : {"WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XDG_CURRENT_DESKTOP", "QT_QPA_PLATFORMTHEME", "BROWSER"}) qunsetenv(k);

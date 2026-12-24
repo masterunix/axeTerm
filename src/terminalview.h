@@ -105,6 +105,8 @@ public:
     void touchSaved() { m_unsaved = true; }
     void holdAgain();
     bool alive() const { return m_pty && !m_exited; }
+    static QByteArray lastLines(const QByteArray &contents, int most);
+    bool ended() const { return m_exited && m_tmuxPane.isEmpty(); }
     // most: how many lines, by the configuration if 0. lineOf: which line of the text each row on the screen is in
     QByteArray contents(bool *alternate, int most = 0, QList<int> *lineOf = nullptr) const;
     // Lines hidden behind one that stands for them. How many went
@@ -361,7 +363,13 @@ private:
     void answerQuestion();
     static QString plainText(const QByteArray &raw); // without codes, trimmed
     QString openLog(const QString &dir);
-    QString rowText(int y) const; // one unit per cell
+    // As it reads, and in which cells each unit of it is: y * columns + x, from and to
+    struct Line { QString text; QList<std::pair<int, int>> cells; };
+    Line lineText(int first, int last) const;
+    Line lineAt(int row) const; // with the rows it is wrapped onto
+    static int unitAt(const Line &l, int cell); // -1 behind its end
+    QList<Span> spansOf(const Line &l, int from, int to) const;
+    void startsTyping();
     void moveCursorTo(QPoint cell);
     void openLink(const QString &link);
     void copyModeKey(QKeyEvent *e);
@@ -421,6 +429,7 @@ private:
     std::unique_ptr<Pty> m_pty;
     QSocketNotifier *m_readable = nullptr, *m_writable = nullptr;
     QByteArray m_later;              // typed once the shell is ready
+    QString m_offer;                 // what a program that was taken over was started with
     bool m_replaying = false;        // what is written now is old: prompts in it are no news
     bool m_byLine = false, m_answered = false; // a question at the end of m_line has been dealt with
     QTimer m_asking;
@@ -492,6 +501,9 @@ private:
     qint64 m_stickyRow = -1;
     bool m_secret = false;
     QByteArray m_logLine;
+    bool m_logPart = false; // the file has the beginning of this line already
+    void logLine(QByteArray b, bool whole);
+    void logSize(int cols, int rows);
     QString m_logFormat;
     QStringDecoder m_logText{QStringDecoder::Utf8};
     QElapsedTimer m_logClock;

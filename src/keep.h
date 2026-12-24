@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 // To the keeper: 'a' add (with the terminal), 'd' let go of it, 'q' axeTerm ends as it should.
+// 'c' asks how many it has; it answers with the same, the number in pid.
 // From it, to the axeTerm that takes over: 'a' for each, 'e' that was all. 'k' says they arrived.
 struct KeepMessage {
     char op = 0;

@@ -97,4 +97,4 @@ axeterm.run(main)
 `wait_for` after `send_line` finds the end of the command even if it was over before you asked: it looks at everything since the text was sent.
 
 Two more methods: `windows` lists windows with their tabs and panes, `option` reads an option (`name`) or sets it (`value`). `action` answers
-with the pane it made, or with the one in front afterwards. `focus` and `action` bring back a hidden tab first. `send` fails if the pane is read-only.
+with the pane it made, or with the one in front afterwards. `focus` and `action` bring back a hidden tab first. `send` fails if the pane is read-only or its program has ended.

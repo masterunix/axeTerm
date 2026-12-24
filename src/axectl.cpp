@@ -271,6 +271,8 @@ static int keep(const std::string &path)
     unlink(path.c_str());
     umask(077);
     if (door < 0 || bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || listen(door, 4) != 0) return 1;
+    struct stat mine{};
+    stat(path.c_str(), &mine);
 
     KeepMessage m;
     int fd = -1;
@@ -283,6 +285,7 @@ static int keep(const std::string &path)
         if (m.op == 'a' && fd >= 0) { letGo(m.id); held[m.id] = {fd, m.pid}; }
         else if (fd >= 0) close(fd);
         if (m.op == 'd') letGo(m.id);
+        if (m.op == 'c') { m.pid = int32_t(held.size()); keepSend(3, m); }
         well = m.op == 'q';
     }
     close(3);
@@ -311,7 +314,7 @@ static int keep(const std::string &path)
         well = ok && keepSend(c, end) && keepReceive(c, m, &fd) && m.op == 'k';
         close(c);
     }
-    unlink(path.c_str());
+    if (struct stat now{}; stat(path.c_str(), &now) == 0 && now.st_ino == mine.st_ino && now.st_dev == mine.st_dev) unlink(path.c_str()); // not that of one that came after
     return 0;
 }
 

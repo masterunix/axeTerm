@@ -131,7 +131,7 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
         return QJsonObject::fromVariantMap(r);
     }
     if (method == "send") {
-        if (!(p.value("paste").toBool() ? t->pasteText(text, true) : t->sendBytes(text.toUtf8()))) return fail("the pane takes no input: it is read-only, or the one tmux talks to us through");
+        if (!(p.value("paste").toBool() ? t->pasteText(text, true) : t->sendBytes(text.toUtf8()))) return fail(t->ended() ? "the pane takes no input: its program has ended" : "the pane takes no input: it is read-only, or the one tmux talks to us through");
         return ok;
     }
     if (method == "focus") {

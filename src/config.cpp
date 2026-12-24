@@ -1187,8 +1187,16 @@ bool Config::writeOwn(const QByteArray &all)
     return ok;
 }
 
-// Does this file, or one that it includes, say something about the option?
-bool Config::setsLater(const QString &file, const QString &key, const QString &prefix, int depth)
+// Which color a line "palette = 3=#ff0000" is about, however it is written; -1 for none
+static int paletteIndex(const QString &value)
+{
+    bool ok = false;
+    const int n = unquote(value).section('=', 0, 0).trimmed().toInt(&ok);
+    return ok ? n : -1;
+}
+
+// Does this file, or one that it includes, say something about the option? index: only about this color of the palette
+bool Config::setsLater(const QString &file, const QString &key, int index, int depth)
 {
     QFile f(file);
     if (depth > 8 || !f.open(QIODevice::ReadOnly)) return false;
@@ -1197,8 +1205,8 @@ bool Config::setsLater(const QString &file, const QString &key, const QString &p
         const qsizetype eq = line.indexOf('=');
         if (eq <= 0 || line.startsWith('#')) continue;
         const QString k = line.left(eq).trimmed(), v = line.mid(eq + 1).trimmed();
-        if (k == key && unquote(v).startsWith(prefix)) return true;
-        if (k == "config-file" && setsLater(included(file, unquote(v)), key, prefix, depth + 1)) return true;
+        if (k == key && (index < 0 || paletteIndex(v) == index)) return true;
+        if (k == "config-file" && setsLater(included(file, unquote(v)), key, index, depth + 1)) return true;
     }
     return false;
 }
@@ -1213,7 +1221,7 @@ void Config::flush()
     for (const auto &p : std::as_const(m_pending)) {
         const qsizetype hash = p.first.indexOf('#'); // "palette#3" is the line "palette = 3=..."
         const QString key = p.first.left(hash < 0 ? p.first.size() : hash);
-        const QString prefix = hash < 0 ? QString() : p.first.mid(hash + 1) + '=';
+        const int index = hash < 0 ? -1 : p.first.mid(hash + 1).toInt();
         // The last assignment wins when loading, so that is the one to change.
         qsizetype at = -1;
         for (qsizetype i = 0; i < lines.size(); ++i) {
@@ -1221,17 +1229,17 @@ void Config::flush()
             if (eq <= 0) continue;
             const QString k = lines[i].left(eq).trimmed(), v = lines[i].mid(eq + 1).trimmed();
             // A file included further down would have the last word: ours moves behind it.
-            if (at >= 0 && !p.second.isNull() && k == "config-file" && setsLater(included(m_path, unquote(v)), key, prefix)) {
+            if (at >= 0 && !p.second.isNull() && k == "config-file" && setsLater(included(m_path, unquote(v)), key, index)) {
                 lines.removeAt(at);
                 at = -1;
                 --i;
             }
-            if (k != key || !v.startsWith(prefix)) continue;
+            if (k != key || (index >= 0 && paletteIndex(v) != index)) continue;
             at = i;
             if (p.second.isNull()) lines[i].prepend("# ");
         }
         if (p.second.isNull()) continue;
-        const QString line = key + " = " + prefix + p.second;
+        const QString line = key + " = " + (index < 0 ? QString() : QString::number(index) + '=') + p.second;
         if (at >= 0) lines[at] = line;
         else lines << line;
     }
@@ -1330,28 +1338,57 @@ static QString slug(const QString &title)
     return s.left(60);
 }
 
-static bool writeLook(const QString &file, const QString &title, const QHash<QString, QVariant> &values,
-                      const QList<QPair<QString, QString>> &colors = {})
+static QByteArray lookText(const QString &title, const QHash<QString, QVariant> &values, const QList<QPair<QString, QString>> &colors = {})
 {
-    QDir().mkpath(QFileInfo(file).absolutePath());
-    QSaveFile f(file);
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.write(("title = " + title + '\n').toUtf8());
+    QByteArray all = ("title = " + title + '\n').toUtf8();
     for (const QString &k : lookKeys()) {
         const QVariant v = values.value(k);
         if (!v.isValid() || (v.typeId() == QMetaType::QString && v.toString().isEmpty())) continue;
         const QString s = v.typeId() == QMetaType::Double ? QString::number(v.toDouble(), 'g', 6) : v.toString();
-        f.write((k + " = " + s + '\n').toUtf8());
+        all += (k + " = " + s + '\n').toUtf8();
     }
-    for (const auto &c : colors) f.write((c.first + " = " + c.second + '\n').toUtf8());
-    return f.commit();
+    // The last one counts. What it replaces would only grow with every time this is saved.
+    QSet<QString> seen;
+    QByteArrayList lines;
+    for (auto c = colors.crbegin(); c != colors.crend(); ++c) {
+        const QString what = c->first == "palette" ? c->first + QString::number(paletteIndex(c->second)) : c->first;
+        if (seen.contains(what)) continue;
+        seen.insert(what);
+        lines.prepend((c->first + " = " + c->second + '\n').toUtf8());
+    }
+    return all + lines.join();
+}
+
+static bool writeLook(const QString &file, const QByteArray &text)
+{
+    QDir().mkpath(QFileInfo(file).absolutePath());
+    QSaveFile f(file);
+    return f.open(QIODevice::WriteOnly) && f.write(text) == text.size() && f.commit();
+}
+
+static QByteArray readLook(const QString &file)
+{
+    QFile f(file);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+bool Config::hasLook(const QString &title) const
+{
+    return std::any_of(m_looks.cbegin(), m_looks.cend(), [t = title.simplified()](const Look &l) { return l.own && l.title == t; });
 }
 
 QString Config::saveLook(const QString &wanted)
 {
-    const QString title = wanted.simplified(), name = slug(title);
-    if (name.isEmpty()) return {};
-    if (!writeLook(looksDir() + '/' + name + ".look", title, m_values, m_lookLines + m_inherited + m_themeLines)) return {};
+    const QString title = wanted.simplified(), base = slug(title);
+    if (base.isEmpty()) return {};
+    // Different names may come out alike as that of a file. Only the look of this very name is replaced.
+    QString name = base;
+    for (int i = 2; QFile::exists(looksDir() + '/' + name + ".look"); ++i) {
+        const Look *there = look(name);
+        if (there && there->own && there->title == title) break;
+        name = base + '-' + QString::number(i);
+    }
+    if (!writeLook(looksDir() + '/' + name + ".look", lookText(title, m_values, m_lookLines + m_inherited + m_themeLines))) return {};
     load();
     applyLook(name);
     return name;
@@ -1480,7 +1517,7 @@ QString Config::importCrt(bool *ok)
     look["scanline-size"] = qMax(2.0, zoom);
     look["glow-line-size"] = 120 * zoom;
     flush();
-    if (!writeLook(looksDir() + "/my-crt.look", "My CRT", look)) return tr("Could not write %1").arg(looksDir());
+    if (!writeLook(looksDir() + "/my-crt.look", lookText("My CRT", look))) return tr("Could not write %1").arg(looksDir());
     load();
     applyLook("my-crt");
     const double radius = 4 + 116 * profile["screenRadius"].toDouble();
@@ -1530,8 +1567,18 @@ QString Config::importLook(const QUrl &url)
         }
         if (v.isEmpty() && colors.isEmpty()) return {};
     }
-    const QString name = slug(title);
-    if (name.isEmpty() || !writeLook(looksDir() + '/' + name + ".look", title.simplified(), v, colors)) return {};
+    title = title.simplified();
+    const QString base = slug(title);
+    if (base.isEmpty()) return {};
+    // It replaces nothing. If it is there already, that is the one.
+    QString name;
+    for (int i = 1; ; ++i) {
+        const QString more = i > 1 ? QString::number(i) : QString(), file = looksDir() + '/' + (name = i > 1 ? base + '-' + more : base) + ".look";
+        const QByteArray text = lookText(i > 1 ? title + ' ' + more : title, v, colors);
+        if (QFile::exists(file)) { if (readLook(file) == text) break; continue; }
+        if (!writeLook(file, text)) return {};
+        break;
+    }
     load();
     applyLook(name);
     return name;
@@ -1578,7 +1625,7 @@ void Config::setPalette(int index, const QColor &color)
 {
     if (index < 0 || index > 255 || !color.isValid()) return;
     const QString n = QString::number(index);
-    m_themeLines.removeIf([&](const auto &l) { return l.first == "palette" && l.second.startsWith(n + '='); });
+    m_themeLines.removeIf([&](const auto &l) { return l.first == "palette" && paletteIndex(l.second) == index; });
     m_themeLines.append({"palette", n + '=' + color.name()});
     m_pending.removeIf([&](const auto &p) { return p.first == "palette#" + n; });
     m_pending.append({"palette#" + n, color.name()});

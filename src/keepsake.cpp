@@ -224,8 +224,9 @@ void TerminalView::takeUp(int fd, pid_t pid)
         QMetaObject::invokeMethod(qApp, [guard, code, run] { if (guard && guard->m_run == run) guard->childExited(code); }, Qt::QueuedConnection);
     });
     m_age.start();
-    m_later.clear();
     m_direct = m_before.direct;
+    m_offer = m_direct ? QString::fromUtf8(m_later) : QString();
+    m_later.clear();
     listenToPty();
     const int w = m_cols * m_font->cellWidth(), h = m_rows * m_font->cellHeight();
     m_pty->resize(m_cols, m_rows, w, h);
@@ -254,6 +255,8 @@ QVariantMap TerminalView::keepsake() const
     if (const Session::Resume r = Session::resume(m_pty->foregroundPid(), m_agent.chat); !r.typed.isEmpty()) {
         if (m_direct) m["command"] = r.direct;
         else m["type"] = r.typed + '\r';
+    } else if (m_direct && m_command.isEmpty()) {
+        if (!m_offer.isEmpty()) m["type"] = m_offer;
     } else if (m_direct) {
         if (m_command.startsWith("tmux -CC")) { m["command"] = m_command; return m; } // it only attaches again
         QStringList words = Platform::splitWords(m_command);
@@ -277,6 +280,31 @@ TerminalView::Text TerminalView::parse(const QByteArray &contents)
     if (!all.isEmpty()) t.lines = all.split('\n');
     for (const QJsonValue &m : t.head.value("marks").toArray()) t.marks << m.toObject();
     return t;
+}
+
+// The end of what contents() made
+QByteArray TerminalView::lastLines(const QByteArray &contents, int most)
+{
+    if (most <= 0 || contents.count('\n') <= most) return contents;
+    Text t = parse(contents);
+    static const QRegularExpression codes("\x1b(?:\\[[0-9;:]*m|\\]8;[^\x1b]*\x1b\\\\)");
+    qsizetype used = t.lines.size(); // rows below the last text do not count
+    while (used > 0 && QString::fromUtf8(t.lines[used - 1]).remove(codes).trimmed().isEmpty()) --used;
+    const int drop = int(used) - most;
+    if (drop <= 0) return contents;
+    t.lines[drop].prepend(styles(t.lines, drop + 1).last());
+    t.lines.remove(0, drop);
+    QJsonArray marks;
+    for (QJsonObject &m : t.marks) {
+        const int l = m.value("l").toInt() - drop, out = m.value("out").toInt(-1);
+        if (l < 0) continue;
+        m["l"] = l;
+        if (out >= 0) m["out"] = out - drop;
+        marks << m;
+    }
+    t.head["marks"] = marks;
+    if (const int cut = t.head.value("cut").toInt(-1); cut >= 0) t.head["cut"] = qMax(-1, cut - drop);
+    return QJsonDocument(t.head).toJson(QJsonDocument::Compact) + '\n' + t.lines.join('\n');
 }
 
 // Colors and links reach over the end of a line. This is what is on where each of the first ones begins.

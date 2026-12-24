@@ -118,7 +118,7 @@ class Pane:
         """The next such event about this pane. After send() that is the first one since then,
         even if it came before you asked: a quick command may be done by now."""
         app, wanted = self.app, set(events)
-        seen = app._since.get(self.id, app._count)
+        seen, gone = app._since.get(self.id, app._count), False
         queue = asyncio.Queue()
         entry = (queue, wanted | {"pane_closed"} if wanted else wanted)
         app._listeners.append(entry)
@@ -137,6 +137,9 @@ class Pane:
         try:
             if not app._ended:
                 await app._subscribe()
+                if self.id not in app._since: # nothing is known about it, and one that is gone would never say anything
+                    panes = (await app.call("list")).get("panes")
+                    gone = panes is not None and all(p["pane"] != self.id for p in panes)
             # What came before we listened, and what came since, each once and in order.
             past = {number: event for kept in app._recent.get(self.id, ()) for number, event in kept}
             over = app._ended
@@ -149,6 +152,8 @@ class Pane:
             for number in sorted(past):
                 if fits(number, past[number]):
                     return past[number]
+            if gone:
+                raise Error("the pane is gone")
             while not over:
                 item = await queue.get()
                 if item is None:
@@ -176,7 +181,8 @@ class App:
         self._next, self._answers, self._listeners, self._events = 0, {}, [], None
         # Events, numbered, for every pane by itself: many new titles must not push out the end of a command, and one
         # busy pane not what happened in another. And the number at which something was sent to a pane.
-        self._recent, self._count, self._since = {}, 0, {}
+        # Only for panes that something was sent to, and of those that are closed for the latest hundred.
+        self._recent, self._count, self._since, self._closed = {}, 0, {}, collections.deque()
         self._ended = False
         self._task = asyncio.ensure_future(self._read())
 
@@ -186,8 +192,16 @@ class App:
                 message = json.loads(line)
                 if "event" in message:
                     self._count += 1
-                    often, seldom = self._recent.setdefault(message.get("pane"), (collections.deque(maxlen=200), collections.deque(maxlen=1000)))
-                    (often if message["event"] in ("title", "folder", "process", "bell", "focus") else seldom).append((self._count, message))
+                    pane = message.get("pane")
+                    if pane in self._recent:
+                        often, seldom = self._recent[pane]
+                        (often if message["event"] in ("title", "folder", "process", "bell", "focus") else seldom).append((self._count, message))
+                        if message["event"] == "pane_closed":
+                            self._closed.append(pane)
+                            if len(self._closed) > 100:
+                                old = self._closed.popleft()
+                                self._recent.pop(old, None)
+                                self._since.pop(old, None)
                     for queue, wanted in self._listeners:
                         if not wanted or message["event"] in wanted:
                             queue.put_nowait((self._count, message))
@@ -229,6 +243,7 @@ class App:
     async def _sending(self, pane):
         await self._subscribe()
         self._since[pane] = self._count
+        self._recent.setdefault(pane, (collections.deque(maxlen=200), collections.deque(maxlen=1000)))
 
     async def events(self, *names):
         """Events as they happen: async for event in app.events("bell", "agent")"""

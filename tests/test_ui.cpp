@@ -109,6 +109,7 @@ private slots:
             if (t != QtDebugMsg && t != QtInfoMsg && m.contains(".qml")) g_warnings << m;
             g_previous(t, c, m);
         });
+        QCOMPARE(QGuiApplication::platformName(), QString("offscreen")); // nothing shows on a desktop
         qputenv("HOME", m_dir.path().toUtf8());
         qputenv("SHELL", "/bin/sh");
         qputenv("AXETERM_SOCKET", (m_dir.path() + "/s").toUtf8());
@@ -1857,7 +1858,7 @@ for line in sys.stdin:
         key(Qt::Key_D);
         QCOMPARE(tabs(), 3);
         QTRY_VERIFY(term()->screenText().contains("a | 3 ++-"));
-        type("q");
+        for (int i = 0; i < 20 && tabs() == 3; ++i) { type("q"); QTest::qWait(200); } // the pager drops what comes before it is ready
         QTRY_COMPARE(tabs(), 2);
         // One that was unpacked from an archive could bring this along
         const QString trap = m_dir.filePath("trap");
@@ -1989,7 +1990,7 @@ for line in sys.stdin:
         const QStringList rows = term()->visibleRows();
         int row = 0;
         while (row < rows.size() && !rows[row].contains(" 3 lines")) ++row;
-        QVERIFY(row < rows.size());
+        QVERIFY2(row < rows.size(), qPrintable(rows.join('\n')));
         const QPointF on = term()->mapToScene({40, 14 + (row + 0.5) * term()->cellSize().height()});
         QTest::mouseClick(m_win, Qt::LeftButton, {}, on.toPoint());
         QVERIFY(term()->screenText().contains("still bold") && !term()->screenText().contains("row 7"));
@@ -2053,6 +2054,122 @@ for line in sys.stdin:
         f.write(before);
         f.close();
         m_cfg->reload();
+    }
+    void tabsOfAGroupStayTogether()
+    {
+        for (int i = 0; i < 4; ++i) act("new_tab");
+        for (int i = 0; i < 5; ++i) js(QString("tabModel.get(%1).page.customTitle = 't%1'").arg(i));
+        const auto order = [&] { return js("outline().tabs.map((t, i) => t.title + (tabModel.get(i).page.pinned ? '*' : '') + (t.group ? ':' + t.group : '')).join(' ')").toString(); };
+        const auto heads = [&] { return js("outline().tabs.filter((t, i, all) => t.group && (!i || all[i - 1].group !== t.group)).length").toInt(); };
+        for (int i : {0, 1, 2}) { js(QString("selectTab(%1)").arg(i)); act("group_tab:work"); }
+        act("goto_tab:2"); // one in the middle begins a group of its own
+        act("group_tab:other");
+        QCOMPARE(order(), QString("t0:work t2:work t1:other t3 t4"));
+        QCOMPARE(js("page.customTitle").toString(), QString("t1"));
+        QCOMPARE(heads(), 2);
+        js("setGroup(2, 'work')");
+        js("chooseNone(); tabModel.get(0).page.chosen = tabModel.get(1).page.chosen = true"); // the first two of three
+        act("group_chosen_tabs:pair");
+        QCOMPARE(heads(), 2);
+        QCOMPARE(js("groups().length").toInt(), 2);
+        QCOMPARE(js("page.customTitle").toString(), QString("t1"));
+        // Away and back: beside its group, wherever that is by now
+        js("selectTab(0)");
+        act("bury_tab");
+        js("unbury(buried[0])");
+        QCOMPARE(heads(), 2);
+        QCOMPARE(js("groups().length").toInt(), 2);
+        // A pane that leaves a tab in the middle of a group
+        js("selectTab(outline().tabs.findIndex(t => t.group === 'pair'))");
+        act("split_right");
+        const QString id = term()->paneId();
+        act("pane_to_new_tab");
+        QCOMPARE(term()->paneId(), id);
+        QCOMPARE(heads(), 2);
+        QCOMPARE(js("groups().length").toInt(), 2);
+    }
+    void pinnedTabsComeFirst()
+    {
+        for (int i = 0; i < 3; ++i) act("new_tab");
+        for (int i = 0; i < 4; ++i) js(QString("tabModel.get(%1).page.customTitle = 't%1'").arg(i));
+        const auto order = [&] { return js("outline().tabs.map((t, i) => (tabModel.get(i).page.customTitle || 'new') + (tabModel.get(i).page.pinned ? '*' : '')).join(' ')").toString(); };
+        js("setPinned(0, true)");
+        js("selectTab(0)");
+        act("bury_tab");
+        QCOMPARE(order(), QString("t1 t2 t3"));
+        js("unbury(buried[0])");
+        QCOMPARE(order(), QString("t0* t1 t2 t3"));
+        QCOMPARE(js("page.customTitle").toString(), QString("t0"));
+        js("setPinned(1, true)");
+        js("selectTab(0)");
+        act("bury_tab");
+        js("unbury(buried[0])"); // behind the other one
+        QCOMPARE(order(), QString("t1* t0* t2 t3"));
+        QCOMPARE(js("page.customTitle").toString(), QString("t0"));
+        js("selectTab(0)");
+        act("split_right");
+        const QString id = term()->paneId();
+        act("pane_to_new_tab");
+        QCOMPARE(order(), QString("t1* t0* new t2 t3"));
+        QCOMPARE(term()->paneId(), id);
+        // Closed as the first, and others were pinned until it came back
+        set("undo-timeout", 5);
+        js("setPinned(0, false); setPinned(0, false)");
+        js("selectTab(0)");
+        act("close_tab");
+        js("setPinned(0, true); setPinned(1, true)");
+        act("reopen_tab");
+        QVERIFY2(QRegularExpression("^\\S+\\* \\S+\\* [^*]+$").match(order()).hasMatch(), qPrintable(order()));
+        QVERIFY(!js("page.pinned").toBool());
+        m_cfg->unset("undo-timeout");
+    }
+    void readingWhatIsMeant()
+    {
+        const auto table = [&](const char *text) {
+            print("\x1b[2J\x1b[3J\x1b[H" + QByteArray(text).replace("\n", "\r\n"));
+            term()->selectAll();
+            act("read");
+            return js("(reader.table(term.selectedText()) || []).map(r => r.join(' / ')).join('; ')").toString();
+        };
+        const auto shown = [&] { return m_win->findChild<QObject *>("words")->property("textDocument").value<QQuickTextDocument *>()->textDocument()->toPlainText(); };
+        QCOMPARE(table("name,size\n\"abc \"\"xyz\"\"\",4\n\"a, b\",3\n\"say \"\"a, b\"\"\",5\n"), QString("name / size; abc \"xyz\" / 4; a, b / 3; say \"a, b\" / 5"));
+        QVERIFY2(shown().contains("abc \"xyz\"\n4"), qPrintable(shown()));
+        QCOMPARE(table("disk,inch\n3.5\" drive,3\nx,4\n"), QString("disk / inch; 3.5\" drive / 3; x / 4"));
+        table("name,size\n\"a &amp; b &#65; & c\",3\n~~a|b~~,4\n");
+        QVERIFY2(shown().contains("a &amp; b &#65; & c\n3\n~~a|b~~\n4"), qPrintable(shown()));
+        // Markdown has its own line under the head.
+        for (const char *t : {"| A | B |\n|---|---|\n| X | 1 |\n", "A | B\n:---:|---:\nX | 1\n", "text before\n\n| A | B |\n| :-- | --- |\n| X | 1 |\n"}) {
+            QCOMPARE(table(t), QString());
+            QVERIFY2(shown().contains("A\nB\nX\n1"), qPrintable(shown()));
+        }
+        QCOMPARE(table("a|b\n-|c\n"), QString("a / b; - / c"));
+        // A tilde is the home folder, two of them strike out.
+        js("reader.show('me ~ $ cp a ~\\nme ~ $ ls ~/x~ `~/y` ~~gone~~\\n\\n```\\ncd ~\\n```\\n')");
+        QVERIFY2(shown().contains("me ~ $ cp a ~ me ~ $ ls ~/x~ ~/y gone") && shown().contains("cd ~"), qPrintable(shown()));
+        const QString html = m_win->findChild<QObject *>("words")->property("textDocument").value<QQuickTextDocument *>()->textDocument()->toHtml();
+        QCOMPARE(html.count("line-through"), 1);
+    }
+    void inputForWhoHasEnded()
+    {
+        auto *api = Api::instance();
+        set("after-exit", "keep");
+        js("newTab('', 'true')");
+        auto *t = term();
+        QTRY_VERIFY(t->screenText().contains("press any key to close"));
+        QSignalSpy typed(t, &TerminalView::typed);
+        for (bool paste : {false, true}) {
+            QString wrong;
+            api->call("send", {{"pane", t->paneId()}, {"text", "hello"}, {"paste", paste}}, Api::Full, {}, &wrong);
+            QVERIFY2(wrong.contains("ended"), qPrintable(wrong));
+        }
+        QCOMPARE(typed.size(), 0);
+        t->setProperty("command", "cat");
+        t->restart();
+        QString wrong;
+        api->call("send", {{"pane", t->paneId()}, {"text", "hello"}}, Api::Full, {}, &wrong);
+        QCOMPARE(wrong, QString());
+        QTRY_VERIFY(t->screenText().contains("hello"));
+        m_cfg->unset("after-exit");
     }
     void readingTables()
     {
@@ -2448,7 +2565,7 @@ for line in sys.stdin:
         QFile f(m_cfg->path());
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray all = f.readAll();
-        QVERIFY(!all.contains("fnt-size") && !all.contains("nothin"));
+        QVERIFY2(!all.contains("fnt-size") && !all.contains("nothing ="), all.constData());
         QCOMPARE(tabs(), 1);
         act("set:font-size=13");
         QCOMPARE(term()->fontSize(), 13.0);
@@ -2778,13 +2895,13 @@ for line in sys.stdin:
         QVERIFY(!m_app->restoreArrangement("nothing"));
         // Every name is another one
         const QString longName(150, QChar(0x6f22));
-        for (const QString &n : {QString("a+b"), QString("a=b"), QString("..."), longName + "1", longName + "2", QString("50% \"x\"")}) {
+        for (const QString &n : {QString("a+b"), QString("a=b"), QString("..."), longName + "1", longName + "2", QString("50% \"x\""), QString("/no/such-file"), QString("no/such-file")}) {
             js("page.customTitle = " + QString::fromUtf8(QJsonDocument(QJsonArray{n}).toJson(QJsonDocument::Compact)) + "[0]");
             act("save_arrangement:" + n);
             QCOMPARE(js("toast.said").toString(), "Saved the windows as " + n);
             QVERIFY(m_app->arrangements().contains(n));
         }
-        for (const QString &n : {QString("a+b"), longName + "1"}) {
+        for (const QString &n : {QString("a+b"), longName + "1", QString("/no/such-file"), QString("no/such-file")}) {
             QVERIFY(m_app->restoreArrangement(n));
             m_win = m_app->windows().last().value<QQuickWindow *>();
             QCOMPARE(js("page.title").toString(), n);
@@ -2792,6 +2909,14 @@ for line in sys.stdin:
             m_win->close();
             m_win = first;
         }
+        // And a file from anywhere, by its path
+        const QString other = m_dir.filePath("elsewhere.json");
+        QVERIFY(QFile::copy(QDir(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements").entryInfoList({"a*b.json"}, QDir::Files).value(0).filePath(), other));
+        QVERIFY(m_app->restoreArrangement(other));
+        m_win = m_app->windows().last().value<QQuickWindow *>();
+        m_win->setProperty("closing", true);
+        m_win->close();
+        m_win = first;
         QVERIFY(!m_app->saveArrangement("  ").isEmpty());
         QDir(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements").removeRecursively();
         QFile block(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements");

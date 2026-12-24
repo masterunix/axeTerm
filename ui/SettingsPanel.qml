@@ -473,8 +473,11 @@ Rectangle {
                         id: save
                         text: "Save"
                         onClicked: {
-                            if (!lookName.text.trim()) { lookName.forceActiveFocus(); return }
-                            if (panel.target.saveLook(lookName.text)) { lookName.text = ""; panel.forceActiveFocus() }
+                            const name = lookName.text.trim(), now = panel.target.looks().find(l => l.name === panel.o.look)
+                            if (!name) { lookName.forceActiveFocus(); return }
+                            const go = () => { if (panel.target.saveLook(name)) { lookName.text = ""; panel.forceActiveFocus() } else panel.win.say("That look could not be saved") }
+                            if (panel.target.hasLook(name) && !(now && now.own && now.title === name)) panel.win.ask("Replace the look " + name + "?", "There is one with this name already.", "Replace", go)
+                            else go()
                         }
                     }
                     Button { id: load; text: "Import"; onClicked: importDialog.open() }

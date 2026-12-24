@@ -124,7 +124,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `tab-inherit-directory` `split-inherit-directory` `window-inherit-directory` | `true` | Start in the folder of the pane you came from |
 | `wait-after-command` | `false` | Keep a pane open when its program ends |
 | `term` | `xterm-256color` | |
-| `log-name` | `axeterm-{date}-{time}-{id}` | Name of the file, also with `{folder}` `{process}` `{title}` `{host}` |
+| `log-name` | `axeterm-{date}-{time}-{id}` | Name of the file, also with `{folder}` `{process}` `{title}` `{host}`. A recording never goes into the file of another: it gets a number |
 | `log-directory` | | Record every pane into a file there |
 | `open-with` | | Opens files you Ctrl+click, also names like `src/main.c:12`: `code -g {file}:{line}`. Without it their folder is shown |
 | `paste-tab-width` | `4` | Spaces for each tab in "Paste with tabs as spaces" |

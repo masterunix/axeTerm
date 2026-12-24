@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QQuickWindow>
 #include <QSet>
+#include <QSocketNotifier>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVariant>
@@ -61,6 +62,9 @@ public:
     Past past(const QString &pane);         // once
     bool alive(const QString &pane, int *fd, pid_t *pid); // once
     void hold(const QString &pane, int fd, pid_t pid);
+    void holdAll();                         // once more, for everything that runs
+    bool allKept();                         // the keeper is there and has them all
+    void keeperGone();
     void letGo(const QString &pane);
 
 private:
@@ -94,6 +98,10 @@ private:
     QHash<QString, Alive> m_alive;
     QSet<QString> m_held;                   // the keeper has these
     QTimer m_tick;
+    QSocketNotifier *m_keeperEnds = nullptr;
+    QElapsedTimer m_keeperAge;
+    int m_quickEnds = 0;
+    int m_lines = 0;                        // restore-lines, as the saved texts have it
     QElapsedTimer m_lastSave, m_lastPlaces;
     QHash<QQuickWindow *, QJsonObject> m_places;
     bool m_changed = false;

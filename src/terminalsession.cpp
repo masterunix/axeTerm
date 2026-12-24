@@ -527,10 +527,19 @@ QString TerminalView::openLog(const QString &wanted)
     if (name.isEmpty()) name = "axeterm";
     closeLog();
     const QString format = config()->value("log-format").toString();
-    m_log.setFileName(dir + '/' + name + (format == "asciinema" ? ".cast" : ".log"));
-    if (!m_log.open(QIODevice::WriteOnly | QIODevice::Append)) return {};
+    if (format == "asciinema") { // a recording begins with its size and at zero, so each has its own file
+        for (int i = 1; i < 10000 && !m_log.isOpen(); ++i) {
+            m_log.setFileName(dir + '/' + name + (i > 1 ? '-' + QString::number(i) : QString()) + ".cast");
+            if (!m_log.open(QIODevice::WriteOnly | QIODevice::NewOnly) && !m_log.exists()) break;
+        }
+    } else {
+        m_log.setFileName(dir + '/' + name + ".log");
+        m_log.open(QIODevice::WriteOnly | QIODevice::Append);
+    }
+    if (!m_log.isOpen()) return {};
     m_logFormat = format; // as long as this file is open, whatever the configuration says later
     m_logLine.clear();
+    m_logPart = false;
     m_logText.resetState();
     m_logClock.start();
     if (format == "asciinema") m_log.write(QJsonDocument(QJsonObject{{"version", 2}, {"width", m_cols}, {"height", m_rows}, {"timestamp", QDateTime::currentSecsSinceEpoch()}}).toJson(QJsonDocument::Compact) + '\n');
@@ -701,6 +710,8 @@ void TerminalView::writePty(const QByteArray &b)
 bool TerminalView::writeUser(const QByteArray &b)
 {
     if (m_readOnly || m_gate) { emit inputBlocked(); return false; } // tmux would take it for a command
+    if (ended()) return false;
+    if (b.isEmpty()) return true;
     if (!m_line.isEmpty()) { m_answered = true; m_asking.stop(); } // by hand
     m_unechoed = true;
     writePty(b);

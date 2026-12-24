@@ -208,13 +208,7 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
         return;
     }
     if (action != GHOSTTY_KEY_ACTION_RELEASE && !modifier) {
-        const auto *cfg = config();
-        if (m_hasSelection && cfg->value("selection-clear-on-typing").toBool()) setSelection(nullptr);
-        if (cfg->value("scroll-on-keystroke").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
-        m_blinkOn = true;
-        m_blink.start();
-        m_lastInput.start();
-        if (cfg->value("mouse-hide-while-typing").toBool()) setCursor(Qt::BlankCursor); // back as soon as the mouse moves
+        startsTyping();
     }
     if (action == GHOSTTY_KEY_ACTION_PRESS && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !m_commandRunning) {
         const QStringList doubtful = config()->list("ask-before");
@@ -228,6 +222,17 @@ void TerminalView::key(QKeyEvent *e, GhosttyKeyAction action)
     emit typed(out);
 }
 
+void TerminalView::startsTyping()
+{
+    const auto *cfg = config();
+    if (m_hasSelection && cfg->value("selection-clear-on-typing").toBool()) setSelection(nullptr);
+    if (cfg->value("scroll-on-keystroke").toBool()) scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
+    m_blinkOn = true;
+    m_blink.start();
+    m_lastInput.start();
+    if (cfg->value("mouse-hide-while-typing").toBool()) setCursor(Qt::BlankCursor); // back as soon as the mouse moves
+}
+
 void TerminalView::inputMethodEvent(QInputMethodEvent *e)
 {
     m_preedit = e->preeditString();
@@ -238,9 +243,8 @@ void TerminalView::inputMethodEvent(QInputMethodEvent *e)
         if (m_waitKey) { emit finished(0); return; }
         if (m_copyMode) return;
         if (!std::exchange(m_suggestion, {}).isEmpty()) emit suggestionChanged(); // it went on from something else
-        if (m_hasSelection && !m_readOnly && config()->value("selection-clear-on-typing").toBool()) setSelection(nullptr);
+        if (!m_readOnly && !m_gate) startsTyping();
         const QByteArray b = e->commitString().toUtf8();
-        scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
         if (writeUser(b)) emit typed(b);
     }
 }
@@ -776,8 +780,10 @@ void TerminalView::pasteSlowly()
 QString TerminalView::wordAtCursor() const
 {
     if (!m_cursor.viewport_has_value) return {};
-    static const QRegularExpression word("[\\w./~@%+-]+$");
-    return word.match(rowText(m_cursor.viewport_y).left(m_cursor.viewport_x)).captured();
+    static const QRegularExpression word("[\\w./~@%+-]+$", QRegularExpression::UseUnicodePropertiesOption);
+    const Line l = lineText(m_cursor.viewport_y, m_cursor.viewport_y);
+    const int at = unitAt(l, m_cursor.viewport_y * m_cols + m_cursor.viewport_x);
+    return word.match(at < 0 ? l.text : l.text.left(at)).captured();
 }
 
 QStringList TerminalView::completions() const
@@ -825,6 +831,7 @@ bool TerminalView::pasteText(const QString &text, bool confirmed)
 {
     if (text.isEmpty()) return true;
     if (m_readOnly || m_gate) { emit inputBlocked(); return false; }
+    if (ended()) return false;
     QByteArray in = text.toUtf8();
     const bool bracketed = mode(GHOSTTY_MODE_BRACKETED_PASTE);
     if (!confirmed && !bracketed && config()->value("paste-protection").toBool()
@@ -838,7 +845,7 @@ bool TerminalView::pasteText(const QString &text, bool confirmed)
         return false;
     out.truncate(qsizetype(n));
     scrollBy(GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, 0);
-    writePty(out);
+    if (!writeUser(out)) return false;
     emit typed(out);
     return true;
 }
@@ -870,10 +877,9 @@ bool TerminalView::outputOf(const Mark &m, GhosttySelection &out) const
 
 bool TerminalView::lastOutput(GhosttySelection &out) const
 {
-    // The newest mark is the prompt we are sitting at, so look one further back.
-    int skip = m_commandRunning ? 0 : 1;
+    // The prompt we are sitting at has run nothing yet, if it is there at all.
     for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it)
-        if (!it->manual && skip-- <= 0) return outputOf(*it, out);
+        if (!it->manual && it->at) return outputOf(*it, out);
     return false;
 }
 
@@ -903,7 +909,7 @@ QVariantMap TerminalView::runAt(int row, bool output) const
         if (it->manual || it->command.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_VIEWPORT, &at) != GHOSTTY_SUCCESS) continue;
         // Prompts of several lines: the command is somewhere below.
         if (row < int(at.y) || row > int(at.y) + 3) continue;
-        if (row != int(at.y) && !rowText(row).contains(it->command.section('\n', 0, 0).left(m_cols / 2))) continue;
+        if (row != int(at.y) && !lineText(row, row).text.contains(it->command.section('\n', 0, 0).left(m_cols / 2))) continue;
         if (!output) return {{"command", it->command}};
         GhosttySelection s{};
         GhosttyPointCoordinate a{}, b{};
@@ -964,11 +970,16 @@ bool TerminalView::copyLastOutput()
 
 QStringList TerminalView::visibleRows() const
 {
-    // As it reads, unlike rowText(), which has one unit for each cell.
     static const QRegularExpression blank(" +$");
     QStringList l;
-    for (int y = 0; y < m_rows; ++y) {
-        QString line;
+    for (int y = 0; y < m_rows; ++y) l << lineText(y, y).text.remove(blank);
+    return l;
+}
+
+TerminalView::Line TerminalView::lineText(int first, int last) const
+{
+    Line l;
+    for (int y = first; y <= last; ++y) {
         for (int x = 0; x < m_cols; ++x) {
             GhosttyPoint pt{};
             pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
@@ -982,11 +993,48 @@ QStringList TerminalView::visibleRows() const
                 ghostty_cell_get(c, GHOSTTY_CELL_DATA_WIDE, &wide);
             }
             if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
-            line += cp >= 0x20 ? cluster(r) : QStringLiteral(" ");
+            const QString text = cp >= 0x20 ? cluster(r) : QStringLiteral(" ");
+            const int at = y * m_cols + x;
+            l.text += text;
+            l.cells.insert(l.cells.size(), text.size(), {at, at + (wide == GHOSTTY_CELL_WIDE_WIDE ? 1 : 0)});
         }
-        l << line.remove(blank);
     }
     return l;
+}
+
+TerminalView::Line TerminalView::lineAt(int row) const
+{
+    const auto wraps = [&](int y) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+        pt.value.coordinate = {0, uint32_t(y)};
+        GhosttyGridRef r{};
+        GhosttyRow line = 0;
+        bool w = false;
+        return y >= 0 && y < m_rows && ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_row(&r, &line) == GHOSTTY_SUCCESS
+            && ghostty_row_get(line, GHOSTTY_ROW_DATA_WRAP, &w) == GHOSTTY_SUCCESS && w;
+    };
+    int first = row, last = row;
+    while (wraps(first - 1)) --first;
+    while (last < m_rows - 1 && wraps(last)) ++last;
+    return lineText(first, last);
+}
+
+int TerminalView::unitAt(const Line &l, int cell)
+{
+    const auto it = std::lower_bound(l.cells.cbegin(), l.cells.cend(), cell, [](const auto &c, int at) { return c.second < at; });
+    return it == l.cells.cend() || it->first > cell ? -1 : int(it - l.cells.cbegin());
+}
+
+QList<TerminalView::Span> TerminalView::spansOf(const Line &l, int from, int to) const
+{
+    QList<Span> spans;
+    for (int i = from; i <= to; ++i) {
+        const int row = l.cells[i].first / m_cols, a = l.cells[i].first % m_cols, b = l.cells[i].second % m_cols;
+        if (!spans.isEmpty() && spans.last().row == row) spans.last().x1 = b;
+        else spans.append({row, a, b, false});
+    }
+    return spans;
 }
 
 QString TerminalView::screenText() const
@@ -1063,23 +1111,6 @@ void TerminalView::resetTerminal()
 
 // ---- links ----------------------------------------------------------------------
 
-QString TerminalView::rowText(int y) const
-{
-    QString text;
-    for (int x = 0; x < m_cols; ++x) {
-        GhosttyPoint pt{};
-        pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
-        pt.value.coordinate = {uint16_t(x), uint32_t(y)};
-        GhosttyGridRef r{};
-        GhosttyCell c = 0;
-        uint32_t cp = 0;
-        if (ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_cell(&r, &c) == GHOSTTY_SUCCESS)
-            ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
-        text += cp >= 0x20 && cp < 0xFFFF ? QChar(ushort(cp)) : QChar(' ');
-    }
-    return text;
-}
-
 QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
 {
     auto refAt = [&](int x, int y, GhosttyGridRef &r) {
@@ -1108,25 +1139,17 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
     }
 
     if (!config()->value("link-url").toBool()) return {};
-    // Plain text: join soft-wrapped rows, then look for something URL-shaped.
-    auto wraps = [&](int y) {
-        GhosttyGridRef r{};
-        GhosttyRow row = 0;
-        bool w = false;
-        return y >= 0 && y < m_rows && refAt(0, y, r) && ghostty_grid_ref_row(&r, &row) == GHOSTTY_SUCCESS
-            && ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &w) == GHOSTTY_SUCCESS && w;
-    };
-    int first = cell.y(), last = cell.y();
-    while (first > 0 && wraps(first - 1)) --first;
-    while (last < m_rows - 1 && wraps(last)) ++last;
-    QString text;
-    for (int y = first; y <= last; ++y) text += rowText(y);
-    static const QRegularExpression re(QStringLiteral(
+    // Plain text: look for something URL-shaped.
+    const Line line = lineAt(cell.y());
+    const int at = unitAt(line, cell.y() * m_cols + cell.x());
+    if (at < 0) return {};
+    static const QString shapes = QStringLiteral(
         R"((?:https?://|file://|mailto:)[^\s<>"'`│┃║]+|(?<![\w./~-])(?:~|\.{1,2})?/[\w.+@%-]+(?:/[\w.+@%-]+)*(?::\d+)?)"
         // As compilers and grep print them. Only what exists is a link.
-        R"(|(?<![\w./~-])[\w.+@%-]+(?:/[\w.+@%-]+)+(?::\d+)?|(?<![\w./~-])[\w+@%-][\w.+@%-]*\.\w+:\d+)"));
-    const int at = (cell.y() - first) * m_cols + cell.x();
-    for (auto it = re.globalMatch(text); it.hasNext();) {
+        R"(|(?<![\w./~-])[\w.+@%-]+(?:/[\w.+@%-]+)+(?::\d+)?|(?<![\w./~-])[\w+@%-][\w.+@%-]*\.\w+:\d+)");
+    // Letters of any script first. Chinese and others leave no space around a name, so then only ours.
+    static const QRegularExpression all[] = {QRegularExpression(shapes, QRegularExpression::UseUnicodePropertiesOption), QRegularExpression(shapes)};
+    for (const QRegularExpression &re : all) for (auto it = re.globalMatch(line.text); it.hasNext();) {
         QString m;
         auto match = it.next();
         m = trimmedLink(match.captured());
@@ -1135,21 +1158,17 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
         if (!m.contains("://") && !m.startsWith("mailto:")) {
             if (!m_sshHost.isEmpty()) return {}; // it is over there
             QString path = m;
-            static const QRegularExpression line(":(\\d+)$");
-            const QString number = line.match(path).captured(1);
-            path.remove(line);
+            static const QRegularExpression behind(":(\\d+)$");
+            const QString number = behind.match(path).captured(1);
+            path.remove(behind);
             if (path.startsWith('~')) path.replace(0, 1, QDir::homePath());
             const QFileInfo info(QDir(currentDirectory()), path);
-            if (!info.exists()) return {};
+            if (!info.exists()) break;
             QUrl url = QUrl::fromLocalFile(info.absoluteFilePath());
             if (!number.isEmpty()) url.setFragment('L' + number);
             m = url.toString();
         }
-        for (int i = from; i <= to;) {
-            const int row = i / m_cols, end = qMin(to, (row + 1) * m_cols - 1);
-            spans->append({first + row, i % m_cols, end % m_cols, false});
-            i = end + 1;
-        }
+        *spans += spansOf(line, from, to);
         return m;
     }
     return {};

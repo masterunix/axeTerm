@@ -718,6 +718,257 @@ private slots:
         QFile f(log.filePath());
         QVERIFY(f.open(QIODevice::ReadOnly) && f.readAll().contains("to the log"));
     }
+    // One line of a log can be long, and goes to it in pieces.
+    void longLinesInALog()
+    {
+        setOption("log-format", "plain");
+        setOption("log-name", "long");
+        auto *t = open("sleep 60");
+        setOption("log-directory", m_dir.filePath("long"));
+        const auto logged = [&](const QList<QByteArray> &pieces) {
+            QFile f(t->toggleLog());
+            for (const QByteArray &b : pieces) t->printForTest(b);
+            t->toggleLog();
+            const QByteArray all = f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("cannot be read");
+            f.remove();
+            return all;
+        };
+        const QByteArray full(65536, 'Z');
+        for (int more : {0, 1, 70000}) {
+            QList<QByteArray> l;
+            for (int i = 0; i < 16; ++i) l << full;
+            l << QByteArray(more, 'Y');
+            QByteArray want = l.join() + "DONE\n";
+            QVERIFY(logged(l + QList<QByteArray>{"DONE\n"}) == want);
+            l.last() += "DONE\n";
+            QVERIFY(logged(l) == want);
+        }
+        // Neither a character nor a code is torn apart where a piece ends.
+        for (const QByteArray &odd : {QByteArray("\xe6\x9d\xb1"), QByteArray("\x1b[31m"), QByteArray("\x1b]0;title\x07"), QByteArray("\x1b]0;title\x1b\\"), QByteArray("\r")})
+            for (int cut = 1; cut < qMax(2, int(odd.size())); ++cut) {
+                QList<QByteArray> l;
+                for (int i = 0; i < 16; ++i) l << full;
+                l << odd.first(cut) << odd.mid(cut) + "end\n";
+                const QByteArray want = l.first(16).join() + (odd == "\r" ? QByteArray("\n") : odd[0] == '\x1b' ? QByteArray() : odd) + "end\n"; // what is in the file already stays
+                const QByteArray got = logged(l);
+                QVERIFY2(got == want, qPrintable(QString("%1 cut at %2: %3 for %4 bytes").arg(QString::fromLatin1(odd.toPercentEncoding())).arg(cut).arg(got.size()).arg(want.size())));
+            }
+        // A bar that is drawn again and again is one line, however long that goes on.
+        QList<QByteArray> bar;
+        for (int i = 0; i < 40; ++i) bar << ("\r" + QByteArray(100, char('a' + i % 26))).repeated(400);
+        QCOMPARE(logged(bar + QList<QByteArray>{"\n"}), QByteArray(100, char('a' + 39 % 26)) + '\n');
+    }
+    void recordingsKnowTheSize()
+    {
+        setOption("log-format", "asciinema");
+        setOption("log-name", "project");
+        auto *t = open("sleep 60");
+        setOption("log-directory", m_dir.filePath("casts"));
+        const auto lines = [](const QString &path) {
+            QFile f(path);
+            QList<QByteArray> l = f.open(QIODevice::ReadOnly) ? f.readAll().trimmed().split('\n') : QList<QByteArray>();
+            return l;
+        };
+        const QString one = t->toggleLog();
+        t->printForTest("FIRST");
+        t->setSize({285, 235});
+        QTest::qWait(20);
+        t->printForTest("SECOND");
+        t->toggleLog();
+        const QString grid = t->inspect()["grid"].toString().remove(' ').replace(QChar(0xd7), 'x');
+        const QList<QByteArray> l = lines(one);
+        QCOMPARE(l.size(), 4);
+        QVERIFY(l[1].contains("FIRST") && l[3].contains("SECOND"));
+        const QJsonArray r = QJsonDocument::fromJson(l[2]).array();
+        QCOMPARE(r[1].toString(), QString("r"));
+        QCOMPARE(r[2].toString(), grid);
+        // The next one with this name is another recording.
+        const QString two = t->toggleLog();
+        t->printForTest("THIRD");
+        t->toggleLog();
+        QVERIFY(two != one && two.endsWith(".cast"));
+        QCOMPARE(lines(one).size(), 4);
+        QCOMPARE(lines(two).size(), 2);
+        const QJsonObject head = QJsonDocument::fromJson(lines(two)[0]).object();
+        QCOMPARE(QString("%1x%2").arg(head["width"].toInt()).arg(head["height"].toInt()), grid);
+        // Text goes on where it was, and knows nothing of sizes.
+        setOption("log-format", "plain");
+        const QString text = t->toggleLog();
+        t->printForTest("one\r\n");
+        t->setSize({500, 300});
+        t->toggleLog();
+        QCOMPARE(t->toggleLog(), text);
+        t->printForTest("two\r\n");
+        t->toggleLog();
+        QCOMPARE(lines(text), QList<QByteArray>({"one", "two"}));
+    }
+    void pastingIsAnAnswer()
+    {
+        Config *c = m_cfg.get();
+        file("config", "look = ibm-3278\nconfirm-close = false\ntrigger = send:y\\r ^Continue\\?\n");
+        c->reload();
+        auto *t = record("");
+        t->printForTest("\r\nContinue? ");
+        QVERIFY(t->pasteText("n", true));
+        QTest::qWait(400);
+        QCOMPARE(keys(), QByteArray("n"));
+        t->printForTest("\r\nContinue? "); // and the next question is another one
+        QTRY_COMPARE(keys(), QByteArray("ny\r"));
+        file("config", "look = ibm-3278\nconfirm-close = false\n");
+        c->reload();
+    }
+    void answersDoNotReachTheNextProgram()
+    {
+        Config *c = m_cfg.get();
+        file("config", "look = ibm-3278\nconfirm-close = false\ntrigger = send:AutoReply\\r ^Continue\\?\n");
+        c->reload();
+        for (bool restart : {true, false}) {
+            auto *t = open("sleep 30");
+            const QString next = "sh -c \"stty raw -echo; echo READY; exec cat > " + m_dir.filePath("next") + "\"";
+            QFile::remove(m_dir.filePath("next"));
+            if (!restart) { t->setProperty("command", next); t->restart(); QTRY_VERIFY(t->screenText().contains("READY")); }
+            t->printForTest("Continue? \r\n");
+            if (restart) { t->setProperty("command", next); t->restart(); QTRY_VERIFY(t->screenText().contains("READY")); }
+            QTest::qWait(300);
+            QFile f(m_dir.filePath("next"));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), restart ? QByteArray() : QByteArray("AutoReply\r"));
+        }
+        file("config", "look = ibm-3278\nconfirm-close = false\n");
+        c->reload();
+    }
+    void lastRunIsOfOneCommand()
+    {
+        auto *t = open("sleep 30");
+        const QByteArray prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+        const auto last = [&] { const QVariantMap m = t->lastRun(); return m["command"].toString() + '|' + m["output"].toString().trimmed() + '|' + m["exit_code"].toString(); };
+        t->printForTest(prompt + "earlier\r\n\x1b]133;C\x07" "FIRST\r\n\x1b]133;D;0\x07" + prompt);
+        QCOMPARE(last(), QString("earlier|FIRST|0"));
+        QString told;
+        QObject here; // the last one may be told when this is over
+        connect(t, &TerminalView::commandFinished, &here, [&] { told = last(); });
+        t->printForTest("current\r\n\x1b]133;C\x07" "SECOND\r\n\x1b]133;D;7\x07");
+        QCOMPARE(last(), QString("current|SECOND|7"));
+        QTRY_COMPARE(told, QString("current|SECOND|7"));
+        t->printForTest(prompt);
+        QCOMPARE(last(), QString("current|SECOND|7"));
+        t->printForTest("\r\n" + prompt + "\r\n" + prompt); // Return on its own
+        QCOMPARE(last(), QString("current|SECOND|7"));
+        t->printForTest("silent\r\n\x1b]133;C\x07\x1b]133;D;1\x07");
+        QCOMPARE(last(), QString("silent||1"));
+        t->printForTest(prompt);
+        QCOMPARE(last(), QString("silent||1"));
+        t->printForTest("exit\r\n\x1b]133;C\x07logout\r\n");
+        QCOMPARE(last(), QString("exit|logout|-1"));
+    }
+    void inputMethodsLikeKeys()
+    {
+        setOption("scroll-on-keystroke", false);
+        QByteArray many = "MARK\r\n";
+        for (int i = 0; i < 65; ++i) many += "filler\r\n";
+        auto *t = record(many);
+        const auto commit = [&](const QString &text) {
+            QInputMethodEvent e(text.isEmpty() ? "pre" : "", {});
+            e.setCommitString(text);
+            QCoreApplication::sendEvent(t, &e);
+            QTest::qWait(60);
+        };
+        const auto top = [&] { return t->visibleRows().value(0); };
+        t->scrollToEdge(true);
+        QTRY_COMPARE(top(), QString("MARK"));
+        commit("a");
+        QTRY_COMPARE(keys(), QByteArray("a"));
+        QCOMPARE(top(), QString("MARK"));
+        setOption("scroll-on-keystroke", true);
+        t->setProperty("readOnly", true);
+        QSignalSpy blocked(t, &TerminalView::inputBlocked);
+        commit("b");
+        QCOMPARE(top(), QString("MARK"));
+        QCOMPARE(blocked.size(), 1);
+        t->setProperty("readOnly", false);
+        commit(""); // not decided yet
+        QCOMPARE(top(), QString("MARK"));
+        commit("c");
+        QTRY_COMPARE(keys(), QByteArray("ac"));
+        QVERIFY(top() != "MARK");
+    }
+    void quotesComeInPairs()
+    {
+        setOption("double-click", "smart");
+        for (const char q : {'"', '\'', '`'}) {
+            const QByteArray line = QByteArray("before 'first one' middle two 'second' 'third' it").replace('\'', q) + (q == '\'' ? "'s so, isn't it" : "s end");
+            auto *t = show("\x1b[2J\x1b[H" + line);
+            QTRY_VERIFY(t->screenText().contains("third"));
+            const auto at = [&](const char *what) {
+                t->clearSelection();
+                if (!t->smartSelect(int(line.indexOf(what)) + 1, 0)) return QString("a word");
+                return t->selectedText();
+            };
+            QCOMPARE(at("first"), QString("first one"));
+            QCOMPARE(at("second"), QString("second"));
+            QCOMPARE(at("third"), QString("third"));
+            QCOMPARE(at("middle"), QString("a word"));
+            QCOMPARE(at("two"), QString("a word"));
+            QCOMPARE(at("before"), QString("a word"));
+            QCOMPARE(at(q == '\'' ? "so" : "end"), QString("a word"));
+        }
+    }
+    void linksInAnyScript()
+    {
+        setOption("double-click", "smart");
+        const auto hover = [&](TerminalView *t, double x, double y) {
+            QTest::mouseMove(m_win.get(), cell(t, 0.5, 9.5));
+            QTest::keyPress(m_win.get(), Qt::Key_Control, Qt::ControlModifier);
+            QTest::mouseMove(m_win.get(), cell(t, x, y), 5);
+            QTest::keyClick(m_win.get(), Qt::Key_Control, Qt::ControlModifier);
+            QTest::keyPress(m_win.get(), Qt::Key_Control, Qt::ControlModifier);
+            const QString l = t->hoveredLink();
+            QTest::keyRelease(m_win.get(), Qt::Key_Control);
+            return l;
+        };
+        for (const QString &path : {QString::fromUtf8("/\u6771\u4eac/report"), QString::fromUtf8("/cafe\u0301/blanc"), QString::fromUtf8("/\U0001f600/red")}) {
+            const QString url = "https://example.org" + path;
+            for (const QString &before : {QString(), QString::fromUtf8("\U0001f600 \u6771 ")}) {
+                auto *t = show((before + url + " and more\r\nend").toUtf8());
+                QTRY_VERIFY(t->screenText().contains("end"));
+                const int from = before.isEmpty() ? 0 : 6;
+                for (int x : {from + 4, from + 20, from + 21, from + 22}) { // both halves of what is wide
+                    QCOMPARE(hover(t, x + 0.5, 0.5), url);
+                    t->clearSelection();
+                    QVERIFY(t->smartSelect(x, 0));
+                    QCOMPARE(t->selectedText(), url);
+                }
+                QCOMPARE(hover(t, from + 35.5, 0.5), QString());
+            }
+            // Over the end of a row, where something wide may not have fitted
+            for (int pad : {0, 1}) {
+                auto *t = show(QByteArray());
+                const int cols = t->inspect()["grid"].toString().section(' ', 0, 0).toInt();
+                const QByteArray filler(cols - 20 - pad, '.');
+                t->printForTest("\x1b[2J\x1b[H" + filler + ' ' + url.toUtf8() + " more");
+                QCOMPARE(hover(t, cols - 5.5, 0.5), url);
+                QCOMPARE(hover(t, 4.5, 1.5), url);
+                t->clearSelection();
+                QVERIFY(t->smartSelect(4, 1));
+                QCOMPARE(t->selectedText(), url);
+            }
+        }
+        // The buttons of a command, wherever the row is on which it stands
+        {
+            auto *t = open("sleep 60");
+            const QString command = QString::fromUtf8("echo \u6771\u4eac");
+            t->printForTest("\x1b]133;A\x07two\r\nlines $ \x1b]133;B\x07" + command.toUtf8() + "\r\n\x1b]133;C\x07ok\r\n\x1b]133;D;0\x07");
+            QCOMPARE(t->runAt(1)["command"].toString(), command);
+        }
+        // A file
+        QDir(m_dir.path()).mkpath(QString::fromUtf8("\u6771\u4eac"));
+        file(QString::fromUtf8("\u6771\u4eac/b\u00fccher.txt"), "x");
+        setOption("working-directory", m_dir.path());
+        auto *t = show(QString::fromUtf8("\u6771\u4eac/b\u00fccher.txt\r\nend").toUtf8());
+        QTRY_VERIFY(t->screenText().contains("end"));
+        for (double x : {0.5, 1.5, 6.5}) QVERIFY2(QUrl(hover(t, x, 0.5)).toLocalFile().endsWith(QString::fromUtf8("/\u6771\u4eac/b\u00fccher.txt")), qPrintable(t->hoveredLink()));
+        setOption("working-directory", "");
+    }
     void clipboardReadIsAsked_data()
     {
         QTest::addColumn<bool>("allowed");
@@ -1341,6 +1592,84 @@ private slots:
             // Nothing outside the looks folder can be named.
             QCOMPARE(c.saveLook("../../x"), QString("x"));
             QVERIFY(QFile::exists(d.filePath("looks/x.look")));
+        }
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void looksAreNotLost()
+    {
+        QTemporaryDir d;
+        const auto read = [&](const QString &name) { QFile f(d.filePath("looks/" + name + ".look")); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        const auto have = [&] { return QDir(d.filePath("looks")).entryList({"*.look"}, QDir::Files, QDir::Name).join(' '); };
+        {
+            Config c(d.filePath("config"));
+            // Saved again and again: every option once
+            for (int i = 0; i < 6; ++i) {
+                c.set("background", i % 2 ? "#ff2299" : "#112233");
+                c.setPalette(1, QColor(i % 2 ? "#010101" : "#020202"));
+                if (!i) c.setPalette(2, QColor("#030303"));
+                QCOMPARE(c.saveLook("New theme"), QString("new-theme"));
+                QCOMPARE(read("new-theme").count("background = #"), 1);
+                QCOMPARE(read("new-theme").count("palette = 1="), 1);
+                QCOMPARE(read("new-theme").count("palette = 2="), 1);
+            }
+            c.reload();
+            QCOMPARE(c.background(), QColor("#ff2299"));
+            QCOMPARE(c.color("1"), QColor("#010101"));
+            QCOMPARE(c.color("2"), QColor("#030303"));
+            // One that would get the file of another
+            QCOMPARE(c.saveLook("Work Desk"), QString("work-desk"));
+            const QByteArray was = read("work-desk");
+            const QUrl other = QUrl::fromLocalFile(file("different.look", "title = Work-Desk\nbackground = #eabbcc\n"));
+            const QString got = c.importLook(other);
+            QVERIFY(!got.isEmpty() && got != "work-desk");
+            QCOMPARE(read("work-desk"), was);
+            QCOMPARE(c.value("look").toString(), got);
+            QCOMPARE(c.background(), QColor("#eabbcc"));
+            const QString all = have();
+            QCOMPARE(c.importLook(other), got); // the same once more is still the same
+            QCOMPARE(have(), all);
+            const QString third = c.saveLook("work: desk");
+            QVERIFY(third != got && third != "work-desk");
+            QCOMPARE(read("work-desk"), was);
+            // The same name for something else
+            const QString fourth = c.importLook(QUrl::fromLocalFile(file("again.look", "title = Work Desk\nbackground = #000001\n")));
+            QVERIFY(fourth != "work-desk" && !fourth.isEmpty());
+            QCOMPARE(read("work-desk"), was);
+            QVERIFY(c.hasLook("Work Desk") && !c.hasLook("Work"));
+            c.set("background", "#445566");
+            QCOMPARE(c.saveLook("Work Desk"), QString("work-desk")); // who says the name means this one
+            QVERIFY(read("work-desk").contains("#445566"));
+            const QString l(70, 'a');
+            QVERIFY(c.saveLook(l + "1") != c.saveLook(l + "2"));
+        }
+        m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
+    }
+    void paletteLinesHoweverWritten()
+    {
+        for (const char *line : {"palette = 1=#ff0000", "palette = \"1=#ff0000\"", "palette = 1 = #ff0000", "palette = \" 1 =#ff0000\"", "palette = 1=#00ff00\npalette = \"1=#ff0000\""}) {
+            const QString p = file("cfg6", QByteArray("look = plain\npalette = 10=#101010\n") + line + '\n');
+            {
+                Config c(p);
+                QCOMPARE(c.color("1"), QColor("#ff0000"));
+                QVERIFY(c.isSet("palette#1"));
+                c.unset("palette#1");
+                c.reload();
+                QVERIFY2(!c.isSet("palette#1"), line);
+                QCOMPARE(c.color("1"), QColor("#e06c75"));
+                QCOMPARE(c.color("10"), QColor("#101010"));
+            }
+            file("cfg6", QByteArray("look = plain\npalette = 10=#101010\n") + line + '\n');
+            {
+                Config c(p);
+                c.setPalette(1, QColor("#0000ff"));
+                QCOMPARE(c.color("1"), QColor("#0000ff"));
+                c.reload();
+                c.reload();
+                QCOMPARE(c.color("1"), QColor("#0000ff"));
+                QCOMPARE(c.color("10"), QColor("#101010"));
+            }
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::ReadOnly) && !f.readAll().contains("ff0000"));
         }
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
     }

@@ -170,6 +170,7 @@ void TerminalView::restart()
     m_pty.reset();
     m_slowTimer.stop(); // what was meant for the old one
     m_slow.clear();
+    m_offer.clear();
     m_line.clear();
     m_answered = false;
     m_asking.stop();
@@ -510,12 +511,13 @@ void TerminalView::typePassword(const QString &name, bool anyway)
     if (!anyway && !asksForSecret()) { emit passwordDoubtful(name); return; }
     QStringList args = lookup(name);
     auto *p = new QProcess(this);
-    connect(p, &QProcess::finished, this, [this, p, name](int code) {
+    connect(p, &QProcess::finished, this, [this, p, name, run = m_run](int code) {
         QByteArray secret = p->readAllStandardOutput();
         p->deleteLater();
 #ifdef Q_OS_MACOS
         if (secret.endsWith('\n')) secret.chop(1);
 #endif
+        if (run != m_run) { secret.fill(0); return; } // another program by now
         if (code != 0 || secret.isEmpty()) { emit said(tr("The system's keychain has no password %1").arg(name)); return; }
         writeUser(secret + '\r'); // only here: other panes do not get it when typing goes to all
         secret.fill(0);
@@ -596,35 +598,27 @@ void TerminalView::lookForSticky()
 
 bool TerminalView::smartSelect(int column, int row)
 {
-    auto wraps = [&](int y) {
-        GhosttyPoint pt{};
-        pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
-        pt.value.coordinate = {0, uint32_t(y)};
-        GhosttyGridRef r{};
-        GhosttyRow line = 0;
-        bool w = false;
-        return y >= 0 && y < m_rows && ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_row(&r, &line) == GHOSTTY_SUCCESS
-            && ghostty_row_get(line, GHOSTTY_ROW_DATA_WRAP, &w) == GHOSTTY_SUCCESS && w;
-    };
-    int first = row, last = row;
-    while (wraps(first - 1)) --first;
-    while (last < m_rows - 1 && wraps(last)) ++last;
-    QString text;
-    for (int y = first; y <= last; ++y) text += rowText(y);
-    const int at = (row - first) * m_cols + column;
+    const Line line = lineAt(row);
+    const int at = unitAt(line, row * m_cols + column);
+    if (at < 0) return false;
     static const QStringList known = {
         R"([a-z][a-z0-9+.-]*://[^\s<>"'`]+)", R"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)",
-        R"((?:~|\.{1,2})?/?[\w.+@%-]+(?:/[\w.+@%-]+)+/?(?::\d+)*)", R"((?<=")[^"]+(?="))", R"((?<=')[^']+(?='))", R"((?<=`)[^`]+(?=`))"};
-    for (const QString &rule : config()->list("smart-select") + known) {
-        for (auto it = QRegularExpression(rule).globalMatch(text); it.hasNext();) {
+        R"((?:~|\.{1,2})?/?[\w.+@%-]+(?:/[\w.+@%-]+)+/?(?::\d+)*)", R"re("([^"]+)")re", R"((?<!\w)'([^']+)'(?!\w))", R"(`([^`]+)`)"};
+    const QStringList own = config()->list("smart-select");
+    for (qsizetype i = 0; i < own.size() + known.size(); ++i) {
+        const bool ours = i >= own.size();
+        const QString rule = ours ? known[i - own.size()] : own[i];
+        for (auto it = QRegularExpression(rule, ours ? QRegularExpression::UseUnicodePropertiesOption : QRegularExpression::NoPatternOption).globalMatch(line.text); it.hasNext();) {
             const auto m = it.next();
-            const int from = int(m.capturedStart()), to = from + int(rule == known[0] ? trimmedLink(m.captured()).size() : m.capturedLength()) - 1;
+            const int part = ours ? m.lastCapturedIndex() : 0; // what is quoted, without the quotes
+            const int from = int(m.capturedStart(part)), to = from + int(ours && rule == known[0] ? trimmedLink(m.captured()).size() : m.capturedLength(part)) - 1;
             if (to < from || at < from || at > to) continue;
             GhosttySelection s{};
             GhosttyPoint a{}, b{};
             a.tag = b.tag = GHOSTTY_POINT_TAG_VIEWPORT;
-            a.value.coordinate = {uint16_t(from % m_cols), uint32_t(first + from / m_cols)};
-            b.value.coordinate = {uint16_t(to % m_cols), uint32_t(first + to / m_cols)};
+            const int begin = line.cells[from].first, end = line.cells[to].second;
+            a.value.coordinate = {uint16_t(begin % m_cols), uint32_t(begin / m_cols)};
+            b.value.coordinate = {uint16_t(end % m_cols), uint32_t(end / m_cols)};
             if (ghostty_terminal_grid_ref(m_term, a, &s.start) != GHOSTTY_SUCCESS || ghostty_terminal_grid_ref(m_term, b, &s.end) != GHOSTTY_SUCCESS) return false;
             setSelection(&s);
             return true;
@@ -644,15 +638,64 @@ QByteArray TerminalView::plainLine(QByteArray l) const
     return line.section('\r', -1).toUtf8();
 }
 
+// Where a code or a character begins of which the end is still to come
+static qsizetype wholeUntil(const QByteArray &b)
+{
+    qsizetype end = b.size();
+    for (qsizetype esc = b.lastIndexOf('\x1b'), next = b.size(); esc >= 0; next = esc, esc = esc ? b.lastIndexOf('\x1b', esc - 1) : -1) {
+        const QByteArrayView code = QByteArrayView(b).sliced(esc + 1, next - esc - 1);
+        bool whole = !code.isEmpty();
+        if (whole && code[0] == '[') whole = std::any_of(code.begin() + 1, code.end(), [](char c) { return c >= '@' && c <= '~'; });
+        else if (whole && code[0] == ']') whole = code.contains('\x07');
+        else if (whole && QByteArrayView("PX^_").contains(code[0])) whole = false;
+        else if (whole) whole = std::any_of(code.begin(), code.end(), [](char c) { return c >= '0' && c <= '~'; });
+        if (whole) break;
+        end = esc;
+        if (!code.isEmpty()) break; // a lone one may be the end of what began before it
+    }
+    for (int back = 1; back <= 3 && back <= end; ++back) {
+        const uchar c = uchar(b[end - back]);
+        if ((c & 0xC0) == 0x80) continue;
+        if (c >= 0xC0 && back < (c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2)) end -= back;
+        break;
+    }
+    return end;
+}
+
+// Part of a line, or the rest of it
+void TerminalView::logLine(QByteArray b, bool whole)
+{
+    while (b.endsWith('\r')) b.chop(1);
+    if (m_logPart && b.contains('\r')) m_log.write("\n"); // what is there already stays
+    m_log.write(plainLine(b));
+    if (whole) m_log.write("\n");
+    m_logPart = !whole;
+}
+
+void TerminalView::logSize(int cols, int rows)
+{
+    if (!m_log.isOpen() || m_logFormat != "asciinema") return;
+    m_log.write(QJsonDocument(QJsonArray{double(m_logClock.elapsed()) / 1000, "r", QString("%1x%2").arg(cols).arg(rows)}).toJson(QJsonDocument::Compact) + '\n');
+}
+
 void TerminalView::writeLog(const char *data, size_t len)
 {
     if (m_logFormat == "asciinema") {
         const QString text = m_logText(QByteArrayView(data, qsizetype(len)));
         if (!text.isEmpty()) m_log.write(QJsonDocument(QJsonArray{double(m_logClock.elapsed()) / 1000, "o", text}).toJson(QJsonDocument::Compact) + '\n');
     } else if (m_logFormat == "plain") {
+        qsizetype from = m_logLine.size(), begin = 0;
         m_logLine.append(data, qsizetype(len));
-        for (qsizetype nl; (nl = m_logLine.indexOf('\n')) >= 0; m_logLine.remove(0, nl + 1)) m_log.write(plainLine(m_logLine.first(nl)) + '\n');
-        if (m_logLine.size() > (1 << 20)) m_logLine.clear();
+        for (qsizetype nl; (nl = m_logLine.indexOf('\n', from)) >= 0; from = begin = nl + 1) logLine(m_logLine.mid(begin, nl - begin), true);
+        m_logLine.remove(0, begin);
+        if (m_logLine.size() > (1 << 20)) { // it goes there in pieces
+            qsizetype end = wholeUntil(m_logLine);
+            while (end > 0 && m_logLine[end - 1] == '\r') --end; // the end of the line, or it is painted over
+            const qsizetype again = end > 0 ? m_logLine.lastIndexOf('\r', end - 1) : -1;
+            if (again >= 0 && !m_logPart) m_logLine.remove(0, again + 1);
+            else if (end > 0) { logLine(m_logLine.first(end), false); m_logLine.remove(0, end); }
+            else if (m_logLine.size() > (64 << 20)) m_logLine.clear(); // a picture, at best
+        }
     } else m_log.write(data, qint64(len));
     m_log.flush(); // a log is for when things go wrong
 }
@@ -661,7 +704,8 @@ void TerminalView::closeLog()
 {
     if (!m_log.isOpen()) return;
     // The last line may well have no end yet.
-    if (const QByteArray rest = m_logFormat == "plain" ? plainLine(std::exchange(m_logLine, {})) : QByteArray(); !rest.isEmpty()) m_log.write(rest + '\n');
+    if (m_logFormat == "plain" && (m_logPart || !plainLine(m_logLine).isEmpty())) logLine(m_logLine, true);
+    m_logLine.clear();
     m_log.close();
 }
 
@@ -849,6 +893,8 @@ static QString filled(QString s, const QRegularExpressionMatch &m)
 bool TerminalView::pull(const Trigger &t, const QRegularExpressionMatch &m, const QString &line)
 {
     auto later = [this](auto f) { QMetaObject::invokeMethod(this, f, Qt::QueuedConnection); };
+    // Whoever asked has to be there still.
+    auto answer = [this, later](auto f) { later([this, f, run = m_run] { if (run == m_run && !m_exited) f(); }); };
     if (t.kind == "stop") return false;
     if (t.kind == "capture") { later([this, line] { emit captured(line.left(500)); }); return true; }
     if (t.kind == "title") { const QString s = filled(t.text, m).left(200); later([this, s] { m_givenTitle = s; emit givenChanged(); }); return true; }
@@ -865,7 +911,7 @@ bool TerminalView::pull(const Trigger &t, const QRegularExpressionMatch &m, cons
         QStringList part{QString()};
         for (int i = 0; i < 10; ++i) part << m.captured(i).remove(odd);
         const QString s = t.text;
-        later([this, s, part] {
+        answer([this, s, part] {
             QString out;
             for (qsizetype i = 0; i < s.size(); ++i) {
                 if (s[i] == '\\' && i + 1 < s.size() && s[i + 1].isDigit()) out += QString(part.value(s[++i].digitValue() + 1)).replace('\\', "\\\\");
@@ -874,7 +920,7 @@ bool TerminalView::pull(const Trigger &t, const QRegularExpressionMatch &m, cons
             sendEscaped(out);
         });
     }
-    else if (t.kind == "password") { const QString s = t.text; later([this, s] { typePassword(s); }); }
+    else if (t.kind == "password") { const QString s = t.text; answer([this, s] { typePassword(s); }); }
     else if (t.kind == "run") { // the matches are arguments, so that no output can become a command
         QStringList args{"-c", t.text};
         for (int i = 0; i < 10; ++i) args << m.captured(i);

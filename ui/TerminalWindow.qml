@@ -117,8 +117,18 @@ Window {
         let last = -1
         for (let k = 0; k < tabs.count; ++k) if (k !== i && tabs.get(k).page.group === name) last = k
         if (name && last >= 0) moveTab(i, i < last ? last : last + 1)
+        else stepOut(p)
         ++groupStamp
         if (page && page.group && folded.includes(page.group)) fold(page.group, false) // the tab in front stays in sight
+    }
+    function groupAt(i) { return i >= 0 && i < tabs.count ? tabs.get(i).page.group : "" }
+    // From the middle of another group to behind it
+    function stepOut(p) {
+        const i = indexOf(p), g = groupAt(i - 1)
+        if (!g || g === p.group || g !== groupAt(i + 1)) return
+        let last = i
+        while (groupAt(last + 1) === g) ++last
+        moveTab(i, last)
     }
     function fold(name, on) {
         if (!on) { folded = folded.filter(g => g !== name); return }
@@ -152,7 +162,7 @@ Window {
         if (from.tmux) { say("tmux decides where its panes are"); return }
         if (!to && from.panes.length < 2) return
         if (!from.release(q)) return
-        if (!to) to = addPage(current + 1)
+        if (!to) to = addNear(current + 1)
         to.adopt(q, true)
         if (!from.panes.length) removePage(from)
         for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === to) selectTab(i)
@@ -172,7 +182,8 @@ Window {
         if (!p || !buried.includes(p)) { say("That tab has ended"); return } // the list it was chosen from may be older
         buried = buried.filter(b => b !== p)
         tabs.append({ page: p })
-        selectTab(tabs.count - 1)
+        seat(p)
+        selectTab(indexOf(p))
     }
     property var closed: []        // tabs that can be reopened, the latest last
     property var parted: []        // closed a moment ago, and still alive: { page, at, until }
@@ -348,17 +359,20 @@ Window {
         if (win.active && p === win.page && !Config.opts.notifyFocused) return
         App.notify(title, body)
     }
+    // A new tab: behind the pinned ones, and between two of a group it belongs to them
+    function addNear(at) {
+        at = Math.max(at, pins())
+        const p = addPage(at), g = groupAt(at - 1)
+        if (g && g === groupAt(at + 1)) { p.group = g; ++groupStamp }
+        return p
+    }
     function newTab(dir, cmd, profile) {
         const from = dir || (term && Config.opts.tabInheritDirectory ? term.currentDirectory() : "")
-        const at = Config.opts.tabNewPosition === "current" && tabs.count ? Math.max(current + 1, pins()) : tabs.count
+        const at = Config.opts.tabNewPosition === "current" && tabs.count ? current + 1 : tabs.count
         const size = term && Config.opts.inheritFontSize ? term.zoomedTo : 0 // what a profile says is no zoom
         const same = profile ?? (term ? term.profile : undefined)
-        const p = addPage(at)
-        if (at > 0 && at < tabs.count - 1) { // between two of a group it belongs to them
-            const g = tabs.get(at - 1).page.group
-            if (g && g === tabs.get(at + 1).page.group) { p.group = g; ++groupStamp }
-        }
-        selectTab(at)
+        const p = addNear(at)
+        selectTab(indexOf(p))
         p.open(from, cmd, same)
         if (size) p.current.term.fontSize = size
         p.focusPane(p.current)
@@ -423,7 +437,15 @@ Window {
         else go()
     }
     function pins() { let n = 0; for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.pinned) ++n; return n }
-    function seat(p) { if (p.pinned) { p.pinned = false; setPinned(indexOf(p), true) } } // one that came from elsewhere
+    // One that came from elsewhere: among the pinned ones, or behind them and with its group
+    function seat(p) {
+        if (p.pinned) { p.pinned = false; setPinned(indexOf(p), true); return }
+        const g = p.group
+        if (indexOf(p) < pins()) moveTab(indexOf(p), 0)
+        const i = indexOf(p)
+        if (g && (groupAt(i - 1) === g || groupAt(i + 1) === g)) p.group = g
+        else setGroup(i, g)
+    }
     function setPinned(i, on) {
         const p = tabs.get(i).page
         if (p.pinned === on) return

@@ -513,6 +513,108 @@ def longPaths(w):
     b.shows("kept-yes", one)
 
 
+def keeperGone(w):
+    """Who keeps the programs may be gone, too. Then somebody else does it."""
+    a = w.start()
+    one = a.first()
+    a.send("export KEPT=yes\r", one)
+    a.saved()
+    def keeper():
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    words = f.read().split(b"\0")
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    if words[1:2] == [b"keep"] and w.dir.encode() in f.read():
+                        return int(pid)
+            except OSError:
+                pass
+    old = w.wait(keeper, "a keeper")
+    os.kill(old, signal.SIGKILL)
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    b.send("echo kept-$KEPT\r", one)
+    b.shows("kept-yes", one)
+    # And should axeTerm crash after that
+    os.kill(w.wait(keeper, "the next keeper"), signal.SIGKILL)
+    w.wait(lambda: not keeper(), "its end")
+    os.kill(w.wait(keeper, "a new one"), signal.SIGKILL)
+    w.wait(lambda: not keeper(), "its end, too")
+    w.wait(keeper, "another one")
+    time.sleep(0.3)
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                if w.dir.encode() in f.read() and os.readlink(f"/proc/{pid}/exe").startswith(os.path.realpath(BUILD) + "/axeterm"):
+                    os.kill(int(pid), signal.SIGKILL)
+        except OSError:
+            pass
+    w.wait(lambda: not w.answers(b.path), "its end")
+    c = w.start()
+    c.send("echo still-$KEPT\r", one)
+    c.shows("still-yes", one)
+
+
+def fewerLines(w):
+    """The limit counts for what was saved before it was changed, too."""
+    a = w.start()
+    one = a.first()
+    a.send("seq 101 180\r", one)
+    a.shows("180", one)
+    a.saved()
+    a.act("set:restore-lines=4")
+    a.act("quit")
+    a.ends()
+    b = w.start()
+    b.shows("180", one)
+    assert "178" in b.text(one) and "176" not in b.text(one) and "101" not in b.text(one), b.text(one)
+    # Changed while nothing runs
+    b.act("set:restore-lines=1000")
+    b.send("seq 201 280\r", one)
+    b.shows("280", one)
+    b.saved()
+    b.act("quit")
+    b.ends()
+    with open(w.home + "/config") as f:
+        text = f.read()
+    assert "restore-lines = 1000" in text, text
+    with open(w.home + "/config", "w") as f:
+        f.write(text.replace("restore-lines = 1000", "restore-lines = 6"))
+    c = w.start()
+    c.shows("280", one)
+    assert "277" in c.text(one) and "274" not in c.text(one) and "201" not in c.text(one), c.text(one)
+
+
+def programTwice(w):
+    """What a window was opened for is offered again, also when axeTerm was restarted in between."""
+    a = w.start("-e", "sh", "-c", "sleep 300; echo 'a  b'")
+    one = w.wait(a.panes, "a pane")[0]["pane"]
+    a.act("new_local_tab")
+    w.wait(lambda: len(a.panes()) == 2, "two tabs")
+    a.saved()
+    for _ in range(2):
+        a.act("restart_axeterm")
+        time.sleep(0.5)
+        w.wait(lambda: w.answers(w.run_ + "/axeterm.sock"), "the next one", 15)
+        a = Term(w, None, w.run_ + "/axeterm.sock")
+        w.wait(lambda: len(a.panes()) == 2, "both of them")
+        a.saved()
+    a.act("quit")
+    w.wait(lambda: not w.answers(a.path), "its end")
+    w.start()
+    def other():
+        for s in w.sockets():
+            t = Term(w, None, s)
+            if one in [p["pane"] for p in t.panes()]:
+                return t
+    b = w.wait(other, "its window")
+    b.shows("box$ sh -c 'sleep 300; echo '\\''a  b'\\''" + "'", one)
+    time.sleep(1)
+    assert b.text(one).count("sleep 300") == 1, b.text(one)
+
+
 def folded(w):
     """What is folded stays so, after a goodbye and after a crash, and opens again."""
     a = w.start()
@@ -864,7 +966,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

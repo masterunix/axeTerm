@@ -421,6 +421,7 @@ void TerminalView::updateGrid()
         m_padY = qMax(0, int((height() * m_dpr - rows * m_font->cellHeight()) / 2));
     }
     const bool changed = cols != m_cols || rows != m_rows || !m_pty;
+    if (cols != m_cols || rows != m_rows) logSize(cols, rows);
     m_cols = cols;
     m_rows = rows;
     ghostty_terminal_resize(m_term, uint16_t(cols), uint16_t(rows), uint32_t(m_font->cellWidth()), uint32_t(m_font->cellHeight()));
@@ -543,12 +544,12 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     }
     QList<std::pair<Span, QColor>> marked;
     if (!m_look.highlights.isEmpty()) {
-        const QString text = rowText(y);
+        const Line line = lineText(y, y);
         for (const Trigger &t : std::as_const(m_look.highlights))
-            for (auto it = t.pattern.globalMatch(text); it.hasNext();) {
+            for (auto it = t.pattern.globalMatch(line.text); it.hasNext();) {
                 const auto m = it.next();
                 if (t.kind == "highlight-line") { marked.append({{y, 0, m_cols - 1, false}, t.color}); break; }
-                if (m.capturedLength() > 0) marked.append({{y, int(m.capturedStart()), int(m.capturedEnd()) - 1, false}, t.color});
+                if (m.capturedLength() > 0) for (const Span &s : spansOf(line, int(m.capturedStart()), int(m.capturedEnd()) - 1)) marked.append({s, t.color});
             }
     }
     int lastText = -1;
