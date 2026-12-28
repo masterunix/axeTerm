@@ -744,6 +744,56 @@ private slots:
             QVERIFY2(t->screenText().contains("visible"), begun + 1);
         }
     }
+    void timesOfAPageThatBeganAgain()
+    {
+        // A program may go back up. As here so after a restart: nothing is older than what is above it.
+        auto *t = open("sh -c \"printf 'a\\nb\\nc\\n'; sleep 1.1; printf 'd\\ne\\n'; sleep 1.1; printf '\\033[Hf\\n'; sleep 1.1; printf 'k\\n'; sleep 60\"");
+        QTRY_VERIFY(t->screenText().contains("k"));
+        bool alternate = false;
+        const QByteArray all = t->contents(&alternate);
+        const QJsonArray times = QJsonDocument::fromJson(all.left(all.indexOf('\n'))).object().value("times").toArray();
+        QVERIFY(!times.isEmpty());
+        for (qsizetype i = 1; i < times.size(); ++i) QVERIFY2(times[i][1].toDouble() >= times[i - 1][1].toDouble(), QJsonDocument(times).toJson(QJsonDocument::Compact).constData());
+    }
+    void marksGoWithTheirRows()
+    {
+        // Development servers, among others, begin a new page where the old one is. Prompts that were there are gone, and what
+        // is printed in their rows is not the output of theirs.
+        auto *t = record("");
+        const auto run = [&](const QByteArray &command, const QByteArray &output, const QByteArray &code = "0") {
+            t->printForTest("\x1b]133;A\x07$ \x1b]133;B\x07" + command + "\r\n\x1b]133;C\x07" + output + "\x1b]133;D;" + code + "\x07");
+        };
+        const auto marked = [&] {
+            bool alternate = false;
+            QStringList l;
+            const QByteArray all = t->contents(&alternate);
+            for (const QJsonValue &m : QJsonDocument::fromJson(all.left(all.indexOf('\n'))).object().value("marks").toArray()) l << QString("%1 %2").arg(m["l"].toInt()).arg(m["command"].toString());
+            return l;
+        };
+        t->printForTest("\x1b[2J\x1b[H");
+        run("one", "1\r\n2\r\n3\r\n");
+        run("two", "4\r\n5\r\n6\r\n");
+        QCOMPARE(marked(), (QStringList{"0 one", "4 two"}));
+        QCOMPARE(t->fold("output"), 3); // a line stands for these now, with a mark of its own
+        run("serve", "begin\r\n\x1b[2J\x1b[Ha\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nh\r\ni\r\nj\r\n", "7");
+        t->printForTest("\x1b]133;A\x07$ ");
+        QCOMPARE(marked(), (QStringList{"10 "}));
+        QCOMPARE(t->runs(false), QVariantList());
+        // What ran last is known all the same
+        QCOMPARE(t->lastRun()["command"].toString(), QString("serve"));
+        QCOMPARE(t->lastRun()["exit_code"].toInt(), 7);
+        // Rows that only move keep theirs
+        t->printForTest("\r\n");
+        run("three", "x\r\ny\r\n");
+        for (int i = 0; i < 40; ++i) run("many" + QByteArray::number(i), "z\r\n");
+        QVERIFY(marked().contains("12 three") || marked().contains("11 three"));
+        QCOMPARE(t->runs(false).size(), 41);
+        QCOMPARE(t->runs(false).at(0).toMap()["output"].toString().trimmed(), QString("x\ny"));
+        // As does an empty line that a prompt begins with
+        t->printForTest("\x1b]133;A\x07\r\n$ \x1b]133;B\x07last\r\n\x1b]133;C\x07" "9\r\n\x1b]133;D;0\x07\x1b]133;A\x07\r\n$ ");
+        QCOMPARE(t->runs(false).size(), 42);
+        QCOMPARE(t->runs(false).last().toMap()["command"].toString(), QString("last"));
+    }
     void joinedCharactersTakeOnePlace()
     {
         auto *t = show("");

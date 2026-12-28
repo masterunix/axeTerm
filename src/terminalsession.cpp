@@ -653,6 +653,30 @@ TerminalView::Mark *TerminalView::lastPrompt()
     return nullptr;
 }
 
+// A program may clear the screen and print something else where prompts were. Those have no place any more; what the last
+// one ran is still known.
+void TerminalView::dropPlaces()
+{
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    if (screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY) return;
+    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
+        if (!it->ref || (it->manual && it->fold.isEmpty())) continue; // one's own marks stay
+        GhosttyPointCoordinate at{};
+        if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_ACTIVE, &at) != GHOSTTY_SUCCESS) break; // above the screen, where nothing is cleared
+        GhosttyGridRef r{};
+        GhosttyRow row = 0;
+        GhosttyCell cell = 0;
+        uint32_t first = 0;
+        GhosttyRowSemanticPrompt kind = GHOSTTY_ROW_SEMANTIC_NONE;
+        if (ghostty_tracked_grid_ref_snapshot(it->ref, &r) != GHOSTTY_SUCCESS) continue;
+        if (it->manual) { if (ghostty_grid_ref_cell(&r, &cell) == GHOSTTY_SUCCESS) ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &first); }
+        else if (ghostty_grid_ref_row(&r, &row) == GHOSTTY_SUCCESS) ghostty_row_get(row, GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &kind);
+        if (it->manual ? first == 0x25b8 : kind != GHOSTTY_ROW_SEMANTIC_NONE) continue; // see hide() for the first
+        ghostty_tracked_grid_ref_free(std::exchange(it->ref, nullptr));
+    }
+}
+
 void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
 {
     const QByteArray command = m_promptCommands.isEmpty() ? QByteArray() : m_promptCommands.takeFirst();
@@ -679,6 +703,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         }
         Mark m{};
         if (ghostty_terminal_grid_ref_track(m_term, pt, &m.ref) == GHOSTTY_SUCCESS) m_marks.push_back(m);
+        dropPlaces();
         while (m_marks.size() > 2000) {
             ghostty_tracked_grid_ref_free(m_marks.front().ref);
             m_marks.pop_front();

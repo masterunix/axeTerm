@@ -327,7 +327,7 @@ private:
     struct Row { QList<Vertex> back, front; bool blinks = false; };
     struct Placement { quint32 image; int layer, z; QRectF target, source; };
     struct Image { quint64 generation = 0; QImage pixels; };
-    struct Mark { GhosttyTrackedGridRef ref; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; QByteArray fold; }; // fold: the lines this one stands for
+    struct Mark { GhosttyTrackedGridRef ref = nullptr; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; QByteArray fold; }; // fold: the lines this one stands for
     struct Frame { qint64 at; QSize grid; QByteArray packed; };
     struct Span { int row, x0, x1; bool current; bool operator==(const Span &) const = default; };
     static QString trimmedLink(QString link); // without what belongs to the sentence around it
@@ -351,6 +351,7 @@ private:
     bool readPty();
     void feed(const char *data, size_t len);
     void vt(const char *data, size_t len);
+    void dropPlaces();
     QByteArray halfway() const; // what there is of a code, or of a character, whose end has not come yet
     QByteArray setAside();      // the same, to be written again after codes of ours
     void insert(const QByteArray &codes); // ours, between two of the program's

@@ -237,6 +237,8 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     QMap<uint32_t, qint64> stamps;
     if (!lineOf) for (const Stamp &t : m_times)
         if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(t.ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) stamps[c.y] = t.at;
+    qint64 above = 0; // programs may go back up: what is below is not older than that
+    for (auto t = stamps.begin(); t != stamps.end();) if (t.value() < above) t = stamps.erase(t); else above = (t++).value();
     const auto pictures = lineOf ? QList<std::pair<uint32_t, QJsonObject>>() : places();
     auto picture = pictures.cbegin();
     QJsonArray list, times, shown;
