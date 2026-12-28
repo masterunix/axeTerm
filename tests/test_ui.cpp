@@ -3982,6 +3982,9 @@ for line in sys.stdin:
         act("paste_file"); // Qt's own dialog, in a window that nobody sees
         QTest::qWait(300);
         for (QWindow *w : QGuiApplication::topLevelWindows()) if (w != m_win && w->isVisible()) w->close();
+        rlimit dumps{};
+        QCOMPARE(getrlimit(RLIMIT_CORE, &dumps), 0);
+        QVERIFY(dumps.rlim_cur <= 1); // nor does anybody tell of a test that crashes
     }
     void renameTab()
     {

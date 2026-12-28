@@ -405,6 +405,24 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
     resize(m_cols, m_rows);
 }
 
+void TerminalView::park(bool on)
+{
+    if (on == bool(m_parked) || (on && !m_pty)) return;
+    if (on) {
+        m_parked = std::move(m_pty);
+        m_readable->setEnabled(false);
+        m_writable->setEnabled(false);
+        m_metaTimer.stop(); // it would find nothing running
+        return;
+    }
+    m_pty = std::move(m_parked);
+    m_readable->setEnabled(true);
+    m_writable->setEnabled(!m_out.isEmpty());
+    m_metaTimer.start();
+    m_pty->resize(m_cols, m_rows, m_cols * m_font->cellWidth(), m_rows * m_font->cellHeight());
+    if (const auto code = std::exchange(m_endedMeanwhile, std::nullopt)) childExited(*code);
+}
+
 void TerminalView::holdAgain()
 {
     if (auto *s = Session::instance(); s && m_pty && !m_exited) s->hold(m_id, m_pty->fd(), m_pty->pid());

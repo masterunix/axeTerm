@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <sys/resource.h>
 
 namespace Alone {
 inline QString folder() { static const QString d = QDir::tempPath() + "/axeterm-alone-" + QString::number(QCoreApplication::applicationPid()); return d; }
@@ -16,6 +17,8 @@ inline QByteArray calls() { QFile f(folder() + "/calls"); return f.open(QIODevic
 struct Guard {
     Guard()
     {
+        // Some desktops tell of every program that crashes. A limit of one byte is Linux's way to let it end in silence.
+        if (rlimit dumps{}; getrlimit(RLIMIT_CORE, &dumps) == 0) { dumps.rlim_cur = qMin<rlim_t>(1, dumps.rlim_max); setrlimit(RLIMIT_CORE, &dumps); }
         qputenv("QT_QPA_PLATFORM", "offscreen"); // also for who starts a test by hand and does not think of it
         if (!qEnvironmentVariableIsSet("QSG_RHI_BACKEND")) qputenv("QSG_RHI_BACKEND", "null");
         qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"); // portals: file dialogs, open, inhibit

@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QJsonObject>
 #include <deque>
+#include <optional>
 #include <functional>
 #include <ghostty/vt.h>
 
@@ -109,6 +110,7 @@ public:
     qint64 quietFor() const { return m_printedAt.isValid() ? m_printedAt.elapsed() : INT_MAX; }
     void setSaved() { m_unsaved = false; m_savedAt.start(); }
     void touchSaved() { m_unsaved = true; }
+    void park(bool on); // only the picture stays: nothing is read, written or told about its size
     void holdAgain();
     bool alive() const { return m_pty && !m_exited; }
     static QByteArray lastLines(const QByteArray &contents, int most);
@@ -448,7 +450,8 @@ private:
     GhosttySelectionGestureEvent m_gestureEv[4] = {};
     GhosttySearch m_search = nullptr;
 
-    std::unique_ptr<Pty> m_pty;
+    std::unique_ptr<Pty> m_pty, m_parked; // parked: another axeTerm has it now, or will have in a moment
+    std::optional<int> m_endedMeanwhile;
     QSocketNotifier *m_readable = nullptr, *m_writable = nullptr;
     QByteArray m_later;              // typed once the shell is ready
     bool m_replaying = false;        // what is written now is old: prompts in it are no news

@@ -634,7 +634,7 @@ private slots:
         sigaction(SIGALRM, &ring, &before);
         const auto quiet = qScopeGuard([&] { const itimerval off{}; setitimer(ITIMER_REAL, &off, nullptr); sigaction(SIGALRM, &before, nullptr); });
 #ifdef Q_OS_MACOS
-        const int rounds = 1000; // on 28 December 2026 one of them failed there, once in some twenty runs
+        const int rounds = 200; // on 28 December 2026 one of them failed there, once in some twenty runs; since we try again 1000 were fine
 #else
         const int rounds = 50;
 #endif

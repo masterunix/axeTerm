@@ -741,6 +741,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
 
 void TerminalView::childExited(int code)
 {
+    if (m_parked) { m_endedMeanwhile = code; return; } // the next one hears of it, too
     if (m_exited) return;
     if (auto *s = Session::instance()) s->letGo(m_id);
     // Its last words, all of them: readPty() stops early to leave room for drawing. Something it

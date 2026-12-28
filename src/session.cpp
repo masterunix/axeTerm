@@ -151,6 +151,7 @@ Session::Session(App *app) : QObject(app), m_app(app)
     m_tick.setInterval(500);
     connect(&m_tick, &QTimer::timeout, this, &Session::tick);
     connect(Config::instance(), &Config::changed, this, [this] {
+        if (m_released) return;
         const bool wanted = Config::instance()->value("restore-session").toBool();
         if (on() && !wanted) end(true);
         else if (!on() && wanted && m_begun) { // from here on, with everything that is open
@@ -402,6 +403,32 @@ bool Session::leave()
     m_handsOver = true;
     flush(true);
     m_handsOver = false;
+    return true;
+}
+
+void Session::release()
+{
+    m_tick.stop();
+    m_writer.waitForDone();
+    m_released = true;
+    keeperGone(); // it waits for the next one now
+    close(m_lock);
+    m_lock = -1;
+}
+
+bool Session::resume()
+{
+    const int lock = lockFile(file("lock"), false);
+    if (lock < 0) return false;
+    m_lock = lock;
+    m_released = false;
+    // The keeper has let go of us. Another one takes its place, and we have our terminals still.
+    fetch(m_keepPath);
+    for (const Alive &a : std::as_const(m_alive)) close(a.fd);
+    m_alive.clear();
+    holdAll();
+    for (TerminalView *t : std::as_const(TerminalView::panes())) t->touchSaved();
+    touch();
     return true;
 }
 
@@ -852,7 +879,7 @@ void Session::letGo(const QString &pane)
 static QByteArray hyprland(const QByteArray &request)
 {
     const QString instance = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
-    if (instance.isEmpty() || !QGuiApplication::platformName().startsWith("wayland")) return {};
+    if (instance.isEmpty()) return {};
     QLocalSocket s;
     s.connectToServer(qEnvironmentVariable("XDG_RUNTIME_DIR") + "/hypr/" + instance + "/.socket.sock");
     if (!s.waitForConnected(200)) return {};
@@ -863,11 +890,13 @@ static QByteArray hyprland(const QByteArray &request)
     return all + s.readAll();
 }
 
+static QJsonArray clients() { return QJsonDocument::fromJson(hyprland("j/clients")).array(); }
+
 // Our windows there, in the order they appeared
-static QList<QJsonObject> clients()
+static QList<QJsonObject> ours(const QJsonArray &all)
 {
     QList<QJsonObject> l;
-    for (const QJsonValue &v : QJsonDocument::fromJson(hyprland("j/clients")).array())
+    for (const QJsonValue &v : all)
         if (v.toObject().value("pid").toInteger() == QCoreApplication::applicationPid()) l << v.toObject();
     auto order = [](const QJsonObject &o) { return o.value("stableId").toString().toULongLong(nullptr, 16); };
     std::sort(l.begin(), l.end(), [&](const QJsonObject &a, const QJsonObject &b) { return order(a) < order(b); });
@@ -877,44 +906,85 @@ static QList<QJsonObject> clients()
 QHash<QQuickWindow *, QJsonObject> Session::places() const
 {
     QHash<QQuickWindow *, QJsonObject> p;
-    const QList<QJsonObject> l = clients();
+    const QJsonArray all = clients();
+    const QList<QJsonObject> l = ours(all);
     QList<QQuickWindow *> shown;
     for (const QVariant &v : m_app->windows()) if (auto *w = v.value<QQuickWindow *>(); w && w->isVisible()) shown << w;
     if (l.size() != shown.size()) return m_places; // some are on their way
-    for (qsizetype i = 0; i < l.size(); ++i)
-        p[shown[i]] = {{"workspace", l[i].value("workspace").toObject().value("name")}, {"floating", l[i].value("floating")}, {"at", l[i].value("at")}, {"size", l[i].value("size")}};
+    QJsonValue front; // whichever has the keyboard, ours or not
+    for (const QJsonValue &v : all) if (v["focusHistoryID"].toInt(-1) == 0) front = v["address"];
+    for (qsizetype i = 0; i < l.size(); ++i) {
+        QJsonObject &o = p[shown[i]] = {{"workspace", l[i].value("workspace").toObject().value("name")}, {"front", front}};
+        for (const char *k : {"floating", "at", "size", "address", "fullscreen", "pinned"}) o[k] = l[i].value(k);
+    }
     return p;
 }
 
 // One window opens where you are. Several go back to where they were, and you to the one used last.
-// exactly: they were never really gone, so they go back and nothing else happens.
-void Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly)
+// exactly: they were never really gone, so they go back and nothing else happens. The windows of the axeTerm before are
+// still there then: each of ours trades places with one of them, so that all others stay where they are, too.
+bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly, const std::function<void()> &done)
 {
-    if (windows.isEmpty() || (windows.size() < 2 && !exactly) || hyprland("version").isEmpty()) return;
+    if (windows.isEmpty() || (windows.size() < 2 && !exactly) || hyprland("version").isEmpty()) return false;
     auto *t = new QTimer(this);
-    auto tries = std::make_shared<int>(0);
+    QElapsedTimer age;
+    age.start();
     const QList<QPointer<QQuickWindow>> guarded(windows.cbegin(), windows.cend());
-    connect(t, &QTimer::timeout, this, [t, tries, guarded, states, exactly] {
-        const QList<QJsonObject> l = clients();
-        if (l.size() < guarded.size()) { if (++*tries > 50) t->deleteLater(); return; }
+    connect(t, &QTimer::timeout, this, [t, age, guarded, states, exactly, done] {
+        const QJsonArray all = clients();
+        const QList<QJsonObject> l = ours(all);
+        if (l.size() < guarded.size()) { if (age.elapsed() > 5000) { t->deleteLater(); if (done) done(); } return; }
+        t->stop();
         t->deleteLater();
         const bool lua = hyprland("dispatch hl.dsp.no_op()").startsWith("ok"); // newer ones take Lua
+        const auto send = [&](const QString &old, const QString &now) { if (!(lua ? now : old).isEmpty()) hyprland("dispatch " + (lua ? now : old).toUtf8()); };
+        static const QRegularExpression number("^\\d+$"), odd("[\"\\\\\\n;]"), hex("^0x[0-9a-f]+$");
+        QHash<QString, QString> instead; // of each old window: the new one
+        const auto known = [&](const QString &address) { for (const QJsonValue &v : all) if (v["address"] == address) return v.toObject(); return QJsonObject(); };
+        const auto window = [](const QString &address) { return QString("window = \"address:%1\"").arg(address); };
         for (qsizetype i = 0; i < guarded.size(); ++i) {
             const QVariantMap place = states[i].toMap()["place"].toMap();
-            const QString name = place["workspace"].toString(), address = l[i].value("address").toString();
-            if (name.isEmpty() || address.isEmpty()) continue;
-            static const QRegularExpression number("^\\d+$"), odd("[\"\\\\\\n;]");
-            if (name.contains(odd)) continue;
-            const QString where = number.match(name).hasMatch() || name.startsWith("special") ? name : "name:" + name;
-            const bool last = i == guarded.size() - 1 && !exactly;
-            auto send = [&](const QString &old, const QString &now) { hyprland("dispatch " + (lua ? now : old).toUtf8()); };
-            if (l[i].value("workspace").toObject().value("name").toString() != name)
-                send(QString("movetoworkspacesilent %1,address:%2").arg(where, address),
-                     QString("hl.dsp.window.move({ workspace = \"%1\", window = \"address:%2\", follow = false })").arg(where, address));
-            if (last) send("focuswindow address:" + address, QString("hl.dsp.focus({ window = \"address:%1\" })").arg(address));
+            const QString name = place["workspace"].toString(), address = l[i].value("address").toString(), before = place["address"].toString();
+            if (name.isEmpty() || !hex.match(address).hasMatch() || name.contains(odd)) continue;
+            const auto pair = [&](const char *key) { const QVariantList v = place[key].toList(); return QPoint(qBound(-100000, v.value(0).toInt(), 100000), qBound(-100000, v.value(1).toInt(), 100000)); };
+            const QPoint at = pair("at"), size = pair("size");
+            const bool floats = place["floating"].toBool();
+            const int full = place["fullscreen"].toInt();
+            const auto fill = [&](const QString &which, int how, const char *action) {
+                if (how == 1 || how == 2) send({}, QString("hl.dsp.window.fullscreen({ mode = \"%1\", action = \"%2\", %3 })").arg(how == 1 ? "maximized" : "fullscreen", action, window(which)));
+            };
+            const QJsonObject there = lua && exactly && hex.match(before).hasMatch() ? known(before) : QJsonObject();
+            if (!there.isEmpty() && there.value("pid") != l[i].value("pid")) {
+                fill(before, there.value("fullscreen").toInt(), "unset");
+                fill(address, l[i].value("fullscreen").toInt(), "unset");
+                send({}, QString("hl.dsp.window.swap({ %1, target = \"address:%2\" })").arg(window(address), before));
+                instead[before] = address;
+            } else {
+                const QString where = number.match(name).hasMatch() || name.startsWith("special") ? name : "name:" + name;
+                if (l[i].value("workspace").toObject().value("name").toString() != name)
+                    send(QString("movetoworkspacesilent %1,address:%2").arg(where, address), QString("hl.dsp.window.move({ workspace = \"%1\", %2, follow = false })").arg(where, window(address)));
+                if (floats != l[i].value("floating").toBool())
+                    send(QString("%1 address:%2").arg(floats ? "setfloating" : "settiled", address), QString("hl.dsp.window.float({ action = \"%1\", %2 })").arg(floats ? "enable" : "disable", window(address)));
+            }
+            if (floats) {
+                if (size.x() > 50 && size.y() > 50)
+                    send(QString("resizewindowpixel exact %1 %2,address:%3").arg(size.x()).arg(size.y()).arg(address), QString("hl.dsp.window.resize({ x = %1, y = %2, %3 })").arg(size.x()).arg(size.y()).arg(window(address)));
+                bool visible = false; // that screen may be gone
+                for (const QJsonValue &m : QJsonDocument::fromJson(hyprland("j/monitors")).array())
+                    visible |= QRect(m["x"].toInt(), m["y"].toInt(), m["width"].toInt(), m["height"].toInt()).contains(at);
+                if (visible)
+                    send(QString("movewindowpixel exact %1 %2,address:%3").arg(at.x()).arg(at.y()).arg(address), QString("hl.dsp.window.move({ x = %1, y = %2, %3 })").arg(at.x()).arg(at.y()).arg(window(address)));
+                if (place["pinned"].toBool()) send("pin address:" + address, QString("hl.dsp.window.pin({ %1 })").arg(window(address)));
+            }
+            fill(address, full, "set");
+            if (i == guarded.size() - 1 && !exactly) send("focuswindow address:" + address, QString("hl.dsp.focus({ %1 })").arg(window(address)));
         }
+        if (const QString front = exactly && !states.isEmpty() ? states.last().toMap()["place"].toMap()["front"].toString() : QString(); hex.match(front).hasMatch())
+            if (const QString now = instead.value(front, front); !known(now).isEmpty()) send("focuswindow address:" + now, QString("hl.dsp.focus({ %1 })").arg(window(now)));
+        if (done) done();
     });
-    t->start(100);
+    t->start(exactly ? 15 : 100);
+    return true;
 }
 
 // ---- chats -------------------------------------------------------------------------

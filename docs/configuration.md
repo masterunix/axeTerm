@@ -353,11 +353,13 @@ use the mouse, Ctrl+wheel zooms.
 ## Windows come back
 
 Close axeTerm, let it crash, or restart the computer: the next start opens your windows as they were, with tabs, groups, splits, folders,
-sizes, the text in every pane and the marks beside the prompts. On Hyprland, several windows return to their workspaces. Pictures in the
-text come back too, the latest 64 MB of them in each pane.
+sizes, the text in every pane and the marks beside the prompts. On Hyprland, several windows return to their workspaces, floating, pinned,
+maximized or full screen as they were. Pictures in the text come back too, the latest 64 MB of them in each pane.
 
 - **After a crash, or when axeTerm is killed,** the programs in the panes have kept running, and the new windows show them. The action
   `restart_axeterm` does the same on purpose, for example to change to a newer version, and `axeterm --restart` does it for all windows.
+  The old windows stay until the new ones are there; on Hyprland each takes the exact place of its old one. Should the new version not
+  start, the old one goes on.
 - **After an ordinary goodbye** shells start again in their folders. Chats with Claude Code and Codex go on where they were, and so do ssh
   logins. Any other command that was running stands at the prompt again; Enter runs it.
 - Windows closed within ten seconds of the last one belong together and all come back. One you closed earlier does not; `reopen_window`

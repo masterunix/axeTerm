@@ -74,6 +74,7 @@ static qint64 answering(const QLocalSocket &s)
 
 int main(int argc, char *argv[])
 {
+    App::heed();
     QCoreApplication::setApplicationName("axeTerm");
     QCoreApplication::setApplicationVersion(AXETERM_VERSION);
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);

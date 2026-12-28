@@ -74,8 +74,11 @@ public:
     void saveText(TerminalView *t, bool last = true); // last: there may be no other chance
     void flush(bool texts);                 // now
     bool leave();                           // everything is safe for the next one, which may start
+    void release();                         // the next one may have it
+    bool resume();                          // nobody came. False if somebody did
     bool handsOver() const { return m_handsOver; } // to one that goes on at once: nothing is read or written until then
-    void arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly);
+    // False if the desktop does not let us; otherwise `done` is called when they are where they belong.
+    bool arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly, const std::function<void()> &done = {});
 
     // For the panes
     struct Past { QByteArray text, alternate, pictures; };
@@ -103,7 +106,7 @@ private:
     QStringList addresses(const QJsonArray &all) const;
     void end(bool forget);
     void dropTexts();
-    bool m_begun = false, m_again = false, m_handsOver = false;
+    bool m_begun = false, m_again = false, m_handsOver = false, m_released = false;
     QString file(const QString &name) const { return m_dir + '/' + name; }
 
     static Session *s_self;

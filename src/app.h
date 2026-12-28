@@ -56,7 +56,8 @@ public:
     void listen();
     void toggleDropDown();
     void restoreOrOpen(const QString &dir, const QString &command, const QJsonObject &start = {}, bool special = false);
-    bool takeOver(const QString &id);        // the windows of an axeTerm that has ended
+    bool takeOver(const QString &id);        // the windows of an axeTerm that has ended, or only waits for ours
+    static void heed();                      // is there one that waits?
     void rememberDropDown();
     QStringList sockets() const;             // every one we answer on
     void remember();                         // from now on, without bringing anything back
@@ -167,6 +168,13 @@ private:
     class Session *m_session = nullptr;
     QJsonObject m_dropState;                 // of a drop-down window nobody has asked for yet
     QList<QLocalServer *> m_moreServers;
+    // A restart: our windows stay until those of the next one are there, or until it is clear that they will not come
+    void retire(int word, qint64 next);
+    void goOn();
+    static void tell(char what);             // the one that waits. t: we have its terminals, s: and our windows show
+    bool m_retired = false, m_taken = false;
+    QStringList m_were;                      // where we answered until then
+    bool m_arranged = false;                 // the desktop is putting our windows where they belong
     void serve(QLocalServer *server);
     bool m_remapping = false;
     QPointer<QQuickWindow> m_dropDown;

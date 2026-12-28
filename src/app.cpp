@@ -31,7 +31,10 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
+#include <cerrno>
+#include <csignal>
 #include <cstdlib>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef AXETERM_LAYER_SHELL
@@ -182,6 +185,12 @@ void App::remote(const QString &line)
 
 bool App::eventFilter(QObject *o, QEvent *e)
 {
+    if (m_retired) switch (e->type()) { // nothing that is done here now would last
+    case QEvent::Close: e->ignore(); return true;
+    case QEvent::KeyPress: case QEvent::KeyRelease: case QEvent::ShortcutOverride: case QEvent::Shortcut: case QEvent::InputMethod: case QEvent::MouseButtonPress: case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick: case QEvent::Wheel: case QEvent::TouchBegin: case QEvent::TouchUpdate: case QEvent::TouchEnd: case QEvent::DragEnter: case QEvent::Drop: case QEvent::ContextMenu: return true;
+    default: break;
+    }
     if (e->type() != QEvent::KeyPress && (e->type() != QEvent::KeyRelease || m_remapping)) return false;
     auto *w = qobject_cast<QQuickWindow *>(o);
     if (!w) return false;
@@ -382,6 +391,7 @@ bool App::reopenWindow()
 // The new process takes over the terminals, so this works for getting a newer version, too.
 bool App::restartApp()
 {
+    if (m_retired) return true;
     QString program = QCoreApplication::applicationFilePath();
     if (program.endsWith(" (deleted)")) program.chop(10);
     if (!QFileInfo(program).isExecutable() || !m_session->leave()) return false;
@@ -390,9 +400,87 @@ bool App::restartApp()
     for (Config *c : Config::instance()->findChildren<Config *>()) c->flush();
     QStringList args{"--adopt", m_session->id()};
     args << "--class=" + QGuiApplication::desktopFileName() << "--config" << Config::instance()->path();
-    if (!QProcess::startDetached(program, args)) return false;
+    int word[2];
+    if (pipe(word) != 0) return false;
+    fcntl(word[0], F_SETFD, FD_CLOEXEC);
+    QProcess next;
+    next.setProgram(program);
+    next.setArguments(args);
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("AXETERM_WAITS", QString::number(word[1]));
+    next.setProcessEnvironment(env);
+    qint64 pid = 0;
+    const bool started = next.startDetached(&pid);
+    ::close(word[1]);
+    if (!started) { ::close(word[0]); return false; }
+    retire(word[0], pid);
+    return true;
+}
+
+// Without a goodbye: that would end the programs.
+[[noreturn]] static void vanish()
+{
     fflush(nullptr);
-    _exit(0); // without a goodbye: that would end the programs
+    _exit(0);
+}
+
+void App::retire(int word, qint64 next)
+{
+    m_retired = true;
+    m_taken = false;
+    m_were = sockets();
+    for (TerminalView *t : std::as_const(TerminalView::panes())) t->park(true);
+    m_session->release();
+    m_server.close();
+    for (QLocalServer *s : std::exchange(m_moreServers, {})) { s->close(); s->deleteLater(); }
+    auto *hears = new QSocketNotifier(word, QSocketNotifier::Read, this);
+    connect(hears, &QSocketNotifier::activated, this, [this, hears, word] {
+        char what = 0;
+        const ssize_t n = ::read(word, &what, 1);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) return;
+        if (n == 1 && what == 't') { m_taken = true; return; }
+        if (m_taken || n == 1) vanish();
+        hears->setEnabled(false); // it has ended before it could begin, as after an update that went wrong
+        hears->deleteLater();
+        ::close(word);
+        goOn();
+    });
+    QTimer::singleShot(12'000, hears, [this, next] {
+        if (m_taken) vanish(); // it has everything, but does not say that it shows
+        kill(pid_t(next), SIGKILL); // then the end of it is heard above
+    });
+}
+
+void App::goOn()
+{
+    if (!m_session->resume()) vanish(); // somebody has it all, without a word: an axeTerm from before 28 December 2026
+    m_retired = false;
+    g_ownSocket.clear();
+    listen();
+    alsoListen(m_were);
+    for (TerminalView *t : std::as_const(TerminalView::panes())) t->park(false);
+    for (const auto &w : std::as_const(m_windows)) if (w) QMetaObject::invokeMethod(w, "say", Q_ARG(QVariant, tr("The next axeTerm did not start. This one goes on")));
+}
+
+static int g_word = -1;
+
+void App::heed()
+{
+    bool ok = false;
+    const int fd = qEnvironmentVariableIntValue("AXETERM_WAITS", &ok);
+    qunsetenv("AXETERM_WAITS"); // no business of the programs in here
+    struct stat st{};
+    if (!ok || fd < 3 || fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) return;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    g_word = fd;
+}
+
+void App::tell(char what)
+{
+    if (g_word < 0) return;
+    signal(SIGPIPE, SIG_IGN); // it may not have waited for that long
+    (void)!::write(g_word, &what, 1);
+    if (what == 's') ::close(std::exchange(g_word, -1));
 }
 
 QString App::sessionFile()
@@ -546,7 +634,7 @@ QList<QQuickWindow *> App::open(const QVariantList &states, bool exactly)
         newWindow({}, {}, w);
         if (m_windows.size() > before) l << m_windows.last();
     }
-    m_session->arrange(l, states, exactly);
+    m_arranged = m_session->arrange(l, states, exactly, [] { tell('s'); });
     return l;
 }
 
@@ -583,10 +671,17 @@ bool App::takeOver(const QString &id)
     m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
     const QJsonObject start = record.value("start").toObject();
     firstWindow = {{"fixedTitle", start.value("title").toString()}, {"hold", start.value("hold").toBool()}};
-    const bool any = !open(found.windows, true).isEmpty();
+    if (!found.windows.isEmpty() || !m_dropState.isEmpty()) tell('t');
+    const QList<QQuickWindow *> opened = open(found.windows, true);
+    const bool any = !opened.isEmpty();
     firstWindow.clear();
     if (!any && !m_dropState.isEmpty()) toggleDropDown();
     m_session->touch();
+    if (g_word >= 0 && !m_arranged) { // when each has drawn itself
+        auto left = std::make_shared<qsizetype>(opened.size());
+        for (QQuickWindow *w : opened) connect(w, &QQuickWindow::frameSwapped, this, [left] { if (--*left == 0) tell('s'); }, Qt::SingleShotConnection);
+        QTimer::singleShot(1500, this, [] { tell('s'); });
+    }
     return any || m_dropDown;
 }
 

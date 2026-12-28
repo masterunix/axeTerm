@@ -211,6 +211,7 @@ TerminalView::~TerminalView()
     if (panes().value(m_id) == this) panes().remove(m_id);
     if (auto *s = Session::instance(); s && m_pty) s->letGo(m_id);
     m_pty.reset();
+    (void)m_parked.release(); // it belongs to another axeTerm, and would end with this one
     if (m_search) ghostty_search_free(m_search);
     for (const Mark &m : m_marks) ghostty_tracked_grid_ref_free(m.ref);
     for (const Stamp &s : m_times) ghostty_tracked_grid_ref_free(s.ref);

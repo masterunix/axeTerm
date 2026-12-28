@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """restore.py <build folder> <scenario>: ends a real axeTerm in some way, starts the next one and
 looks at what came back. Everything happens in a folder of its own, without showing a window."""
-import hashlib, json, os, resource, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
+import hashlib, json, os, re, resource, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
 BUILD = os.path.abspath(sys.argv[1])
+# Some desktops tell of every program that crashes. A limit of one byte is Linux's way to let it end in silence.
+most = resource.getrlimit(resource.RLIMIT_CORE)[1]
+resource.setrlimit(resource.RLIMIT_CORE, (1 if most == resource.RLIM_INFINITY else min(1, most), most))
 
 
 class World:
@@ -529,6 +532,169 @@ def addresses(w):
     w.start()
     w.wait(lambda: having(three), "it once more")
     assert cat(w.dir + "/notes") == "precious", "a file is gone"
+
+
+def nextOneFails(w):
+    """After an update that went wrong the next axeTerm may not start at all. Then the present one goes on as if nobody had asked."""
+    here = w.dir + "/app"
+    os.mkdir(here)
+    for f in ("axeterm", "axectl"):
+        shutil.copy(BUILD + "/" + f, here)
+    def put(text):  # as an update does it: a new file takes the place of the old one
+        with open(here + "/new", "w") as f:
+            f.write(text)
+        os.chmod(here + "/new", 0o755)
+        os.rename(here + "/new", here + "/axeterm")
+    p = subprocess.Popen([here + "/axeterm", "--config", w.home + "/config"], env=w.env, cwd="/", stdin=subprocess.DEVNULL)
+    w.started.append(p)
+    a = Term(w, p, w.run_ + "/axeterm.sock")
+    w.wait(lambda: a.answer("list") is not None, "an answer")
+    one = a.first()
+    a.send("export KEPT=yes; i=0; while sleep 0.1; do i=$((i+1)); echo $i > " + w.dir + "/count; done &\r", one)
+    w.wait(lambda: cat(w.dir + "/count"), "the loop")
+    for n, broken in enumerate(("#!/bin/sh\nexit 127\n", "#!/bin/sh\nsleep 1; exit 1\n", "not a program at all")):
+        put(broken)
+        a.act("restart_axeterm")
+        time.sleep(2)
+        assert p.poll() is None, f"it is gone, and nobody came ({broken!r})"
+        w.wait(lambda: a.answer("list") is not None, "an answer again")
+        a.send(f"echo still-{n}-$KEPT\r", one)
+        a.shows(f"still-{n}-yes", one)
+        a.act("new_tab")
+        w.wait(lambda: len(a.panes()) == n + 2 and all("box$" in a.text(x["pane"]) for x in a.panes()), "a new tab")
+    was = int(cat(w.dir + "/count") or 0)
+    w.wait(lambda: int(cat(w.dir + "/count") or 0) > was + 3, "the loop to go on")
+    # What is remembered is right as well
+    a.saved()
+    os.remove(here + "/axeterm")
+    shutil.copy(BUILD + "/axeterm", here)
+    a.act("restart_axeterm")
+    a.ends()
+    b = Term(w, None, a.path)
+    w.wait(lambda: len(b.panes()) == 4, "all of them, in one that works", 20)
+    b.send("echo at-last-$KEPT\r", one)
+    b.shows("at-last-yes", one)
+    b.act("quit")
+    time.sleep(1)
+    left = [x for x in os.listdir("/proc") if x.isdigit() and w.dir in cat(f"/proc/{x}/cmdline")]
+    assert not left, [cat(f"/proc/{x}/cmdline") for x in left]
+
+
+def noGapBetween(w):
+    """The windows of one axeTerm stay until those of the next are there."""
+    a = w.start()
+    one = a.first()
+    a.saved()
+    a.act("restart_axeterm")
+    def both():
+        l = [x for x in os.listdir("/proc") if x.isdigit() and BUILD + "/axeterm" in cat(f"/proc/{x}/cmdline") and w.home in cat(f"/proc/{x}/cmdline")]
+        return str(a.p.pid) in l and [x for x in l if x != str(a.p.pid)]
+    w.wait(both, "both at the same time", 5)
+    b = Term(w, None, a.path)
+    seen = False
+    for _ in range(400):  # until the next one shows its pane the present one is there
+        gone = a.p.poll() is not None
+        there = one in [p["pane"] for p in b.panes()]
+        assert there or not gone, "nobody shows anything"
+        seen |= there and not gone
+        if gone:
+            break
+        time.sleep(0.01)
+    a.ends()
+    b.send("echo here-$((40+2))\r", one)
+    b.shows("here-42", one)
+
+
+class Hyprland:
+    """Stands in for the real one: knows windows by their process, and does with them what the real one did when it was asked the same (0.57)."""
+    def __init__(self, w, windows):
+        os.makedirs(w.run_ + "/hypr/standin")
+        w.env["HYPRLAND_INSTANCE_SIGNATURE"] = "standin"
+        self.each, self.all, self.asked, self.count = windows, [], [], 0
+        self.door = socket.socket(socket.AF_UNIX)
+        self.door.bind(w.run_ + "/hypr/standin/.socket.sock")
+        self.door.listen(8)
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            c, _ = self.door.accept()
+            pid = struct.unpack("3i", c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+            c.sendall(self.reply(c.recv(65536).decode(), pid).encode())
+            c.close()
+
+    def ours(self, pid):
+        return [x for x in self.all if x["pid"] == pid]
+
+    def reply(self, asked, pid):
+        self.all = [x for x in self.all if os.path.exists(f"/proc/{x['pid']}") and " Z " not in cat(f"/proc/{x['pid']}/stat")]
+        if not self.ours(pid):
+            for _ in range(self.each):
+                self.count += 1
+                self.all.append({"address": f"0x{self.count:x}", "stableId": f"{self.count:x}", "pid": pid, "workspace": {"name": "1"}, "floating": False, "at": [0, 0], "size": [900 + self.count, 700], "fullscreen": 0, "pinned": False, "focusHistoryID": 9})
+        if asked == "version": return "Hyprland"
+        if asked == "j/clients": return json.dumps(self.all)
+        if asked == "j/monitors": return json.dumps([{"x": 0, "y": 0, "width": 1920, "height": 1080}])
+        self.asked.append(asked)
+        window = re.search(r'window = "address:(0x[0-9a-f]+)"', asked)
+        x = next((x for x in self.all if window and x["address"] == window[1]), None)
+        value = lambda k: (re.search(rf'\b{k} = "?(-?\w+)', asked) or [None, None])[1]
+        if x and "window.swap" in asked:
+            y = next(y for y in self.all if y["address"] == re.search(r'target = "address:(0x[0-9a-f]+)"', asked)[1])
+            if x["fullscreen"] or y["fullscreen"]: return "warning: Can't swap fullscreen window"
+            for k in ("workspace", "floating", "at", "size"): x[k], y[k] = y[k], x[k]
+            if x["floating"] and x["workspace"]["name"] != "1": x["at"], x["size"] = [140, 0], [200, 200]  # one that is out of view loses these
+        elif x and "window.fullscreen" in asked: x["fullscreen"] = 0 if value("action") == "unset" else {"maximized": 1, "fullscreen": 2}[value("mode")]
+        elif x and "window.float" in asked: x["floating"] = value("action") == "enable"
+        elif x and "window.resize" in asked: x["size"] = [int(value("x")), int(value("y"))]
+        elif x and "window.pin" in asked: x["pinned"] = not x["pinned"]
+        elif x and "window.move" in asked and value("workspace"): x["workspace"] = {"name": value("workspace")}
+        elif x and "window.move" in asked: x["at"] = [int(value("x")), int(value("y"))]
+        elif x and "dsp.focus" in asked:
+            for y in self.all: y["focusHistoryID"] = 9
+            x["focusHistoryID"] = 0
+        return "ok"
+
+
+def onHyprland(w):
+    """Windows are where they were, in the same state: each trades places with its old one in a restart, so that nothing around them moves. After a crash they are put there."""
+    h = Hyprland(w, 4)
+    a = w.start()
+    a.first()
+    for _ in range(3):
+        a.act("new_window")
+    w.wait(lambda: len(a.panes()) == 4, "four windows")
+    w.wait(lambda: len(h.ours(a.p.pid)) == 4, "somebody asking")
+    one, two, three, four = h.ours(a.p.pid)
+    two.update(workspace={"name": "3"}, fullscreen=2)
+    three.update(workspace={"name": "5"}, floating=True, at=[200, 150], size=[500, 300], pinned=True)
+    four.update(fullscreen=1, focusHistoryID=0)
+    what = lambda l: [{k: x[k] for k in ("workspace", "floating", "at", "size", "fullscreen", "pinned", "focusHistoryID")} for x in l]
+    was = what(h.ours(a.p.pid))
+    seen = lambda: next((l for l in ([x for x in h.all if x["pid"] == p] for p in {x["pid"] for x in h.all} - {a.p.pid}) if len(l) == 4), [])
+    a.saved()
+    h.asked.clear()
+    a.act("restart_axeterm")
+    a.ends()
+    time.sleep(0.5)
+    assert what(seen()) == was, f"after a restart:\n{was}\n{what(seen())}"
+    assert sum("window.swap" in x for x in h.asked) == 4, h.asked
+    b = Term(w, None, a.path)
+    b.act("set_mark")
+    time.sleep(12)  # places are asked for every ten seconds
+    b.send("echo something\r", b.panes()[0]["pane"])
+    time.sleep(3)
+    old = seen()
+    os.kill(old[0]["pid"], signal.SIGKILL)
+    w.wait(lambda: not w.answers(a.path), "its end")
+    h.asked.clear()
+    c = w.start()
+    w.wait(lambda: len(c.panes()) == 4 and any("dsp.focus" in x for x in h.asked), "all of them again")
+    time.sleep(0.5)
+    now = what(h.ours(c.p.pid))
+    for x, y in zip(sorted(now, key=str), sorted(was, key=str)):
+        assert {k: x[k] for k in ("workspace", "floating", "fullscreen", "pinned")} == {k: y[k] for k in ("workspace", "floating", "fullscreen", "pinned")}, f"after a crash:\n{was}\n{now}"
+        assert not x["floating"] or (x["at"], x["size"]) == (y["at"], y["size"]), f"after a crash:\n{was}\n{now}"
 
 
 def quietChanges(w):
@@ -1747,7 +1913,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
