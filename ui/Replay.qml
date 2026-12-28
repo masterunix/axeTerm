@@ -41,6 +41,12 @@ Rectangle {
         forceActiveFocus()
     }
     function hide() { if (open) { open = false; playing.stop(); pane = null; events = null; win.refocus() } }
+    // The whole screen as it was: one that needs more than there is gets smaller.
+    function fit() {
+        const t = old.term, g = t.fixedGrid, c = t.cellSize, pad = 2 * t.rowTop(0)
+        if (g.width > 0 && room.width > 0 && room.height > 0)
+            old.scale = Math.min(1, room.width / ((g.width * c.width + pad) * t.zx), room.height / ((g.height * c.height + pad) * t.pixelZoom))
+    }
     // Frames leave at the old end while we look; the one in view stays.
     function go(i) {
         if (!pane) return
@@ -75,13 +81,22 @@ Rectangle {
     }
     Timer { id: playing; interval: replay.events && replay.at >= 0 && replay.at < replay.count - 1 ? Math.max(1, Math.min(2000, (replay.events[replay.at + 1].at - replay.events[replay.at].at) * 1000)) : 180; repeat: true; onTriggered: { replay.go(replay.at + 1); if (replay.at >= replay.count - 1) stop() } }
     MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: w => replay.go(replay.at + (w.angleDelta.y > 0 ? -1 : 1)) }
-    Pane {
-        id: old
-        enabled: false
-        tmuxPane: "replay" // no program of its own
-        opaque: true
-        ratio: replay.win.ratio
+    Item {
+        id: room
         anchors { left: parent.left; right: parent.right; top: parent.top; bottom: line.top }
+        onWidthChanged: replay.fit()
+        onHeightChanged: replay.fit()
+        Pane {
+            id: old
+            enabled: false
+            tmuxPane: "replay" // no program of its own
+            opaque: true
+            ratio: replay.win.ratio
+            transformOrigin: Item.TopLeft
+            width: room.width / scale; height: room.height / scale
+            layer { enabled: old.scale < 1; smooth: true; mipmap: true }
+            term.onGridChanged: replay.fit()
+        }
     }
     Rectangle { id: line; anchors { left: parent.left; right: parent.right; bottom: bar.top } height: 1; color: replay.win.cfg.foreground; opacity: 0.4 }
     Item {

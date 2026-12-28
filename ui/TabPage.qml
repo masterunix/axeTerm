@@ -467,7 +467,7 @@ Item {
             readonly property var p: f ? f.pane : null
             readonly property bool own: page.current === p
             readonly property var cfg: p ? p.cfg : Config
-            visible: p !== null && p.visible && page.zoomed === null
+            visible: p !== null && page.floatsShown && page.zoomed === null
             z: 7
             x: { page.moved; return p ? p.x : 0 }
             y: { page.moved; return p ? p.y - page.title_ : 0 }

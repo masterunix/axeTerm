@@ -1324,6 +1324,33 @@ for line in sys.stdin:
         QVERIFY(m_app->passwords().isEmpty());
         qputenv("PATH", path);
     }
+    void replayShowsAllOfTheScreen()
+    {
+        // The corner behind the last cell, as it is seen, against what is left above the bar
+        const auto fits = [&] {
+            const QVariantList v = js("(() => { const t = replay.view, p = t.mapToItem(replay, t.gridSize.width * t.cellSize.width, t.rowTop(t.gridSize.height)); return [p.x, p.y, t.gridSize.width, t.gridSize.height] })()").toList();
+            const double across = v[0].toDouble() / m_win->width(), down = v[1].toDouble() / (m_win->height() - 59);
+            const bool good = across <= 1 && down <= 1 && qMax(across, down) > 0.9; // and no smaller than it has to be
+            if (!good) qInfo() << "the last cell ends at" << v;
+            return good;
+        };
+        type("first");
+        QTRY_VERIFY(term()->frames() > 0);
+        act("instant_replay");
+        QCOMPARE(js("replay.view.gridSize").toSize(), term()->gridSize());
+        QVERIFY(fits());
+        key(Qt::Key_Escape);
+        const QString file = script("big.cast", "{\"version\": 2, \"width\": 200, \"height\": 70}\n[0.1, \"o\", \"big\"]\n[0.2, \"r\", \"60x90\"]\n[0.3, \"o\", \"high\"]\n");
+        act("play_recording:" + file);
+        js("replay.go(0)");
+        QCOMPARE(js("replay.view.gridSize").toSize(), QSize(200, 70));
+        QVERIFY(fits());
+        js("replay.go(2)");
+        QCOMPARE(js("replay.view.gridSize").toSize(), QSize(60, 90));
+        QVERIFY(fits());
+        key(Qt::Key_Escape);
+        QVERIFY(!js("replay.open").toBool());
+    }
     void replayShowsThePast()
     {
         type("early");

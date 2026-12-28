@@ -72,9 +72,15 @@ FocusScope {
                 fillMode: fit === "cover" ? Image.PreserveAspectCrop : fit === "contain" ? Image.PreserveAspectFit
                     : fit === "tile" ? Image.Tile : fit === "center" ? Image.Pad : Image.Stretch
                 opacity: pane.cfg.opts.backgroundImageOpacity
-                // On a single-color screen the picture has that color too.
-                layer.enabled: pane.cfg.tinted && pane.cfg.opts.phosphor > 0
-                layer.effect: MultiEffect { colorization: pane.cfg.opts.phosphor; colorizationColor: pane.cfg.foreground }
+                readonly property bool toned: pane.cfg.tinted && pane.cfg.opts.phosphor > 0
+                visible: !toned
+            }
+            MultiEffect { // On a single-color screen the picture has that color too. No layer: Qt draws none of a hidden tab, not even for the overview
+                anchors.fill: parent
+                visible: picture.toned
+                source: picture
+                opacity: picture.opacity
+                colorization: pane.cfg.opts.phosphor; colorizationColor: pane.cfg.foreground
             }
         }
     }
