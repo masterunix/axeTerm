@@ -723,7 +723,7 @@ for line in sys.stdin:
         const auto quit = qScopeGuard([&] { tmux({"kill-server"}); });
         const auto windows = [&] { return tmux({"list-windows", "-F", "x"}).count('x'); };
         // A folder whose name goes on with a line that would mean something to us
-        const QString plain = m_dir.filePath("plain"), odd = m_dir.filePath("odd\n%exit now");
+        const QString real = QDir(m_dir.path()).canonicalPath(), plain = real + "/plain", odd = real + "/odd\n%exit now"; // tmux tells where a folder really is
         QVERIFY(QDir().mkpath(plain) && QDir().mkpath(odd));
         js(QString("newTab('', \"tmux -L %1 -f /dev/null -CC new-session -A -s runs 'bash --norc --noprofile'\")").arg(name).replace("'bash --norc --noprofile'", "bash"));
         QTRY_COMPARE(tabs(), 3);
@@ -768,7 +768,11 @@ for line in sys.stdin:
         QTRY_COMPARE(tabs(), 3);
         // A script is the shell's name, but not the shell
         act("goto_tab:3");
+#ifdef Q_OS_MACOS
+        QTRY_COMPARE(term()->process(), QString("bash")); // what tmux starts by itself: "sh" is only a door to it there
+#else
         QTRY_COMPARE(term()->process(), QString("sh")); // what tmux starts by itself
+#endif
         QCOMPARE(term()->busyProcess(), QString());
         run("sh -c 'sleep 60; true'");
         QTRY_VERIFY(!term()->busyProcess().isEmpty());
@@ -811,7 +815,8 @@ for line in sys.stdin:
         tmux({"kill-server"});
         QTRY_COMPARE(js("gates.length").toInt(), 0);
         // Behind something else, as ssh would be, it may be on another computer: only what tmux says counts
-        while (tabs() > 1) { act("goto_tab:2"); act("close_tab"); }
+        js("(() => { for (let i = 0; i < 20 && tabModel.count > 1; ++i) closeTab(tabModel.count - 1) })()"); // at once: those of tmux go by themselves meanwhile, and the last one takes the window along
+        QCOMPARE(tabs(), 1);
         const QString ssh = script("ssh-like", ("#!/bin/sh\ntmux -L " + name + " -f /dev/null -CC new-session -s far bash\ntrue\n").toUtf8());
         js("newTab('', '" + ssh + "')");
         QTRY_COMPARE(tabs(), 3);
@@ -1805,6 +1810,9 @@ for line in sys.stdin:
     {
         QDir().mkpath(m_dir.filePath("bin2")); // a real program of that name
         QVERIFY(QFile::copy(QStandardPaths::findExecutable("sleep"), m_dir.filePath("bin2/codex")));
+#ifdef Q_OS_MACOS
+        QCOMPARE(QProcess::execute("codesign", {"--force", "--sign", "-", m_dir.filePath("bin2/codex")}), 0); // it ends copies of its own programs, unless they are signed as something else
+#endif
         js(QString("newTab('', '%1 60')").arg(m_dir.filePath("bin2/codex")));
         TerminalView *t = term();
         auto say = [&](const char *title) { QMetaObject::invokeMethod(t, "printForTest", Q_ARG(QByteArray, QByteArray("\x1b]0;") + title + "\x07.")); t->watchForTest(); return t->agent()["state"].toString(); };
@@ -4645,7 +4653,7 @@ for line in sys.stdin:
             if (skip.contains(a.toString())) continue;
             act(a.toString());
             QVERIFY2(!js("toast.said").toString().startsWith("Unknown"), qPrintable(a.toString()));
-            js("settings.hide()"); js("palette.hide()"); js("search.hide()"); js("menu.open = false"); js("colors.close(false)"); js("aiPanel.hide()"); js("agentList.hide()");
+            js("settings.hide()"); js("palette.hide()"); js("search.hide()"); js("menu.open = false"); js("colors.open && colors.close(false)"); js("aiPanel.hide()"); js("agentList.hide()");
         }
         m_win->showNormal();
         for (const char *k : {"effects", "status-bar", "tab-bar", "window-decoration", "background-opacity"}) m_cfg->unset(k);

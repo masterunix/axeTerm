@@ -4,6 +4,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QProcess>
 #include <QStandardPaths>
@@ -13,6 +14,9 @@
 #include <sys/un.h>
 #include <system_error>
 #include <unistd.h>
+#ifdef Q_OS_MACOS
+#include <xlocale.h>
+#endif
 
 std::thread Platform::fetchDrivers()
 {
@@ -27,6 +31,38 @@ std::thread Platform::fetchDrivers()
     } catch (const std::system_error &) {} // no room for it: the first window gets them
 #endif
     return {};
+}
+
+QString Platform::searchPath(const QString &now, const QString &etc, const QStringList &more)
+{
+    QStringList all;
+    const auto add = [&all](const QString &dir) { if (dir.startsWith('/') && !all.contains(dir)) all << dir; };
+    const auto read = [&add](const QString &name) {
+        QFile f(name);
+        if (!f.open(QIODevice::ReadOnly)) return;
+        for (const QByteArray &line : f.readAll().split('\n')) add(QFile::decodeName(line.trimmed()));
+    };
+    read(etc + "/paths");
+    for (const QString &name : QDir(etc + "/paths.d").entryList(QDir::Files, QDir::Name)) read(etc + "/paths.d/" + name);
+    for (const QString &dir : now.split(':')) add(dir);
+    for (const QString &dir : more) if (QFileInfo(dir).isDir()) add(dir);
+    return all.join(':');
+}
+
+void Platform::completeEnvironment()
+{
+#ifdef Q_OS_MACOS
+    const QByteArray path = qgetenv("PATH");
+    if (path.isEmpty() || path == "/usr/bin:/bin:/usr/sbin:/sbin") // else somebody has chosen it, as when we are started in a shell
+        qputenv("PATH", QFile::encodeName(searchPath(QFile::decodeName(path), "/etc", {"/opt/homebrew/bin", "/usr/local/bin", QDir::homePath() + "/.local/bin"})));
+    // Without a language shells take every letter beyond English for several.
+    if (!qEnvironmentVariableIsEmpty("LC_ALL") || !qEnvironmentVariableIsEmpty("LC_CTYPE") || !qEnvironmentVariableIsEmpty("LANG")) return;
+    const QByteArray language = QLocale::system().name().toLatin1() + ".UTF-8";
+    if (const locale_t known = newlocale(LC_ALL_MASK, language.constData(), nullptr)) {
+        freelocale(known);
+        qputenv("LANG", language);
+    } else qputenv("LC_CTYPE", "UTF-8"); // of any language
+#endif
 }
 
 bool Platform::isShell(const QString &program)

@@ -98,6 +98,7 @@ static std::unique_ptr<QLocalSocket> meant(bool dropDown)
 int main(int argc, char *argv[])
 {
     App::heed();
+    Platform::completeEnvironment();
     QCoreApplication::setApplicationName("axeTerm");
     QCoreApplication::setApplicationVersion(AXETERM_VERSION);
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);

@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleName</key>
+	<string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
+	<key>CFBundleDisplayName</key>
+	<string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
+	<key>CFBundleIdentifier</key>
+	<string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
+	<key>CFBundleExecutable</key>
+	<string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+	<key>CFBundleVersion</key>
+	<string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
+	<key>CFBundleShortVersionString</key>
+	<string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
+	<key>CFBundleIconFile</key>
+	<string>${MACOSX_BUNDLE_ICON_FILE}</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<!-- What macOS says when a program in a pane asks for something. Where a text is missing, it ends that program instead of asking. -->
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A program that runs in axeTerm would like to control other apps.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>A program that runs in axeTerm would like to record what your Mac plays.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>A program that runs in axeTerm would like to use Bluetooth.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your calendars.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your calendars.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A program that runs in axeTerm would like to use the camera.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your contacts.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see the files on your desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your downloads.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>A program that runs in axeTerm would like to reach devices in your network.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A program that runs in axeTerm would like to know where you are.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program that runs in axeTerm would like to use the microphone.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see motion data.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see files on a network volume.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your photos.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your reminders.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see your reminders.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>A program that runs in axeTerm would like to see files on a removable volume.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>A program that runs in axeTerm would like to recognize speech.</string>
+	<key>NSSystemAdministrationUsageDescription</key>
+	<string>A program that runs in axeTerm would like to change settings of the system.</string>
+</dict>
+</plist>

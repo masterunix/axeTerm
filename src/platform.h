@@ -20,5 +20,8 @@ QString claudePlugin(); // the folder with the plugin for Claude Code
 QString python(); // the folder of our module
 void notify(const QString &title, const QString &body);
 qint64 peer(const QLocalSocket &socket); // the process at the other end, or 0
+// An app that somebody opens with the mouse on a Mac is told neither the language nor where programs are. For the start of main().
+void completeEnvironment();
+QString searchPath(const QString &now, const QString &etc, const QStringList &more); // PATH as a login shell there puts it together, and those of the others that exist
 std::thread fetchDrivers(); // those for drawing are large. Somebody else gets them from the disk while the program starts
 }

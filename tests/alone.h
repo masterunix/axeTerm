@@ -39,6 +39,13 @@ struct Guard {
         qputenv("QT_NO_XDG_DESKTOP_PORTAL", "1");
         qputenv("WEZTERM_SHELL_SKIP_ALL", "1"); // its script in /etc/profile.d runs a program at every prompt of a login shell, which then is what runs there
         for (const char *k : {"WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XDG_CURRENT_DESKTOP", "QT_QPA_PLATFORMTHEME", "BROWSER"}) qunsetenv(k);
+        // Over ssh, or from a timer, there may be no language, and then tmux and the shells take letters beyond English apart.
+        if (qEnvironmentVariableIsEmpty("LC_ALL") && qEnvironmentVariableIsEmpty("LC_CTYPE") && qEnvironmentVariableIsEmpty("LANG"))
+#ifdef Q_OS_MACOS
+            qputenv("LANG", "en_US.UTF-8");
+#else
+            qputenv("LANG", "C.UTF-8");
+#endif
         // Settings, logs, pictures and downloads go to a home of our own. The tests choose another one where it matters.
         const QByteArray home = QFile::encodeName(folder() + "/home");
         QDir().mkpath(folder() + "/home");

@@ -428,6 +428,30 @@ private slots:
         f.close();
         m_cfg->reload();
     }
+    void openedFromTheFinder()
+    {
+#ifndef Q_OS_MACOS
+        QSKIP("only a Mac starts programs without these");
+#else
+        // No language: shells took every letter beyond English apart, and what tmux copied had _ for the ends of its lines (29 December 2026).
+        QHash<const char *, QByteArray> was;
+        for (const char *k : {"LC_ALL", "LC_CTYPE", "LANG", "PATH"}) { was[k] = qgetenv(k); qunsetenv(k); }
+        const auto back = qScopeGuard([&] { for (auto it = was.cbegin(); it != was.cend(); ++it) it->isNull() ? qunsetenv(it.key()) : qputenv(it.key(), *it); });
+        qputenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        Platform::completeEnvironment();
+        QProcess p;
+        p.start("/usr/bin/locale", {"charmap"});
+        QVERIFY(p.waitForFinished());
+        QCOMPARE(p.readAll().trimmed().replace('"', ""), QByteArray("UTF-8"));
+        for (const char *dir : {"/usr/local/bin", "/usr/bin"}) QVERIFY2(qgetenv("PATH").split(':').contains(dir), qgetenv("PATH"));
+        QCOMPARE(qgetenv("PATH").split(':').contains("/opt/homebrew/bin"), QFile::exists("/opt/homebrew/bin"));
+        qputenv("PATH", "/mine:/bin"); // what somebody has chosen stays
+        qputenv("LANG", "de_DE.UTF-8");
+        Platform::completeEnvironment();
+        QCOMPARE(qgetenv("PATH"), QByteArray("/mine:/bin"));
+        QCOMPARE(qgetenv("LANG"), QByteArray("de_DE.UTF-8"));
+#endif
+    }
     void finishedFramesAreSeen()
     {
         // A program that draws without a pause asks us to wait again right after it is done with a frame. If we never got to draw in between, nothing
@@ -456,6 +480,19 @@ private slots:
         t->printForTest("\x1b[?2026h\x1b[1;1HA"); // one that never ends is given up
         QTRY_COMPARE_WITH_TIMEOUT(glyph(0, 0), a, 1500);
         t->printForTest("\x1b[?2026l");
+    }
+    void searchPathOfALoginShell()
+    {
+        // An app that is opened from the Finder gets four folders: no Homebrew, so neither claude nor tmux was found (29 December 2026).
+        QTemporaryDir d;
+        QVERIFY(QDir(d.path()).mkpath("paths.d") && QDir(d.path()).mkpath("there"));
+        const auto write = [&](const QString &name, const QByteArray &data) { QFile f(d.filePath(name)); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(data); };
+        write("paths", "/usr/local/bin\n/usr/bin\n/bin\n");
+        write("paths.d/homebrew", "/opt/homebrew/bin\n");
+        write("paths.d/10-mine", "  /opt/mine/bin  \n\nnot/a/whole/path\n/usr/bin"); // without an end of the line, and one that is there already
+        QCOMPARE(Platform::searchPath("/usr/bin:/bin:/usr/sbin:/sbin", d.path(), {d.filePath("there"), d.filePath("nowhere"), "/usr/bin"}),
+                 "/usr/local/bin:/usr/bin:/bin:/opt/mine/bin:/opt/homebrew/bin:/usr/sbin:/sbin:" + d.filePath("there"));
+        QCOMPARE(Platform::searchPath("", d.filePath("nowhere"), {}), QString());
     }
     void wordsStayWords()
     {

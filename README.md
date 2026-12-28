@@ -41,8 +41,8 @@ search field. All settings live in one text file and apply as you save it.
 
 ## Install
 
-There are no packages yet, so axeTerm is built from source. You need CMake, a C++20 compiler, Qt 6.7 or later with Quick, Shader Tools and
-Qt 5 Compat, and [Zig 0.17](https://ziglang.org/download/).
+There are no packages yet, so axeTerm is built from source. You need CMake, a C++20 compiler, Qt 6.7 or later with Quick and Shader
+Tools, and [Zig 0.17](https://ziglang.org/download/).
 
 ```sh
 git clone https://github.com/masterunix/axeTerm.git && cd axeTerm
@@ -50,8 +50,8 @@ scripts/build-core.sh     # the terminal core. Only needed once, takes a few min
 scripts/update-app.sh     # builds, tests and installs axeTerm for your user
 ```
 
-On Linux this installs to `~/.local`, on macOS to `~/Applications`. The macOS version is built from the same source but has not been
-tested on a Mac yet.
+On Linux this installs to `~/.local`, on macOS to `~/Applications`. With Homebrew, `brew install cmake zig qtbase qtdeclarative
+qtshadertools qtwebengine` brings all of it, web pages in panes included.
 
 ## First steps
 

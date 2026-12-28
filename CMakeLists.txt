@@ -135,6 +135,7 @@ set_target_properties(axectl PROPERTIES AUTOMOC OFF MACOSX_BUNDLE OFF)
 
 set_target_properties(axeterm PROPERTIES
     MACOSX_BUNDLE ON
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/resources/Info.plist.in"
     MACOSX_BUNDLE_GUI_IDENTIFIER io.github.masterunix.axeterm
     MACOSX_BUNDLE_BUNDLE_NAME axeTerm
     MACOSX_BUNDLE_ICON_FILE axeterm.icns
@@ -162,8 +163,13 @@ if(AXETERM_TESTS)
         target_compile_definitions(test_${name} PRIVATE AXECTL="$<TARGET_FILE:axectl>" AXEMCP="$<TARGET_FILE:axeterm-mcp>")
         add_dependencies(test_${name} axectl axeterm-mcp)
         target_compile_options(test_${name} PRIVATE -O0) # what is tested is optimized, the tests need not be
-        foreach(part 0 1 2)
-            add_test(NAME ${name}-${part} COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/part.sh $<TARGET_FILE:test_${name}> ${part} 3)
+        set(parts 3)
+        if("${name}" STREQUAL "ui") # these take the longest. In quotes: "ui" is also the list of files above
+            set(parts 6)
+        endif()
+        math(EXPR last "${parts} - 1")
+        foreach(part RANGE ${last})
+            add_test(NAME ${name}-${part} COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/part.sh $<TARGET_FILE:test_${name}> ${part} ${parts})
             # The null backend runs the full scene graph without needing a GPU.
             set_tests_properties(${name}-${part} PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QSG_RHI_BACKEND=null;QT_FORCE_STDERR_LOGGING=1")
