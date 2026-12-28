@@ -7,10 +7,27 @@
 #include <QRegularExpression>
 #include <QProcess>
 #include <QStandardPaths>
+#include <dlfcn.h>
 #include <pwd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <system_error>
 #include <unistd.h>
+
+std::thread Platform::fetchDrivers()
+{
+#ifndef Q_OS_MACOS
+    const QByteArray on = qgetenv("QT_QPA_PLATFORM");
+    if (!qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") && (on.isEmpty() || on.startsWith("wayland"))) try {
+        return std::thread([] {
+            void *const egl = dlopen("libEGL.so.1", RTLD_LAZY);
+            const auto ask = egl ? reinterpret_cast<const char *(*)(void *, int)>(dlsym(egl, "eglQueryString")) : nullptr;
+            if (ask) ask(nullptr, 0x3055); // EGL_EXTENSIONS of no display: those of all drivers together
+        });
+    } catch (const std::system_error &) {} // no room for it: the first window gets them
+#endif
+    return {};
+}
 
 bool Platform::isShell(const QString &program)
 {

@@ -4,7 +4,8 @@ import AxeTerm
 
 Item {
     id: picker
-    property var cfg: Config
+    property var win: null
+    readonly property var cfg: win ? win.cfg : Config
     property bool open: false
     property string heading
     property real h: 0
@@ -15,6 +16,7 @@ Item {
     property color before
     property bool touched: false // otherwise there is nothing to take back
     signal closed()
+    onClosed: if (win.settings.open) win.settings.forceActiveFocus(); else win.refocus()
     readonly property color value: Qt.hsva(h, s, v, 1)
     anchors.fill: parent
     visible: open

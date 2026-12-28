@@ -2243,6 +2243,17 @@ def fullDisk(w):
     assert len(records) == 1, records  # the old ones are gone in the end
 
 
+def startsLight(w):
+    """What nobody has opened yet is not read: neither the settings nor the parts of Qt that only they need. It would take longer until the window is there."""
+    a = w.start()
+    a.first()
+    heavy = ("libqtquickdialogsplugin", "libqtquickcontrols2basicstyleplugin")
+    has = lambda: [h for h in heavy if h in cat(f"/proc/{a.p.pid}/maps")]
+    assert not has(), has()
+    a.act("settings")
+    w.wait(lambda: len(has()) == 2, "the settings")
+
+
 def slowDisk(w):
     """A disk with a lot to do takes seconds for everything. Nobody has to wait for it, and nothing is lost."""
     a = w.start()  # with the first start Qt compiles the interface, and writes that down
@@ -2434,7 +2445,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

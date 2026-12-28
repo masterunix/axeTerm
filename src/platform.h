@@ -1,5 +1,6 @@
 // axeTerm - the few things that differ between Linux and macOS. GPL-3.0-or-later.
 #pragma once
+#include <thread>
 #include <QHash>
 #include <QLocalSocket>
 #include <QObject>
@@ -19,4 +20,5 @@ QString claudePlugin(); // the folder with the plugin for Claude Code
 QString python(); // the folder of our module
 void notify(const QString &title, const QString &body);
 qint64 peer(const QLocalSocket &socket); // the process at the other end, or 0
+std::thread fetchDrivers(); // those for drawing are large. Somebody else gets them from the disk while the program starts
 }

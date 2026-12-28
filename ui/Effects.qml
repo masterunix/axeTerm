@@ -1,7 +1,6 @@
 // axeTerm - screen effects over the whole window content. GPL-3.0-or-later.
 // The pipeline follows cool-retro-term's ShaderTerminal and BurnInEffect.
 import QtQuick
-import QtQuick.Window
 import Qt5Compat.GraphicalEffects
 import AxeTerm
 
@@ -173,7 +172,7 @@ Item {
                 onItemRemoved: (index, item) => { if (root.trail === item) root.trail = null }
             }
 
-            Image { id: noiseImage; source: "qrc:/axeterm/noise.png"; width: 512; height: 512; visible: false }
+            Image { id: noiseImage; source: "qrc:/axeterm/noise.png"; width: 512; height: 512; visible: false; asynchronous: true } // the window need not wait for it
             ShaderEffectSource {
                 id: noiseTexture
                 sourceItem: noiseImage

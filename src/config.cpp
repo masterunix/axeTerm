@@ -642,7 +642,9 @@ Config::Config(const QString &path, Config *base)
 
 void Config::init()
 {
-    for (const Def &d : defs()) m_opts->insert(camel(d.key), d.value);
+    QVariantHash all; // at once: Qt describes all of them anew with every new one
+    for (const Def &d : defs()) all.insert(camel(d.key), d.value);
+    m_opts->insert(all);
     m_reloadTimer.setSingleShot(true);
     m_reloadTimer.setInterval(60);
     connect(&m_reloadTimer, &QTimer::timeout, this, [this] {

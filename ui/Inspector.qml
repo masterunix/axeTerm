@@ -4,8 +4,11 @@ import AxeTerm
 
 Rectangle {
     id: inspector
-    property var cfg: Config
-    property var term: null
+    property var win: null
+    readonly property var cfg: win ? win.cfg : Config
+    readonly property var term: win ? win.term : null
+    visible: false
+    anchors { left: parent.left; bottom: parent.bottom; margins: 16 }
     property var facts: ({})
     // In a flat window beside each other
     readonly property int lines: Math.max(1, Math.min(12, Math.floor(((parent ? parent.height : 600) - 32 - 21) / 18)))

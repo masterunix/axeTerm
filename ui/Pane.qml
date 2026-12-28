@@ -1,7 +1,6 @@
 // axeTerm - a terminal with its trimmings. GPL-3.0-or-later.
 import QtQuick
 import QtQuick.Effects
-import QtQuick.Window
 import AxeTerm
 
 FocusScope {

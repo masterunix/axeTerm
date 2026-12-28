@@ -135,7 +135,7 @@ public:
     static QString sessionFile();
     // For the status bar
     Q_INVOKABLE QString gitBranch(const QString &dir) const;
-    Q_INVOKABLE QVariantMap system() const; // load, memory (%), battery (%), charging; what the system tells
+    Q_INVOKABLE QVariantMap system(); // load, memory (%), battery (%), charging; what the system tells. The battery a moment later, see systemSeen()
     // What is changed in a folder under git: branch, files, added, removed, ahead, behind. Empty until
     // git has answered, which changesSeen() tells.
     Q_INVOKABLE QVariantMap changes(const QString &dir);
@@ -150,6 +150,7 @@ public:
 signals:
     void quietChanged();
     void changesSeen(const QString &dir);
+    void systemSeen();
     void recentChanged(const QString &kind);
     void notesChanged();
     void action(QQuickWindow *window, const QString &spec);
@@ -179,7 +180,8 @@ private:
     void writeAll();                         // and wait for it
     struct Changes { QVariantMap seen; QElapsedTimer age; bool busy = false; };
     QHash<QString, Changes> m_changes;
-    mutable struct { qint64 busy = 0, all = 0, in = 0, out = 0; QElapsedTimer since; QVariantMap last; } m_load;
+    struct { qint64 busy = 0, all = 0, in = 0, out = 0; QElapsedTimer since; QVariantMap last; } m_load;
+    struct { bool busy = false; QElapsedTimer age; QVariantMap is; } m_battery;
     QList<QPointer<QQuickWindow>> m_windows;
     QLocalServer m_server;
     QPointer<QQuickWindow> m_capture;

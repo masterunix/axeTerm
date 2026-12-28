@@ -17,6 +17,7 @@
 #include <QLocalSocket>
 #include <QQmlEngine>
 #include <QQuickStyle>
+#include <QScopeGuard>
 #include <QQuickWindow>
 #include <QStandardPaths>
 #include <QTimer>
@@ -165,6 +166,12 @@ int main(int argc, char *argv[])
     QGuiApplication::setQuitOnLastWindowClosed(false);
     QQuickStyle::setStyle("Basic");
     ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, reinterpret_cast<const void *>(&decodePng));
+
+    // What takes long and needs nobody else is done by others meanwhile. The drivers not any earlier: only one at a time can load
+    // libraries, and until here Qt has some to load.
+    std::thread drivers = Platform::fetchDrivers();
+    Fonts::early();
+    const auto done = qScopeGuard([&] { Fonts::settle(); if (drivers.joinable()) drivers.join(); });
 
     QString path = cli.value(config);
     if (path.isEmpty()) {

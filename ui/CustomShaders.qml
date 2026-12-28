@@ -1,7 +1,6 @@
 // axeTerm - the user's own shaders, one after the other over the finished picture.
 // They are written for Shadertoy or Ghostty. GPL-3.0-or-later.
 import QtQuick
-import QtQuick.Window
 import AxeTerm
 
 Item {

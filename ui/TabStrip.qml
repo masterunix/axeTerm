@@ -5,7 +5,6 @@
 // lines like box drawing, and inverse video for what is active or pointed at.
 // The line towards the terminal is open below the active tab.
 import QtQuick
-import QtQuick.Window
 import AxeTerm
 
 Item {

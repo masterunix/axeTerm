@@ -1,6 +1,5 @@
 // axeTerm - one tab: a tree of split panes. GPL-3.0-or-later.
 import QtQuick
-import QtQuick.Window
 import AxeTerm
 
 Item {

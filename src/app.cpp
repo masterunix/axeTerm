@@ -290,6 +290,7 @@ bool App::eventFilter(QObject *o, QEvent *e)
 void App::newWindow(const QString &dir, const QString &command, const QVariant &state)
 {
     if (m_component.status() == QQmlComponent::Null) m_component.loadUrl(QUrl("qrc:/axeterm/ui/TerminalWindow.qml"));
+    Fonts::settle();
     QVariantMap p{{"startDirectory", dir}, {"command", command}};
     if (const QVariantMap m = state.toMap(); m.contains("tabs")) {
         if (const QVariantMap ok = Session::sane(m); !ok.isEmpty()) p["restoreState"] = ok;
@@ -1117,7 +1118,7 @@ QVariantMap App::changes(const QString &dir)
     return m_changes[dir].seen;
 }
 
-QVariantMap App::system() const
+QVariantMap App::system()
 {
     QVariantMap m;
     if (double load[1]; getloadavg(load, 1) == 1) m["load"] = load[0];
@@ -1155,14 +1156,27 @@ QVariantMap App::system() const
         m_load.since.start();
     }
     m.insert(m_load.last);
-    for (const QString &b : QDir("/sys/class/power_supply").entryList({"BAT*"})) {
-        const QString at = "/sys/class/power_supply/" + b;
-        QFile c(at + "/capacity"), s(at + "/status");
-        if (!c.open(QIODevice::ReadOnly)) continue;
-        m["battery"] = c.readAll().trimmed().toInt();
-        m["charging"] = s.open(QIODevice::ReadOnly) && s.readAll().trimmed() == "Charging";
-        break;
+    // Some laptops take a hundredth of a second to say how full they are, so somebody else asks.
+    if (!m_battery.busy && (!m_battery.age.isValid() || m_battery.age.elapsed() > 2500)) {
+        m_battery.busy = true;
+        Writer::disk().start([this]() -> Writer::Then {
+            QVariantMap is;
+            for (const QString &b : QDir("/sys/class/power_supply").entryList({"BAT*"})) {
+                const QString at = "/sys/class/power_supply/" + b;
+                QFile c(at + "/capacity"), s(at + "/status");
+                if (!c.open(QIODevice::ReadOnly)) continue;
+                is["battery"] = c.readAll().trimmed().toInt();
+                is["charging"] = s.open(QIODevice::ReadOnly) && s.readAll().trimmed() == "Charging";
+                break;
+            }
+            return [this, is] {
+                m_battery.busy = false;
+                m_battery.age.start();
+                if (std::exchange(m_battery.is, is) != is) emit systemSeen();
+            };
+        });
     }
+    m.insert(m_battery.is);
 #endif
     return m;
 }

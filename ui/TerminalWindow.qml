@@ -1,7 +1,5 @@
 // axeTerm - a window full of tabs. GPL-3.0-or-later.
 import QtQuick
-import QtQuick.Dialogs
-import QtQuick.Window
 import AxeTerm
 
 Window {
@@ -1179,7 +1177,7 @@ Window {
         color: win.cfg.background
         opacity: win.active ? 0 : Math.max(0, Math.min(0.9, Config.opts.unfocusedWindowDim))
     }
-    Lazy { id: inspectorLazy; what: Component { Inspector { cfg: self.cfg; visible: false; term: self.term; anchors { left: parent.left; bottom: parent.bottom; margins: 16 } } } }
+    Lazy { id: inspectorLazy; win: self; file: "Inspector.qml" }
 
     SearchBar {
         id: search
@@ -1187,16 +1185,16 @@ Window {
         anchors { top: parent.top; right: parent.right; topMargin: (strip.edge === "top" ? strip.reserved : 0) + 10; rightMargin: (strip.edge === "right" ? strip.reserved : 0) + 18 }
         onClosed: win.refocus()
     }
-    Lazy { id: composerLazy; what: Component { Composer { win: self } } }
-    Lazy { id: aiPanelLazy; what: Component { AiPanel { win: self } } }
-    Lazy { id: agentListLazy; what: Component { Agents { win: self } } }
-    Lazy { id: overviewLazy; what: Component { Overview { win: self } } }
-    Lazy { id: settingsLazy; what: Component { SettingsPanel { win: self } } }
-    Lazy { id: readerLazy; what: Component { Reader { win: self } } }
-    Lazy { id: replayLazy; what: Component { Replay { win: self } } }
+    Lazy { id: composerLazy; win: self; file: "Composer.qml" }
+    Lazy { id: aiPanelLazy; win: self; file: "AiPanel.qml" }
+    Lazy { id: agentListLazy; win: self; file: "Agents.qml" }
+    Lazy { id: overviewLazy; win: self; file: "Overview.qml" }
+    Lazy { id: settingsLazy; win: self; file: "SettingsPanel.qml" }
+    Lazy { id: readerLazy; win: self; file: "Reader.qml" }
+    Lazy { id: replayLazy; win: self; file: "Replay.qml" }
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
-    Lazy { id: colorsLazy; what: Component { ColorPicker { cfg: self.cfg; onClosed: self.settings.open ? self.settings.forceActiveFocus() : self.refocus() } } }
+    Lazy { id: colorsLazy; win: self; file: "ColorPicker.qml" }
     DropArea { // a tab from another window, wherever that is from
         id: tabDrop
         readonly property string kind: "application/x-axeterm-tab"
@@ -1212,8 +1210,7 @@ Window {
         }
         Rectangle { anchors.fill: parent; visible: tabDrop.containsDrag; color: Qt.alpha(win.cfg.accent, 0.06); border { width: 2; color: win.cfg.accent } }
     }
-    Component { id: fileDialog; FileDialog { property var then: null; onAccepted: { then(decodeURIComponent(String(selectedFile).replace("file://", ""))); destroy() } onRejected: destroy() } }
-    function pickFile(title, filters, then) { fileDialog.createObject(win, { title: title, nameFilters: filters, then: then }).open() }
+    function pickFile(title, filters, then) { Qt.createComponent("AskForFile.qml").createObject(win, { title: title, nameFilters: filters, then: then }).open() }
     ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }
 
     Rectangle {

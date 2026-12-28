@@ -1,6 +1,5 @@
 // axeTerm - a line about the focused pane, like iTerm2's status bar. GPL-3.0-or-later.
 import QtQuick
-import QtQuick.Window
 import AxeTerm
 
 Item {
@@ -58,7 +57,11 @@ Item {
         branch = term && !term.sshHost && items.includes("git") ? App.gitBranch(term.cwd) : ""
         changed = branch || (term && items.includes("changes")) ? !term.sshHost ? App.changes(term.cwd) : {} : {}
     }
-    Connections { target: bar.visible ? App : null; function onChangesSeen(dir) { if (bar.term && dir === bar.term.cwd) bar.changed = App.changes(dir) } }
+    Connections {
+        target: bar.visible ? App : null
+        function onChangesSeen(dir) { if (bar.term && dir === bar.term.cwd) bar.changed = App.changes(dir) }
+        function onSystemSeen() { bar.system = App.system() }
+    }
     onTermChanged: if (visible) look()
     onItemsChanged: if (visible) look()
     onVisibleChanged: if (visible) look()
