@@ -353,7 +353,7 @@ use the mouse, Ctrl+wheel zooms.
 
 Close axeTerm, let it crash, or restart the computer: the next start opens your windows as they were, with tabs, groups, splits, folders,
 sizes, the text in every pane and the marks beside the prompts. On Hyprland, several windows return to their workspaces. Pictures in the
-text do not come back.
+text come back too, the latest 64 MB of them in each pane.
 
 - **After a crash, or when axeTerm is killed,** the programs in the panes have kept running, and the new windows show them. The action
   `restart_axeterm` does the same on purpose, for example to change to a newer version, and `axeterm --restart` does it for all windows.
@@ -363,8 +363,8 @@ text do not come back.
   brings it back for two days. A window whose last shell ended with `exit` is gone for good.
 - `axeterm -e program`, and windows with a `--class`, `--title` or `--hold` of their own, open without bringing anything back.
 
-What is needed for this is in `~/.local/state/axeterm/sessions`, in files only you can read. That includes the text on your screen. Set
-`restore-lines = 0` to keep the text out of it, or `restore-session = false` to remember nothing.
+What is needed for this is in `~/.local/state/axeterm/sessions`, in files only you can read. That includes the text on your screen and the pictures in
+it. Set `restore-lines = 0` to keep both out of it, or `restore-session = false` to remember nothing.
 
 ## Folding
 

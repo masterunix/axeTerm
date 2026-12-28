@@ -114,6 +114,8 @@ public:
     bool ended() const { return m_exited && m_tmuxPane.isEmpty(); }
     // most: how many lines, by the configuration if 0. lineOf: which line of the text each row on the screen is in
     QByteArray contents(bool *alternate, int most = 0, QList<int> *lineOf = nullptr) const;
+    struct Pixels { quint32 id; int width, height, depth; QByteArray raw; };
+    bool pictures(QList<Pixels> *all, bool last); // of the text, the lowest first; false: the same as last time, or too soon after it, unless this is the last chance
     // Lines hidden behind one that stands for them. How many went
     Q_INVOKABLE int fold(const QString &what); // selection, output (of the command in view, or the last one), all
     Q_INVOKABLE bool unfold(int row = -1);     // the one there in view, or all
@@ -333,16 +335,17 @@ private:
     // session
     void start();
     void listenToPty();
-    void showPast(const QByteArray &text, const QByteArray &alternate, bool lives);
+    void showPast(const QByteArray &text, const QByteArray &alternate, const QByteArray &pictures, bool lives);
     void takeUp(int fd, pid_t pid);
     int lastRowWithText(int none = 0) const; // of the screen, not the scrollback
     GhosttyTrackedGridRef m_watched = nullptr;
-    struct Text { QJsonObject head; QList<QByteArray> lines; QList<QJsonObject> marks; int watch = -1; }; // watch: the line to have in view
+    struct Text { QJsonObject head; QList<QByteArray> lines; QList<QJsonObject> marks; int watch = -1; QMap<int, QByteArray> pictures; }; // watch: the line to have in view
     static Text parse(const QByteArray &contents);
     static QList<QByteArray> styles(const QList<QByteArray> &lines, qsizetype count);
     static int hide(Text &t, const QList<std::pair<int, int>> &ranges);
     void replay(const Text &t);
-    void resume(const QJsonObject &head);
+    void resume(const Text &t);
+    static QMap<int, QByteArray> placed(const QJsonArray &places, const QByteArray &pictures); // by line: the codes that put them there
     bool rework(const std::function<int(Text &, const QList<int> &)> &edit, int *result = nullptr);
     void typeLater();
     bool readPty();
@@ -472,6 +475,10 @@ private:
     QList<Placement> m_placements;
     QHash<quint32, Image> m_images;
     quint64 m_imageGeneration = 0;
+    QByteArray m_picturesKept = "?"; // which ones are on the disk
+    QElapsedTimer m_picturesAt;
+    qint64 m_picturesRest = 0; // ms until it is their turn again
+    QList<std::pair<uint32_t, QJsonObject>> places() const; // of the pictures on this screen: the row, and what else there is to know
     QHash<int, int> m_rowMarks; // viewport row -> exit code of the command there
 
     bool m_smart = false, m_hasSelection = false, m_selecting = false;

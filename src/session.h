@@ -52,13 +52,13 @@ public:
     void closed(QQuickWindow *w, bool ended, bool killed);
     void touch();                           // tabs, splits or windows changed
     void stir() { if (on() && !m_tick.isActive()) m_tick.start(); } // something was printed
-    void saveText(TerminalView *t);
+    void saveText(TerminalView *t, bool last = true); // last: there may be no other chance
     void flush(bool texts);                 // now
     bool leave();                           // everything is safe for the next one, which may start
     void arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly);
 
     // For the panes
-    struct Past { QByteArray text, alternate; };
+    struct Past { QByteArray text, alternate, pictures; };
     Past past(const QString &pane);         // once
     bool alive(const QString &pane, int *fd, pid_t *pid); // once
     void hold(const QString &pane, int fd, pid_t pid);

@@ -90,6 +90,124 @@ QByteArray TerminalView::manner() const
     return out;
 }
 
+QList<std::pair<uint32_t, QJsonObject>> TerminalView::places() const
+{
+    QList<std::pair<uint32_t, QJsonObject>> l;
+    GhosttyKittyGraphics kitty = nullptr;
+    GhosttyKittyGraphicsPlacementIterator it = nullptr;
+    if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, &kitty) != GHOSTTY_SUCCESS || !kitty || ghostty_kitty_graphics_placement_iterator_new(nullptr, &it) != GHOSTTY_SUCCESS) return l;
+    const auto number = [&](GhosttyKittyGraphicsPlacementData d) { uint32_t v = 0; ghostty_kitty_graphics_placement_get(it, d, &v); return double(v); };
+    if (ghostty_kitty_graphics_get(kitty, GHOSTTY_KITTY_GRAPHICS_DATA_PLACEMENT_ITERATOR, &it) == GHOSTTY_SUCCESS)
+        while (l.size() < 1000 && ghostty_kitty_graphics_placement_next(it)) {
+            const double id = number(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IMAGE_ID);
+            bool inText = false; // characters stand for it
+            ghostty_kitty_graphics_placement_get(it, GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IS_VIRTUAL, &inText);
+            int32_t z = 0;
+            ghostty_kitty_graphics_placement_get(it, GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_Z, &z);
+            GhosttySelection s{};
+            GhosttyPointCoordinate at{};
+            const GhosttyKittyGraphicsImage image = ghostty_kitty_graphics_image(kitty, uint32_t(id));
+            if (!image || (!inText && (ghostty_kitty_graphics_placement_rect(it, image, m_term, &s) != GHOSTTY_SUCCESS || ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS))) continue;
+            QJsonObject o{{"i", id}, {"x", at.x}, {"z", z}};
+            if (inText) o["U"] = 1;
+            else if (GhosttyPointCoordinate end{}; ghostty_terminal_point_from_grid_ref(m_term, &s.end, GHOSTTY_POINT_TAG_SCREEN, &end) == GHOSTTY_SUCCESS) o["tall"] = int(end.y) - int(at.y) + 1; // in rows, whoever decided that
+            static constexpr std::pair<const char *, GhosttyKittyGraphicsPlacementData> rest[] = {{"p", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_PLACEMENT_ID}, {"c", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_COLUMNS},
+                {"r", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_ROWS}, {"X", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_X_OFFSET}, {"Y", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_Y_OFFSET}, {"sx", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_X},
+                {"sy", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_Y}, {"w", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_WIDTH}, {"h", GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_HEIGHT}};
+            for (const auto &[key, what] : rest) if (const double v = number(what); v > 0) o[key] = v;
+            l << std::pair(at.y, o);
+        }
+    ghostty_kitty_graphics_placement_iterator_free(it);
+    std::stable_sort(l.begin(), l.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    return l;
+}
+
+bool TerminalView::pictures(QList<Pixels> *all, bool last)
+{
+    const auto there = places();
+    GhosttyKittyGraphics kitty = nullptr;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, &kitty);
+    QList<std::pair<uint32_t, GhosttyKittyGraphicsImage>> images;
+    QByteArray key;
+    for (auto it = there.crbegin(); it != there.crend(); ++it) {
+        const uint32_t id = uint32_t(it->second.value("i").toDouble());
+        if (std::any_of(images.cbegin(), images.cend(), [&](const auto &i) { return i.first == id; })) continue;
+        images << std::pair(id, ghostty_kitty_graphics_image(kitty, id));
+        uint64_t generation = 0;
+        ghostty_kitty_graphics_image_get(images.last().second, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION, &generation);
+        key += QByteArray::number(id) + ':' + QByteArray::number(qulonglong(generation)) + ' ';
+    }
+    if (key == m_picturesKept) return false;
+    if (!last && m_picturesAt.isValid() && m_picturesAt.elapsed() < m_picturesRest) { m_unsaved = true; return false; }
+    m_picturesKept = key;
+    constexpr qsizetype most = 64 << 20;
+    qsizetype room = most; // for those that are the furthest down
+    for (const auto &[id, image] : std::as_const(images)) {
+        uint32_t w = 0, h = 0;
+        GhosttyKittyImageFormat how = GHOSTTY_KITTY_IMAGE_FORMAT_RGBA;
+        GhosttyString px{};
+        ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH, &w);
+        ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, &h);
+        ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT, &how);
+        if (ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &px) != GHOSTTY_SUCCESS) continue;
+        const int depth = how == GHOSTTY_KITTY_IMAGE_FORMAT_RGB ? 3 : how == GHOSTTY_KITTY_IMAGE_FORMAT_RGBA ? 4 : how == GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA ? 2 : 1;
+        const qsizetype pixels = qsizetype(w) * h, size = pixels * qMax(3, depth == 2 ? 4 : depth);
+        if (!pixels || qsizetype(px.len) < pixels * depth || size > room) continue;
+        room -= size;
+        QByteArray raw(reinterpret_cast<const char *>(px.ptr), pixels * depth);
+        if (depth < 3) { // the protocol knows no gray
+            QByteArray wide;
+            wide.reserve(size);
+            for (qsizetype i = 0; i < raw.size(); i += depth) { wide.append(3, raw[i]); if (depth == 2) wide.append(raw[i + 1]); }
+            raw = wide;
+        }
+        *all << Pixels{id, int(w), int(h), int(size / pixels), raw};
+    }
+    m_picturesAt.start();
+    m_picturesRest = (most - room) / 512; // a program that shows one after the other may cost the disk half a megabyte a second
+    return true;
+}
+
+QMap<int, QByteArray> TerminalView::placed(const QJsonArray &places, const QByteArray &pictures)
+{
+    QMap<int, QByteArray> at;
+    const qsizetype nl = pictures.indexOf('\n');
+    if (places.isEmpty() || nl < 0) return at;
+    QHash<quint32, QByteArray> send;
+    QHash<quint32, quint32> renamed;
+    qsizetype from = nl + 1;
+    const QJsonArray images = QJsonDocument::fromJson(pictures.left(nl)).object().value("images").toArray();
+    QSet<quint32> taken;
+    for (const QJsonValue &v : images) taken << quint32(qBound(0., v["id"].toDouble(), 4294967295.));
+    for (const QJsonValue &v : images) {
+        const quint32 id = quint32(qBound(0., v["id"].toDouble(), 4294967295.));
+        const int size = v["size"].toInt(), w = v["w"].toInt(), h = v["h"].toInt();
+        if (size <= 0 || size > pictures.size() - from || w <= 0 || h <= 0 || w > 10000 || h > 10000 || !id) break;
+        // The core counts those without a number from here on, and does so again. The next one would replace this.
+        quint32 name = id;
+        if (id >= 2147483647u) for (name = 1610612736u; taken.contains(name); ++name) {}
+        taken << name;
+        renamed[id] = name;
+        const QByteArray data = pictures.mid(from, size).toBase64();
+        from += size;
+        QByteArray &out = send[name];
+        for (qsizetype i = 0; i < data.size(); i += 1 << 20)
+            out += "\x1b_G" + (i ? QByteArray() : "a=t,q=2,o=z,f=" + QByteArray(v["f"].toInt() == 24 ? "24" : "32") + ",i=" + QByteArray::number(name) + ",s=" + QByteArray::number(w) + ",v=" + QByteArray::number(h) + ',')
+                + (i + (1 << 20) < data.size() ? "m=1;" : "m=0;") + data.mid(i, 1 << 20) + "\x1b\\";
+    }
+    for (const QJsonValue &v : places) {
+        const quint32 id = renamed.value(quint32(qBound(0., v["i"].toDouble(), 4294967295.)));
+        const int line = v["l"].toInt();
+        if (!id || line < 0) continue;
+        QByteArray &out = at[line];
+        out += send.take(id) + "\x1b[" + QByteArray::number(qBound(0, v["x"].toInt(), 2000) + 1) + "G\x1b_Ga=p,q=2,C=1,i=" + QByteArray::number(id) + ",z=" + QByteArray::number(v["z"].toInt());
+        static constexpr std::pair<const char *, const char *> rest[] = {{"U", "U"}, {"p", "p"}, {"c", "c"}, {"r", "r"}, {"X", "X"}, {"Y", "Y"}, {"sx", "x"}, {"sy", "y"}, {"w", "w"}, {"h", "h"}};
+        for (const auto &[key, code] : rest) if (const qint64 n = qint64(qBound(0., v[key].toDouble(), 4294967295.)); n > 0) out += ',' + QByteArray(code) + '=' + QByteArray::number(n);
+        out += "\x1b\\\r";
+    }
+    return at;
+}
+
 // A line of JSON, then the text with its colors. Rows that belong to one line are one line, so that
 // it fits a window of any width.
 QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf) const
@@ -118,14 +236,22 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     QMap<uint32_t, qint64> stamps;
     if (!lineOf) for (const Stamp &t : m_times)
         if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(t.ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) stamps[c.y] = t.at;
-    QJsonArray list, times;
+    const auto pictures = lineOf ? QList<std::pair<uint32_t, QJsonObject>>() : places();
+    auto picture = pictures.cbegin();
+    QJsonArray list, times, shown;
     int line = 0, cut = -1;
-    if (!marks.isEmpty() || !stamps.isEmpty() || lineOf) {
+    if (!marks.isEmpty() || !stamps.isEmpty() || !pictures.isEmpty() || lineOf) {
         // Where the output of each begins, or it could not be told from the prompt afterwards
         QHash<uint32_t, QList<qsizetype>> outputs;
         auto it = marks.cbegin();
         auto when = stamps.cbegin();
-        for (uint32_t y = from; y < total && (it != marks.cend() || when != stamps.cend() || !outputs.isEmpty() || lineOf); ++y) {
+        for (uint32_t y = from; y < total && (it != marks.cend() || when != stamps.cend() || picture != pictures.cend() || !outputs.isEmpty() || lineOf); ++y) {
+            for (; picture != pictures.cend() && picture->first <= y; ++picture) {
+                if (picture->first < y && !picture->second.contains("U")) continue; // it begins above what is kept
+                QJsonObject o = picture->second;
+                o["l"] = line;
+                shown << o;
+            }
             for (; when != stamps.cend() && when.key() == y; ++when) times << QJsonArray{line, double(when.value())};
             for (; it != marks.cend() && it.key() == y; ++it) {
                 const Mark &m = *it.value();
@@ -154,6 +280,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     }
     h["marks"] = list;
     if (!times.isEmpty()) h["times"] = times;
+    if (!shown.isEmpty()) h["pictures"] = shown;
     // Where the last prompt begins: if nothing was typed there, or what it runs is started again, it is not worth keeping.
     h["cut"] = cut;
     h["idle"] = !m_commandRunning && cut >= 0 && typedCommand().isEmpty();
@@ -185,8 +312,9 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
 static QByteArray codes(const QJsonObject &head, const char *key) { return QByteArray::fromBase64(head.value(key).toString().toLatin1()); }
 
 // After replay(): what a program and its terminal have agreed on, and the text in the same rows, because programs count them from the top of the screen
-void TerminalView::resume(const QJsonObject &head)
+void TerminalView::resume(const Text &t)
 {
+    const QJsonObject &head = t.head;
     const auto put = [&](const QByteArray &b) { ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())); };
     uint16_t at = 0;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &at);
@@ -196,12 +324,15 @@ void TerminalView::resume(const QJsonObject &head)
     int y = at;
     const int over = y > last && head.value("above").toBool() ? y - last : qMax(0, y - up - (rows - 1));
     if (over > 0) { put("\x1b[9999B" + QByteArray(over, '\n')); y -= over; }
+    // Pictures below the last text
+    for (auto p = t.pictures.lowerBound(int(t.lines.size())); p != t.pictures.cend(); ++p)
+        if (const qint64 row = qint64(y) + p.key() - t.lines.size() + 1; row >= 0 && row < rows) put("\x1b[" + QByteArray::number(row + 1) + 'H' + *p);
     put("\x1b]8;;\x1b\\\x1b[0m" + codes(head, "first") + codes(head, "then"));
     if (y != last && !mode(GHOSTTY_MODE_ORIGIN)) put("\x1b[" + QByteArray::number(qBound(0, y - up, rows - 1) + 1) + ';' + QByteArray::number(qBound(0, head.value("x").toInt(), 2000) + 1) + 'H');
 }
 
 // lives: its program is still there, so that everything has to be exactly as it was.
-void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate, bool lives)
+void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate, const QByteArray &pictures, bool lives)
 {
     const auto put = [&](const QByteArray &b) { ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())); };
     const auto resize = [&](int cols, int rows) { ghostty_terminal_resize(m_term, uint16_t(cols), uint16_t(rows), uint32_t(m_font->cellWidth()), uint32_t(m_font->cellHeight())); };
@@ -213,12 +344,15 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
 
     Text t = parse(text);
     QList<QByteArray> &lines = t.lines;
+    t.pictures = placed(h.value("pictures").toArray(), pictures);
     if (!lives) {
         const int cut = h.value("cut").toInt(-1);
         const bool again = m_later.endsWith('\r'); // what ran is typed once more
         if (cut >= 0 && cut < lines.size() && (h.value("idle").toBool() || again)) lines.resize(cut);
         static const QRegularExpression codes("\x1b(?:\\[[0-9;:]*m|\\]8;[^\x1b]*\x1b\\\\)");
-        while (!lines.isEmpty() && (QString::fromUtf8(lines.last()).remove(codes).trimmed().isEmpty() || lines.last().contains(kBanner))) lines.removeLast();
+        qsizetype needed = 0; // a picture is on lines without text
+        for (const QJsonValue &v : h.value("pictures").toArray()) if (const int l = v["l"].toInt(); l < lines.size() && !v["U"].toInt()) needed = qMax<qsizetype>(needed, l + qBound(1, v["tall"].toInt(), 1000));
+        while (lines.size() > needed && (QString::fromUtf8(lines.last()).remove(codes).trimmed().isEmpty() || lines.last().contains(kBanner))) lines.removeLast();
         t.marks.removeIf([&](const QJsonObject &m) { return m.value("l").toInt() >= lines.size(); });
     }
     replay(t);
@@ -229,7 +363,7 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
         put("\x1b]8;;\x1b\\\x1b[0m\r\n\x1b[2m" + kBanner + when.toUtf8() + "\x1b[0m\r\n");
         return;
     }
-    if (h.contains("last")) resume(h);
+    if (h.contains("last")) resume(t);
     else { // of a version before 28 December 2026
         if (const int up = qBound(-1000, h.value("up").toInt(), 1000); up > 0) put("\x1b[" + QByteArray::number(up) + 'A');
         else if (up < 0) put(QByteArray("\r\n").repeated(-up));
@@ -390,6 +524,11 @@ QByteArray TerminalView::lastLines(const QByteArray &contents, int most)
         times << QJsonArray{qMax(0, l), v[1]};
     }
     if (!times.isEmpty()) t.head["times"] = times;
+    QJsonArray pictures;
+    for (const QJsonValue &v : t.head.value("pictures").toArray())
+        if (const int l = v["l"].toInt() - drop; l >= 0 || v["U"].toInt()) { QJsonObject o = v.toObject(); o["l"] = qMax(0, l); pictures << o; }
+    if (!pictures.isEmpty()) t.head["pictures"] = pictures;
+    else t.head.remove("pictures");
     if (const int cut = t.head.value("cut").toInt(-1); cut >= 0) t.head["cut"] = qMax(-1, cut - drop);
     return QJsonDocument(t.head).toJson(QJsonDocument::Compact) + '\n' + t.lines.join('\n');
 }
@@ -487,6 +626,7 @@ void TerminalView::replay(const Text &t)
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     qsizetype s = 0;
     for (qsizetype i = 0; i < t.lines.size(); ++i) {
+        if (const auto p = t.pictures.constFind(int(i)); p != t.pictures.cend()) put(std::exchange(chunk, {}) + *p);
         for (; s < times.size() && times[s][0].toInt() <= i; ++s) {
             put(std::exchange(chunk, {}));
             Stamp stamp{nullptr, qMin(now, qint64(times[s][1].toDouble()))};
@@ -548,7 +688,7 @@ bool TerminalView::rework(const std::function<int(Text &, const QList<int> &)> &
     m_times.clear();
     put("\x1b[?6l\x1b[?69l\x1b[r\x1b[?7h\x1b[4l" + kPlain + "\x1b[2J\x1b[3J\x1b[H");
     replay(t);
-    resume(t.head); // the pen of a program that is in the middle of something, too
+    resume(t); // the pen of a program that is in the middle of something, too
     if (m_watched) {
         GhosttyPointCoordinate at{};
         if (ghostty_tracked_grid_ref_point(m_watched, GHOSTTY_POINT_TAG_SCREEN, &at) == GHOSTTY_SUCCESS)

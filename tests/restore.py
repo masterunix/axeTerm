@@ -676,6 +676,96 @@ def commandGoesOn(w):
     assert not wrong, wrong
 
 
+PICTURES = r"""
+import base64, os, struct, sys, time, zlib
+def chunk(kind, data): return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+def png(w, h, color): return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress((b"\0" + bytes(color) * w) * h)) + chunk(b"IEND", b"")
+print("above", flush=True)
+os.write(1, b"  \x1b_Ga=T,q=2,f=32,s=2,v=2,c=6,r=2,i=7,p=3,z=-1;" + base64.b64encode(bytes(range(16))) + b"\x1b\\\r\n")
+print("between", flush=True)
+os.write(1, b"\x1b]1337;File=inline=1;width=4;height=2:" + base64.b64encode(png(8, 8, (10, 200, 30))) + b"\x07\r\n")
+print("below", flush=True)
+while not os.path.exists("more"): time.sleep(0.1)
+os.write(1, b"\x1b]1337;File=inline=1;width=5;height=3:" + base64.b64encode(png(9, 9, (200, 10, 90))) + b"\x07\r\nanother\r\n")
+while not os.path.exists("last"): time.sleep(0.1)
+os.write(1, b"\x1b_Ga=T,q=2,f=24,s=20,v=70,i=9;" + base64.b64encode(bytes(20 * 70 * 3)) + b"\x1b\\")  # as tall as it is, and no text below
+while not os.path.exists("go"): time.sleep(0.1)
+os.write(1, b"\x1b_Ga=d,d=I,q=2,i=7\x1b\\one-less\r\n")
+"""
+
+
+def picturesComeBack(w):
+    """Pictures in the text are where they were, with the same pixels, and their program can still take them away."""
+    with open(w.home + "/pictures.py", "w") as f:
+        f.write(PICTURES)
+
+    def record(pane):
+        d = max((f"{w.sessions}/{d}" for d in os.listdir(w.sessions) if os.path.exists(f"{w.sessions}/{d}/{pane}")), key=os.path.getmtime)
+        with open(f"{d}/{pane}", "rb") as f:
+            head = json.loads(zlib.decompress(f.read()[4:]).split(b"\n", 1)[0])
+        if not os.path.exists(f"{d}/{pane}.img"):
+            return head.get("pictures", []), {}
+        with open(f"{d}/{pane}.img", "rb") as f:
+            top, rest = f.read().split(b"\n", 1)
+        pixels = {}
+        for i in json.loads(top)["images"]:
+            pixels[i["id"]], rest = (i["w"], i["h"], zlib.decompress(rest[:i["size"]])), rest[i["size"]:]
+        return head.get("pictures", []), pixels
+    a = w.start()
+    one = a.first()
+    a.send("python3 pictures.py\r", one)
+    a.shows("\nbelow", one)
+    a.saved()
+    places, pixels = record(one)
+    assert len(places) == 2 and len(pixels) == 2, (places, pixels)
+    mine = next(p for p in places if p["i"] == 7)
+    assert (mine["x"], mine["c"], mine["r"], mine["z"], mine["p"]) == (2, 6, 2, -1, 3), mine
+    assert pixels[7] == (2, 2, bytes(range(16))), pixels[7]
+    where = lambda l: [{k: v for k, v in p.items() if k != "i"} for p in sorted(l, key=lambda p: p["l"])]
+    look = lambda px: sorted(v for v in px.values())
+    a.ends(signal.SIGKILL)
+    for n in range(2):
+        a = w.start()
+        a.send("x", one)  # something new, so that it is saved again
+        a.saved()
+        got, px = record(one)
+        assert where(got) == where(places) and look(px) == look(pixels), (n, got, places, sorted(px), sorted(pixels))
+        if not n:
+            open(w.home + "/more", "w").close()  # one more without a number, after others got theirs anew
+            a.shows("another", one)
+            a.saved()
+            places, pixels = record(one)
+            assert len(places) == 3 and len(look(pixels)) == 3, (places, sorted(pixels))
+            a.ends(signal.SIGKILL)
+    open(w.home + "/last", "w").close()
+    time.sleep(0.4)
+    a.saved()
+    places, pixels = record(one)
+    assert len(places) == 4 and 9 in pixels, (places, sorted(pixels))
+    a.ends(signal.SIGKILL)
+    a = w.start()
+    time.sleep(1)
+    a.send("x", one)
+    a.saved()
+    got, px = record(one)
+    assert where(got) == where(places) and look(px) == look(pixels), ("below the text", got, places)
+    open(w.home + "/go", "w").close()
+    a.shows("one-less", one)
+    a.shows("box$", one)
+    a.saved()
+    got, px = record(one)
+    assert len(got) == 3 and 7 not in px, (got, sorted(px))
+    a.act("quit")  # and in the text of a shell that is no more
+    a.ends()
+    b = w.start()
+    b.shows("below", one)
+    b.send("echo new\r", one)
+    b.shows("\nnew", one)
+    b.saved()
+    again, py = record(one)
+    assert where(again) == where(got) and look(py) == look(px), (again, got)
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1397,7 +1487,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

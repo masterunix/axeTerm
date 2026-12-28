@@ -215,7 +215,7 @@ void Session::tick()
         more = true;
         if ((t->savedAgo() >= (m_trouble ? kSaveEvery : kTextEvery) || (!m_trouble && t->quietFor() >= kQuiet && t->savedAgo() >= kQuiet)) && (!next || t->savedAgo() > next->savedAgo())) next = t;
     }
-    if (next) saveText(next);
+    if (next) saveText(next, false);
     if (!more) { save(); if (!m_changed) m_tick.stop(); }
 }
 
@@ -246,7 +246,7 @@ void Session::save()
         if (f != "lock" && f != "state.json" && !known.contains(f.section('.', 0, 0)) && !TerminalView::panes().contains(f.section('.', 0, 0))) QFile::remove(file(f));
 }
 
-void Session::saveText(TerminalView *t)
+void Session::saveText(TerminalView *t, bool last)
 {
     if (!on() || !t->tmuxPane().isEmpty()) { if (t) t->setSaved(); return; }
     t->setSaved();
@@ -254,6 +254,21 @@ void Session::saveText(TerminalView *t)
     bool alternate = false;
     const QByteArray text = t->contents(&alternate);
     const QString to = file(t->paneId()) + (alternate ? ".alt" : "");
+    if (QList<TerminalView::Pixels> all; !alternate && t->pictures(&all, last)) m_writer.start([all, to = to + ".img"] {
+        QJsonArray images;
+        QByteArray data;
+        for (const auto &p : all) {
+            const QByteArray packed = qCompress(p.raw, 1).mid(4); // without the length that Qt puts before it
+            images << QJsonObject{{"id", double(p.id)}, {"w", p.width}, {"h", p.height}, {"f", p.depth * 8}, {"size", packed.size()}};
+            data += packed;
+        }
+        if (images.isEmpty()) { QFile::remove(to); return; }
+        QSaveFile f(to);
+        if (!f.open(QIODevice::WriteOnly)) return;
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        f.write(QJsonDocument(QJsonObject{{"images", images}}).toJson(QJsonDocument::Compact) + '\n' + data);
+        f.commit();
+    });
     m_writer.start([this, text, to, id = t->paneId()] {
         QSaveFile f(to);
         bool ok = f.open(QIODevice::WriteOnly);
@@ -627,17 +642,18 @@ Session::Past Session::past(const QString &pane)
     Past p;
     if (!on() || Config::instance()->value("restore-lines").toInt() <= 0) return p;
     m_writer.waitForDone();
-    auto read = [&](const QString &name) {
+    auto read = [&](const QString &name, bool packed = true) {
         QStringList places{file(name)};
         for (const auto &h : std::as_const(m_heritage)) places << h.first + '/' + name;
         for (const QString &p : std::as_const(places)) {
             QFile f(p);
-            if (f.open(QIODevice::ReadOnly)) return qUncompress(f.readAll());
+            if (f.open(QIODevice::ReadOnly)) return packed ? qUncompress(f.readAll()) : f.readAll();
         }
         return QByteArray();
     };
     p.text = TerminalView::lastLines(read(pane), Config::instance()->value("restore-lines").toInt()); // which may have been more then
     p.alternate = read(pane + ".alt");
+    p.pictures = read(pane + ".img", false);
     if (!m_alive.contains(pane)) QFile::remove(file(pane + ".alt")); // it may not print anything before the next one has to know
     return p;
 }

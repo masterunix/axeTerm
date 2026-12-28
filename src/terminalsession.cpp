@@ -186,7 +186,7 @@ void TerminalView::start()
         int fd = -1;
         pid_t pid = 0;
         const bool lives = session->alive(m_id, &fd, &pid);
-        if (!past.text.isEmpty() || !past.alternate.isEmpty()) showPast(past.text, past.alternate, lives);
+        if (!past.text.isEmpty() || !past.alternate.isEmpty()) showPast(past.text, past.alternate, past.pictures, lives);
         if (lives) { if (m_cwd.isEmpty()) m_cwd = m_startDir; takeUp(fd, pid); return; }
     }
     QString command = m_command.isEmpty() ? cfg->value("command").toString() : m_command;
