@@ -17,6 +17,7 @@
 #ifdef __APPLE__
 #include <libproc.h>
 #include <sys/event.h>
+#include <sys/sysctl.h>
 #include <util.h>
 #else
 #include <cstdio>
@@ -230,17 +231,33 @@ std::string Pty::processName(pid_t pid)
 }
 
 #ifndef __APPLE__
-struct Seen { char state = 0; int group = -1, front = -1; };
+struct Seen { char state = 0; int parent = -1, group = -1, front = -1; };
 static Seen look(pid_t pid)
 {
     std::ifstream f("/proc/" + std::to_string(pid) + "/stat");
     const std::string s{std::istreambuf_iterator<char>(f), {}};
     const size_t at = s.rfind(')'); // the name before it may hold anything
     Seen r;
-    if (at == std::string::npos || sscanf(s.c_str() + at + 1, " %c %*d %d %*d %*d %d", &r.state, &r.group, &r.front) != 3) return {};
+    if (at == std::string::npos || sscanf(s.c_str() + at + 1, " %c %d %d %*d %*d %d", &r.state, &r.parent, &r.group, &r.front) != 4) return {};
     return r;
 }
 #endif
+
+// Those who do not listen to this one stay when their terminal goes.
+static bool ignoresHangup(pid_t pid)
+{
+#ifdef __APPLE__
+    kinfo_proc p{};
+    size_t n = sizeof p;
+    int which[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+    return sysctl(which, 4, &p, &n, nullptr, 0) == 0 && n && (p.kp_proc.p_sigignore & sigmask(SIGHUP));
+#else
+    std::ifstream f("/proc/" + std::to_string(pid) + "/status");
+    for (std::string l; std::getline(f, l);)
+        if (l.rfind("SigIgn:", 0) == 0) return strtoull(l.c_str() + 7, nullptr, 16) & (1ull << (SIGHUP - 1));
+    return false;
+#endif
+}
 
 pid_t Pty::foregroundOf(pid_t pid)
 {
@@ -281,6 +298,36 @@ std::string Pty::jobName(pid_t group)
     found[group] = last;
     return processName(last);
 #endif
+}
+
+std::vector<Pty::Job> Pty::jobsOf(pid_t shell)
+{
+    std::vector<Job> jobs;
+    if (shell <= 0) return jobs;
+    const auto add = [&](pid_t pid, pid_t group, bool stopped) {
+        const auto known = std::find_if(jobs.begin(), jobs.end(), [&](const Job &j) { return j.group == group; });
+        if (known != jobs.end()) known->stopped = known->stopped && stopped;
+        else if (!ignoresHangup(pid)) jobs.push_back({group, {}, stopped});
+    };
+#ifdef __APPLE__
+    proc_bsdinfo self{}, p{};
+    if (proc_pidinfo(shell, PROC_PIDTBSDINFO, 0, &self, sizeof self) <= 0) return jobs;
+    pid_t all[512];
+    const int n = proc_listpids(PROC_PPID_ONLY, uint32_t(shell), all, sizeof all) / int(sizeof(pid_t));
+    for (int i = 0; i < n; ++i)
+        if (all[i] > 0 && proc_pidinfo(all[i], PROC_PIDTBSDINFO, 0, &p, sizeof p) > 0 && p.pbi_status != SZOMB && p.pbi_pgid != self.pbi_pgid && p.pbi_pgid != self.e_tpgid)
+            add(all[i], pid_t(p.pbi_pgid), p.pbi_status == SSTOP);
+#else
+    const Seen self = look(shell);
+    std::error_code failed;
+    for (const auto &e : std::filesystem::directory_iterator("/proc", failed)) {
+        const pid_t pid = atoi(e.path().filename().c_str());
+        if (pid <= 0) continue;
+        if (const Seen s = look(pid); s.parent == shell && s.state != 'Z' && s.group != self.group && s.group != self.front) add(pid, s.group, s.state == 'T');
+    }
+#endif
+    for (Job &j : jobs) j.name = jobName(j.group);
+    return jobs;
 }
 
 std::string Pty::processCwd(pid_t pid)

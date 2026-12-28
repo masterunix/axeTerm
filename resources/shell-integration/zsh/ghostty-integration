@@ -98,6 +98,18 @@ _ghostty_deferred_init() {
         builtin local -i cmd_status=$?
         builtin emulate -L zsh -o no_warn_create_global -o no_aliases
 
+        # axeTerm: the jobs left suspended or in the background, so that it can ask before it ends them
+        # "running:+:123=running:124=done" and the like
+        if builtin zmodload -F zsh/parameter p:jobstates 2>/dev/null; then
+            builtin local -a left
+            left=(${(s.:.)${(j.:.)${(v)jobstates}}})
+            left=(${${(M)left:#<->=*}%%=*})
+            if [[ ${(j.,.)left} != ${_axeterm_jobs-} ]]; then
+                _axeterm_jobs=${(j.,.)left}
+                builtin print -nu $_ghostty_fd '\e]7717;jobs;'$_axeterm_jobs'\a'
+            fi
+        fi
+
         # Don't write OSC 133 D when our precmd handler is invoked from zle.
         # Some plugins do that to update prompt on cd.
         if ! builtin zle; then

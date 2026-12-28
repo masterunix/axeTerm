@@ -4021,6 +4021,20 @@ for line in sys.stdin:
         key(Qt::Key_Escape);
         QCOMPARE(tabs(), 2);
         QTRY_VERIFY(term()->hasActiveFocus());
+        // Suspended is not over
+        term()->sendBytes("\x1a");
+        QTRY_COMPARE(term()->busyProcess(), QString());
+        for (const char *what : {"close_pane", "close_tab", "close_other_tabs", "restart"}) {
+            if (what == QByteArray("close_other_tabs")) act("goto_tab:1");
+            act(what);
+            QVERIFY2(js("dialog.open").toBool(), what);
+            QVERIFY(js("dialog.body").toString().contains("sleep (suspended)"));
+            key(Qt::Key_Escape);
+            QCOMPARE(tabs(), 2);
+            act("goto_tab:2");
+        }
+        QCOMPARE(js("busyList(null).filter(n => n.includes('suspended')).length").toInt(), 1); // the window
+        QTRY_VERIFY(term()->hasActiveFocus());
         act("close_pane");
         key(Qt::Key_Return);
         QTRY_COMPARE(tabs(), 1);

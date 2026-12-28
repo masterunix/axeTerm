@@ -183,7 +183,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `bell-ignore` | | Programs whose bell is not heard, such as `vim less` |
 | `bell-sound` `bell-attention` | `true` | `system` or a sound file; mark the window as urgent |
 | `bell-count` | `true` | Show how often it rang while you were in another window, in the title and on the icon where the desktop can |
-| `confirm-close` | `true` | Ask when something is still running |
+| `confirm-close` | `true` | Ask when something is still running, also suspended (Ctrl+Z) or, with `shell-integration`, in the background (`&`) |
 | `restore-session` | `true` | Bring windows back at the next start, see below |
 | `restore-lines` | `10000` | Lines of text each pane gets back; `0` keeps no text on the disk |
 | `visual-bell` | `true` | |

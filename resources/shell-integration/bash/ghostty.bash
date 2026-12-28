@@ -194,6 +194,16 @@ function __ghostty_precmd() {
     builtin printf "\e]7;kitty-shell-cwd://%s%s\a" "${HOSTNAME//[[:cntrl:]]/}" "${PWD//[[:cntrl:]]/}"
   fi
 
+  # axeTerm: the jobs left suspended or in the background, so that it can ask before it ends them. The prompt escape
+  # with their number (since 4.4) saves a process at every prompt.
+  builtin local left='\j'
+  if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 )); then left=${left@P}; fi
+  if [[ "$left" == 0 ]]; then left=; else left=$(builtin jobs -p); left=${left//$'\n'/,}; fi
+  if [[ "$left" != "${_axeterm_jobs-}" ]]; then
+    _axeterm_jobs=$left
+    builtin printf "\e]7717;jobs;%s\a" "$left"
+  fi
+
   _ghostty_executing=0
 }
 

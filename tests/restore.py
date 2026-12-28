@@ -364,6 +364,30 @@ def zoomedAway(w):
         pid = c.p.pid
 
 
+def jobsAreKnown(w):
+    """What a shell has in the background is asked for before it ends, also when another axeTerm has taken over since."""
+    with open(w.home + "/config") as f:
+        config = f.read().replace("confirm-close = false", "confirm-close = true")
+    with open(w.home + "/config", "w") as f:
+        f.write(config)
+    a = w.start()
+    one = a.first()
+    a.act("new_tab")
+    a.act("goto_tab:1")
+    a.send("sleep 300 &\r", one)
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    w.wait(lambda: len(b.panes()) == 2, "both tabs")
+    time.sleep(1)
+    b.act("goto_tab:1")
+    b.act("close_tab")
+    time.sleep(0.5)
+    assert len(b.panes()) == 2, "closed without a question"
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1085,7 +1109,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

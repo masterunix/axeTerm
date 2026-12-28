@@ -135,6 +135,13 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
             echo -en "\e]133;D\a"
         end
 
+        # axeTerm: the jobs left suspended or in the background, so that it can ask before it ends them
+        set --local left (string join , (jobs --group 2>/dev/null))
+        if test "$left" != "$__axeterm_jobs"
+            set --global __axeterm_jobs $left
+            echo -en "\e]7717;jobs;$left\a"
+        end
+
         set --global __ghostty_prompt_state prompt-start
         echo -en $__ghostty_prompt_start_mark
     end

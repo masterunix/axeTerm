@@ -179,6 +179,7 @@ void TerminalView::restart()
     m_exited = m_waitKey = false;
     setSsh({}, {});
     m_reports.clear();
+    m_shellJobs.clear();
     changeAgent({});
     if (std::exchange(m_commandRunning, false)) emit runningChanged();
     // Whatever modes it left behind go, the text stays.

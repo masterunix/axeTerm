@@ -205,6 +205,7 @@ public:
     Q_INVOKABLE QString toggleLog();  // everything printed from now on; the path, or nothing when it ends
     Q_INVOKABLE QString busyProcess() const; // what would be lost if this ended now; empty while the shell is idle
     QString shellJob() const;                // the same, but of a shell only
+    Q_INVOKABLE QStringList unfinished() const; // all that ends with this pane: also what is suspended, or in the background
     Q_INVOKABLE QString currentDirectory() const;
     Q_INVOKABLE QString screenText() const;
     // Marks somebody set, the latest first: note, text, row
@@ -439,7 +440,7 @@ private:
     QTimer m_asking;
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;
@@ -480,6 +481,8 @@ private:
     bool m_pwdFresh = false, m_direct = false, m_hold = false;
     pid_t m_first = 0; // of a pane of tmux on this computer: the process it began with,
     QString m_tty;     // and its terminal
+    QList<int> m_shellJobs; // groups of processes that the shell calls its jobs, as of its last prompt
+    void setShellJobs(const QString &numbers);
     QString m_profile, m_ruleProfile;
     QPointer<Config> m_config;
     void followProfile();

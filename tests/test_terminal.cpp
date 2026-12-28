@@ -552,6 +552,29 @@ private slots:
         t->sendBytes("\x03");
         QTRY_COMPARE(t->busyProcess(), QString());
     }
+    void jobsOutOfSight()
+    {
+        setOption("shell-integration", false); // a suspended one is seen without any help
+        auto *t = open("bash --norc --noprofile -i");
+        QTRY_VERIFY(t->screenText().contains("$"));
+        QCOMPARE(t->unfinished(), QStringList());
+        t->sendBytes("sleep 60\r");
+        QTRY_COMPARE(t->unfinished(), QStringList("sleep"));
+        t->sendBytes("\x1a");
+        QTRY_COMPARE(t->unfinished(), QStringList("sleep (suspended)"));
+        QCOMPARE(t->busyProcess(), QString()); // the shell is at its prompt
+        t->sendBytes("true | sleep 61\r");
+        QTRY_COMPARE(t->unfinished(), QStringList({"sleep", "sleep (suspended)"}));
+        t->sendBytes("\x03");
+        t->sendBytes("fg\r");
+        QTRY_COMPARE(t->unfinished(), QStringList("sleep"));
+        t->sendBytes("\x03");
+        QTRY_COMPARE(t->unfinished(), QStringList());
+        t->sendBytes("sleep 62 &\r"); // whether this is a job or the helper of a prompt nobody has told
+        QTest::qWait(400);
+        QCOMPARE(t->unfinished(), QStringList());
+        t->sendBytes("kill %1\r");
+    }
     void silentProgramsHaveAName()
     {
         auto *t = open("sleep 60");
@@ -1618,6 +1641,17 @@ private slots:
         QCOMPARE(QGuiApplication::clipboard()->text().trimmed(), QString("out-one\nout-two"));
         t->sendBytes("cd /usr\r");
         QTRY_COMPARE_WITH_TIMEOUT(t->cwd(), QString("/usr"), 5000);
+        // It tells which jobs are its own. What it let go, or what goes on without a terminal, is not lost with it.
+        QCOMPARE(t->unfinished(), QStringList());
+        t->sendBytes("sleep 60 &\r");
+        QTRY_COMPARE_WITH_TIMEOUT(t->unfinished(), QStringList("sleep (in the background)"), 5000);
+        t->sendBytes("sleep 8 & disown\r"); // these two end by themselves
+        t->sendBytes("nohup sleep 8 >/dev/null 2>&1 &\r");
+        t->sendBytes("cd /\r");
+        QTRY_COMPARE_WITH_TIMEOUT(t->cwd(), QString("/"), 5000);
+        QCOMPARE(t->unfinished(), QStringList("sleep (in the background)"));
+        t->sendBytes("kill %1\r");
+        QTRY_COMPARE_WITH_TIMEOUT(t->unfinished(), QStringList(), 5000);
     }
 
     void earlyFailureStaysVisible()

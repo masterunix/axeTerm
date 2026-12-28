@@ -87,6 +87,11 @@ void TerminalView::installCallbacks()
     set(GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, +[](GhosttyTerminal, void *u, const GhosttyTerminalUnknownSequence *s) {
         if (s->tag != GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC || s->value.osc.truncated) return;
         const QByteArray b = bytes(s->value.osc.content);
+        if (b.startsWith("7717;jobs;")) { // from our shell integration, see unfinished()
+            self(u)->setShellJobs(QString::fromLatin1(b.mid(10)));
+            if (auto *s = Session::instance()) s->touch();
+            return;
+        }
         if (!b.startsWith("7717;hook;")) return;
         QMetaObject::invokeMethod(self(u), [t = self(u), b] {
             t->agentHook("claude", QJsonDocument::fromJson(QByteArray::fromBase64(b.mid(10))).object());
@@ -1111,6 +1116,24 @@ QString TerminalView::shellJob() const
         return fg <= 0 || fg == first ? QString() : QString::fromStdString(Pty::jobName(fg));
     }
     return Platform::isShell(m_process) ? QString() : m_process; // of a tmux on another computer only the name is known
+}
+
+void TerminalView::setShellJobs(const QString &numbers)
+{
+    m_shellJobs.clear();
+    for (const QString &n : numbers.split(',')) if (const int pid = n.toInt(); pid > 1 && m_shellJobs.size() < 200) m_shellJobs << pid;
+}
+
+QStringList TerminalView::unfinished() const
+{
+    QStringList l;
+    if (const QString front = busyProcess(); !front.isEmpty()) l << front;
+    const pid_t first = m_pty ? m_pty->pid() : m_first;
+    if (m_exited || m_direct || !Platform::isShell(QString::fromStdString(Pty::processName(first)))) return l;
+    // Some prompts keep helpers in the background, and only the shell knows which is which. Nobody suspends a helper.
+    for (const Pty::Job &j : Pty::jobsOf(first))
+        if (j.stopped || m_shellJobs.contains(j.group)) l << QString::fromStdString(j.name) + (j.stopped ? tr(" (suspended)") : tr(" (in the background)"));
+    return l;
 }
 
 pid_t TerminalView::foreground() const { return m_pty ? m_pty->foregroundPid() : Pty::foregroundOf(m_first); }

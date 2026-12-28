@@ -50,7 +50,7 @@ bool TerminalView::harmless(const QString &command)
 void TerminalView::setBefore(const QVariantMap &pane)
 {
     m_hold = pane["hold"].toBool();
-    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool()};
+    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString()};
 }
 
 void TerminalView::typeWhenReady(const QString &text)
@@ -230,6 +230,7 @@ void TerminalView::takeUp(int fd, pid_t pid)
     m_pty->resize(m_cols, m_rows, w, h);
     updateMeta();
     if (m_before.readOnly) { m_readOnly = true; emit flagsChanged(); }
+    setShellJobs(m_before.jobs); // it only tells what has changed
     if (!m_before.log.isEmpty()) openLog(m_before.log); // it was being recorded, and nobody stopped that
     if (shellJob().isEmpty() && !m_direct) return;
     // What it printed last may be missing. Programs draw again when their window changes.
@@ -248,6 +249,7 @@ QVariantMap TerminalView::keepsake() const
     if (m_direct) m["direct"] = true;
     if (m_hold) m["hold"] = true;
     if (m_readOnly) m["readOnly"] = true;
+    if (!m_shellJobs.isEmpty()) { QStringList l; for (int n : m_shellJobs) l << QString::number(n); m["jobs"] = l.join(','); }
     if (m_log.isOpen()) m["log"] = QFileInfo(m_log.fileName()).absolutePath();
     if (!m_title.isEmpty()) m["shown"] = m_title;
     QVariantList reports;

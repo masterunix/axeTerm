@@ -34,6 +34,9 @@ public:
     static std::string processName(pid_t pid);
     static pid_t foregroundOf(pid_t pid);      // what is in front of the terminal that this one belongs to: a group, called by its first process
     static std::string jobName(pid_t group);   // in "a | b" the first has often ended while the other goes on
+    struct Job { pid_t group; std::string name; bool stopped; };
+    // What a shell has besides that: suspended, or in the background. Not what goes on without a terminal, as after nohup.
+    static std::vector<Job> jobsOf(pid_t shell);
     static std::string processCwd(pid_t pid);
 
 private:
