@@ -46,6 +46,8 @@ Window {
     title: App.quiet ? "axeterm-next" : fixedTitle ? fixedTitle : (rung && Config.opts.bellCount ? "(" + (rung > 98 ? "99+" : rung) + ") " : "") + ownTitle
     readonly property string ownTitle: !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
     color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
+    readonly property bool blurs: cfg.opts.backgroundBlur && cfg.opts.backgroundOpacity < 1
+    onBlursChanged: App.blurBehind(win, blurs)
     flags: dropDown ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint : Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
 
     // What the palette offers and the settings give shortcuts to.
@@ -243,6 +245,7 @@ Window {
     property real clearness: 1     // the opacity to return to
 
     Component.onCompleted: {
+        if (blurs) App.blurBehind(win, true)
         clips = App.recent("clips"); commands = App.recent("commands")
         if (dropDown) {} // shows itself where it belongs
         else if (Config.opts.windowState === "maximized") showMaximized()

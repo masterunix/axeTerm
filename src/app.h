@@ -74,6 +74,7 @@ public:
     Q_INVOKABLE bool reopenWindow();
     Q_INVOKABLE bool restartApp();           // what runs in the panes goes on
     bool quiet() const { return m_quiet; }
+    Q_INVOKABLE void blurBehind(QQuickWindow *window, bool on);
     Q_INVOKABLE void quitAll();
     Q_INVOKABLE void openConfig();
     Q_INVOKABLE QQuickWindow *frontWindow() const { return front(); }

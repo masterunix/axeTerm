@@ -81,6 +81,7 @@ const QList<Def> &defs()
         {"background-image-fit", QStringLiteral("cover")},
         {"theme", QStringLiteral("auto")}  /* auto: the look's own colors */,
         {"background-opacity", 1.0},
+        {"background-blur", false},       // what shines through is out of focus, where the desktop can do that
         {"window-padding", 14.0},
         {"window-padding-x", -1.0},       // -1: window-padding
         {"window-padding-y", -1.0},

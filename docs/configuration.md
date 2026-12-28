@@ -114,6 +114,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `window-width` `window-height` `window-padding` | `1040` `660` `14` | |
 | `window-decoration` | `true` | |
 | `background-opacity` | `1` | |
+| `background-blur` | `false` | What shines through is out of focus. KDE Plasma and macOS do that when they are asked; Hyprland goes by its own setting (`decoration.blur`). Other desktops need `ext-background-effect-v1` for it |
 | `unfocused-split-opacity` | `0.7` | |
 
 ## Behavior

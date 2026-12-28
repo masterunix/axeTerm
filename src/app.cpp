@@ -2,6 +2,7 @@
 #include "ai.h"
 #include "api.h"
 #include "app.h"
+#include "blur.h"
 #include "config.h"
 #include "fonts.h"
 #include "platform.h"
@@ -377,6 +378,7 @@ void App::quitAll()
 }
 
 void App::touch() { m_session->touch(); }
+void App::blurBehind(QQuickWindow *window, bool on) { ::blurBehind(window, on); }
 
 bool App::reopenWindow()
 {

@@ -665,6 +665,7 @@ Rectangle {
 
                 Heading { text: "Window" }
                 Amount { text: "Opacity"; key: "background-opacity"; prop: "backgroundOpacity"; from: 0.3 }
+                Toggle { text: "Blur what shines through"; key: "background-blur"; prop: "backgroundBlur" }
                 Amount { text: "Padding"; key: "window-padding"; prop: "windowPadding"; to: 48; digits: 0 }
                 Amount { text: "Padding, sides"; key: "window-padding-x"; prop: "windowPaddingX"; from: -1; to: 48; digits: 0 }
                 Amount { text: "Padding, ends"; key: "window-padding-y"; prop: "windowPaddingY"; from: -1; to: 48; digits: 0 }

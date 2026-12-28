@@ -26,7 +26,7 @@ endif()
 # Everything but main(), shared by the application and its tests.
 qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
-    src/app.cpp src/app.h src/config.cpp src/config.h src/fonts.cpp src/fonts.h src/bidi.cpp src/bidi.h src/glyphs.cpp src/glyphs.h
+    src/app.cpp src/app.h src/config.cpp src/config.h src/fonts.cpp src/fonts.h src/bidi.cpp src/bidi.h src/blur.cpp src/blur.h src/glyphs.cpp src/glyphs.h
     src/extras.cpp src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
     src/tmux.cpp src/tmux.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
@@ -44,6 +44,27 @@ find_package(LayerShellQt QUIET) # the drop-down window on Wayland
 if(LayerShellQt_FOUND)
     target_link_libraries(axetermcore PUBLIC LayerShellQt::Interface)
     target_compile_definitions(axetermcore PRIVATE AXETERM_LAYER_SHELL)
+endif()
+
+if(NOT APPLE) # blur behind see-through windows on Wayland
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+    endif()
+    find_program(WAYLAND_SCANNER wayland-scanner)
+    if(WAYLAND_CLIENT_FOUND AND WAYLAND_SCANNER)
+        set(effect "${CMAKE_SOURCE_DIR}/protocols/ext-background-effect-v1.xml")
+        set(effect_dir "${CMAKE_BINARY_DIR}/protocols")
+        file(MAKE_DIRECTORY "${effect_dir}")
+        add_custom_command(OUTPUT "${effect_dir}/ext-background-effect-v1.h" "${effect_dir}/ext-background-effect-v1.c"
+            COMMAND "${WAYLAND_SCANNER}" client-header "${effect}" "${effect_dir}/ext-background-effect-v1.h"
+            COMMAND "${WAYLAND_SCANNER}" private-code "${effect}" "${effect_dir}/ext-background-effect-v1.c"
+            DEPENDS "${effect}" VERBATIM)
+        target_sources(axetermcore PRIVATE "${effect_dir}/ext-background-effect-v1.h" "${effect_dir}/ext-background-effect-v1.c")
+        target_include_directories(axetermcore PRIVATE "${effect_dir}")
+        target_link_libraries(axetermcore PUBLIC PkgConfig::WAYLAND_CLIENT)
+        target_compile_definitions(axetermcore PRIVATE AXETERM_BLUR)
+    endif()
 endif()
 
 qt_add_shaders(axetermcore shaders PREFIX "/axeterm" GLSL "300es,330" HLSL 50 MSL 12 FILES
