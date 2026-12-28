@@ -39,15 +39,16 @@ Item {
                 anchors.right: parent.right; spacing: 8
                 Text { visible: dialog.careful; anchors.verticalCenter: parent.verticalCenter; text: "Y, or a click"; color: dialog.cfg.foreground; opacity: 0.5; font { family: dialog.cfg.opts.fontFamily; pixelSize: 11 } }
                 Repeater {
-                    model: ["Cancel", dialog.verb]
+                    model: dialog.then ? ["Cancel", dialog.verb] : [dialog.verb] // nothing to decide, only to read
                     Rectangle {
                         id: b
                         required property int index
                         required property string modelData
                         width: t.implicitWidth + 28; height: 30; radius: 7
-                        color: index ? dialog.cfg.accent : Qt.alpha(dialog.cfg.foreground, 0.12)
-                        Text { id: t; anchors.centerIn: parent; text: b.modelData; color: b.index ? dialog.cfg.background : dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12; bold: true } }
-                        MouseArea { anchors.fill: parent; onClicked: dialog.finish(b.index === 1) }
+                        readonly property bool yes: index === (dialog.then ? 1 : 0)
+                        color: yes ? dialog.cfg.accent : Qt.alpha(dialog.cfg.foreground, 0.12)
+                        Text { id: t; anchors.centerIn: parent; text: b.modelData; color: b.yes ? dialog.cfg.background : dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12; bold: true } }
+                        MouseArea { anchors.fill: parent; onClicked: dialog.finish(b.yes) }
                     }
                 }
             }

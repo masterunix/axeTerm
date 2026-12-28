@@ -24,6 +24,7 @@
 namespace {
 constexpr int kDeep = 96, kFiles = 20;
 std::atomic<qint64> g_since = 0;  // when this step began; 0 while there is nothing to do
+std::atomic<qint64> g_busy = 0;   // all of the steps before it together
 void *g_frames[kDeep];
 std::atomic<int> g_watches = 0;   // odd: somebody watches. Every begin() and end() adds one
 std::atomic<int> g_count = -1;    // of those, once the main thread has written them down
@@ -31,6 +32,13 @@ pthread_t g_main;
 long g_thread = 0;
 
 qint64 now() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// One step is over. next: when the next one has begun, without a pause if there was none
+void rest(qint64 next)
+{
+    if (const qint64 since = g_since) g_busy += (next ? next : now()) - since;
+    g_since = next;
+}
 
 // In the main thread, wherever that is right now
 void look(int)
@@ -69,29 +77,45 @@ QByteArray waitsFor()
     return s;
 }
 
+QByteArray whereItIs()
+{
+    g_count = -1;
+    pthread_kill(g_main, SIGUSR2);
+    for (int i = 0; i < 100 && g_count < 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const int n = g_count;
+    QByteArray s;
+    for (int i = 0; i < n; ++i) s += nameOf(g_frames[i]) + '\n';
+    return n < 0 ? "asleep in the system\n" + waitsFor() : s;
+}
+
 void watch(const QString folder, const int longerThan, const int turn)
 {
     const auto pause = std::chrono::milliseconds(qBound(20, longerThan / 2, 1000));
-    for (qint64 told = 0; g_watches == turn;) {
+    qint64 told = 0, busy = 0, at = now(), restless = 0, quiet = 0; // restless: how long without a rest; quiet: until when that is no news
+    while (g_watches == turn) {
         std::this_thread::sleep_for(pause);
-        const qint64 since = g_since;
-        if (!since || since == told || now() - since < longerThan) continue;
-        told = since;
-        g_count = -1;
-        pthread_kill(g_main, SIGUSR2);
-        for (int i = 0; i < 100 && g_count < 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        QByteArray s = "axeTerm " AXETERM_VERSION " " AXETERM_COMMIT "\n" + QDateTime::currentDateTime().toString(Qt::ISODate).toLatin1() + ": nothing has moved for " + QByteArray::number(now() - since) + " ms. It was here:\n\n";
-        const int n = g_count;
-        for (int i = 0; i < n; ++i) s += nameOf(g_frames[i]) + '\n';
-        if (n < 0) s += "asleep in the system\n";
-        s += waitsFor();
+        const qint64 since = g_since, time = now(), worked = g_busy + (since ? time - since : 0);
+        restless = worked - busy >= (time - at) * 9 / 10 ? restless + time - at : 0;
+        busy = worked;
+        at = time;
+        const bool stands = since && since != told && time - since >= longerThan;
+        if (!stands && (restless < 5 * longerThan || time < quiet)) continue;
+        QByteArray s = "axeTerm " AXETERM_VERSION " " AXETERM_COMMIT "\n" + QDateTime::currentDateTime().toString(Qt::ISODate).toLatin1();
+        if (stands) s += ": nothing has moved for " + QByteArray::number(time - since) + " ms. It was here:\n\n" + whereItIs();
+        else {
+            s += ": without a rest for " + QByteArray::number(restless) + " ms. Five moments of it:\n";
+            for (int i = 0; i < 5; ++i) { s += '\n' + whereItIs(); std::this_thread::sleep_for(std::chrono::milliseconds(70)); }
+            quiet = now() + 10 * 60'000;
+            restless = 0;
+        }
+        if (stands) told = since;
         if (!QDir().mkpath(folder)) continue;
         QFile f(folder + '/' + QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss") + '_' + QString::number(getpid()) + ".txt");
         if (!f.open(QIODevice::WriteOnly)) continue;
         f.write(s);
         f.flush();
-        while (g_since == since && g_watches == turn) std::this_thread::sleep_for(pause);
-        f.write("\nIt went on after " + QByteArray::number(now() - since) + " ms.\n");
+        while (stands && g_since == since && g_watches == turn) std::this_thread::sleep_for(pause);
+        if (stands) f.write("\nIt went on after " + QByteArray::number(now() - since) + " ms.\n");
         f.close();
         const QStringList all = QDir(folder).entryList({"*.txt"}, QDir::Files, QDir::Name);
         for (qsizetype i = 0; i + kFiles < all.size(); ++i) QFile::remove(folder + '/' + all[i]);
@@ -116,8 +140,8 @@ void Watch::begin(const QString &folder, int longerThan)
     if (g_watches % 2) return;
     static bool heard = false;
     if (!std::exchange(heard, true)) {
-        QObject::connect(loop, &QAbstractEventDispatcher::awake, qApp, [] { g_since = g_watches % 2 ? now() : 0; }, Qt::DirectConnection);
-        QObject::connect(loop, &QAbstractEventDispatcher::aboutToBlock, qApp, [] { g_since = 0; }, Qt::DirectConnection);
+        QObject::connect(loop, &QAbstractEventDispatcher::awake, qApp, [] { rest(g_watches % 2 ? now() : 0); }, Qt::DirectConnection);
+        QObject::connect(loop, &QAbstractEventDispatcher::aboutToBlock, qApp, [] { rest(0); }, Qt::DirectConnection);
     }
     const int turn = ++g_watches;
     try { std::thread(watch, folder, longerThan, turn).detach(); } catch (const std::system_error &) { ++g_watches; } // no room for it: then nobody watches

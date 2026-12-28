@@ -384,6 +384,18 @@ private slots:
         QFile f(folder + '/' + files()[0]);
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QString all = QString::fromUtf8(f.readAll());
+        // And one that never rests, with steps that are short
+        Watch::begin(folder, 200);
+        const auto stop = std::chrono::steady_clock::now() + std::chrono::milliseconds(2600);
+        QTimer busy;
+        connect(&busy, &QTimer::timeout, this, [&] { const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(30); while (std::chrono::steady_clock::now() < until) {} if (until > stop) busy.stop(); });
+        busy.start(0);
+        QTRY_VERIFY(!busy.isActive());
+        Watch::end();
+        QTest::qWait(250);
+        bool said = false;
+        for (const QString &name : files()) { QFile g(folder + '/' + name); if (g.open(QIODevice::ReadOnly)) said |= g.readAll().contains("without a rest for"); }
+        QVERIFY(said);
         QVERIFY2(all.contains("nothing has moved for") && all.contains("It went on after") && all.contains("test_ui+0x") && all.contains(QRegularExpression("nanosleep|_nanosleep|__semwait|clock_nanosleep")), qPrintable(all));
     }
     void whatCameWithTheMenus()
