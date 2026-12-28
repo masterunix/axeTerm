@@ -151,7 +151,9 @@ private:
     QQmlComponent m_component, m_pane;
     QObject *m_webProfile = nullptr;
     class QProcess *m_awake = nullptr;
-    QStringList m_folders;
+    QStringList m_visited; // folders, since the list was last written
+    static QString foldersFile();
+    void writeFolders();
     QTimer m_foldersTimer;
     QHash<QString, QStringList> m_recent;
     QString m_notes, m_notesOnDisk;

@@ -51,15 +51,8 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     connect(Config::instance(), &Config::changed, this, [this] { countBells(); });
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_notesTimer.isActive()) writeNotes(); if (m_badge) qGuiApp->setBadgeNumber(0); });
     m_foldersTimer.setSingleShot(true);
-    connect(&m_foldersTimer, &QTimer::timeout, this, [this] {
-        const QString file = QFileInfo(sessionFile()).absolutePath() + "/folders";
-        QDir().mkpath(QFileInfo(file).absolutePath());
-        QSaveFile f(file);
-        if (!f.open(QIODevice::WriteOnly)) return;
-        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-        f.write(m_folders.join('\n').toUtf8() + '\n');
-        f.commit();
-    });
+    connect(&m_foldersTimer, &QTimer::timeout, this, &App::writeFolders);
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_foldersTimer.isActive()) writeFolders(); });
     qmlRegisterType<PixelRatio>("AxeTerm", 1, 0, "PixelRatio");
     qmlRegisterType<TerminalView>("AxeTerm", 1, 0, "TerminalView");
     qmlRegisterSingletonInstance("AxeTerm", 1, 0, "Config", config);
@@ -292,22 +285,35 @@ QQuickItem *App::createPane(QQuickItem *page, const QVariantMap &properties)
     return o;
 }
 
+// Other axeTerms write there as well, see addRecent(). What this one has seen since it last wrote comes first.
+QString App::foldersFile() { return QFileInfo(sessionFile()).absolutePath() + "/folders"; }
 QStringList App::folders()
 {
-    if (m_folders.isEmpty()) {
-        QFile f(QFileInfo(sessionFile()).absolutePath() + "/folders");
-        if (f.open(QIODevice::ReadOnly)) m_folders = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
-    }
-    return m_folders;
+    QStringList l = m_visited;
+    if (QFile f(foldersFile()); f.open(QIODevice::ReadOnly)) l << QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+    l.removeDuplicates();
+    return l.mid(0, 200);
 }
 
 void App::visited(const QString &dir)
 {
     if (dir.isEmpty() || dir == QDir::homePath() || dir.contains('\n') || folders().value(0) == dir) return;
-    m_folders.removeAll(dir);
-    m_folders.prepend(dir);
-    m_folders = m_folders.mid(0, 200);
+    m_visited.removeAll(dir);
+    m_visited.prepend(dir);
     m_foldersTimer.start(1000);
+}
+
+void App::writeFolders()
+{
+    QDir().mkpath(QFileInfo(foldersFile()).absolutePath());
+    QLockFile lock(foldersFile() + ".lock");
+    if (!lock.tryLock(1000)) return;
+    const QStringList all = folders();
+    QSaveFile f(foldersFile());
+    if (!f.open(QIODevice::WriteOnly)) return;
+    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    f.write(all.join('\n').toUtf8() + '\n');
+    if (f.commit()) m_visited.clear();
 }
 
 // A window that comes out of an edge of the screen, over everything else.

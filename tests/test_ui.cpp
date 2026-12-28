@@ -224,6 +224,22 @@ private slots:
         QVERIFY(hook(R"({"hook_event_name":"SessionEnd","reason":"other"})"));
         QTRY_VERIFY(!js("page.agent.state").isValid() || js("page.agent.state").toString().isEmpty());
     }
+    void foldersOfAllWindowsAreKept()
+    {
+        // Every window may be an axeTerm of its own, and all write the same file
+        m_app->visited("/usr/lib");
+        const auto file = [&] { for (QDirIterator it(m_dir.path(), {"folders"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) return it.next(); return QString(); };
+        const auto kept = [&] { QFile f(file()); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList(); };
+        QTRY_COMPARE(kept().value(0), QString("/usr/lib"));
+        QFile f(file());
+        QVERIFY(f.open(QIODevice::WriteOnly)); // another one, meanwhile
+        f.write("/from/another\n/usr/lib\n");
+        f.close();
+        QCOMPARE(m_app->folders().mid(0, 2), (QStringList{"/from/another", "/usr/lib"}));
+        m_app->visited("/usr/share");
+        QCOMPARE(m_app->folders().mid(0, 3), (QStringList{"/usr/share", "/from/another", "/usr/lib"})); // at once
+        QTRY_COMPARE(kept().mid(0, 3), (QStringList{"/usr/share", "/from/another", "/usr/lib"}));
+    }
     void panesAreListedInOrder()
     {
         m_app->listen();
