@@ -804,6 +804,38 @@ private slots:
         QVERIFY(!times.isEmpty());
         for (qsizetype i = 1; i < times.size(); ++i) QVERIFY2(times[i][1].toDouble() >= times[i - 1][1].toDouble(), QJsonDocument(times).toJson(QJsonDocument::Compact).constData());
     }
+    void timesGoWithTheirLines()
+    {
+        // Folding, opening and clearing move lines. When each was printed goes along.
+        const QString one = "printf '\\033]133;A\\007$ \\033]133;B\\007%1\\n\\033]133;C\\0071\\n2\\n3\\n\\033]133;D;0\\007'; ";
+        file("steps.sh", (one.arg("a") + "sleep 1.1; " + one.arg("b") + "sleep 1.1; " + one.arg("c") + "printf '\\033]133;A\\007$ end'; sleep 60").toUtf8());
+        auto *t = open("sh " + m_dir.filePath("steps.sh"));
+        QTRY_VERIFY(t->screenText().contains("end"));
+        const auto times = [&] { // of each line
+            bool alternate = false;
+            const QByteArray all = t->contents(&alternate);
+            const QJsonArray l = QJsonDocument::fromJson(all.left(all.indexOf('\n'))).object().value("times").toArray();
+            QList<qint64> of;
+            for (int line = 0; line < t->screenText().trimmed().count('\n') + 1; ++line) {
+                of << 0;
+                for (const QJsonValue &v : l) if (v[0].toInt() <= line) of.last() = qint64(v[1].toDouble());
+            }
+            return of;
+        };
+        const auto before = times();
+        QCOMPARE(before.size(), 13);
+        QVERIFY(before[0] > 0 && before[0] < before[4] && before[4] < before[8] && before[3] == before[0]);
+        QCOMPARE(t->fold("all"), 9);
+        QCOMPARE(times(), (QList<qint64>{before[0], before[0], before[4], before[4], before[8], before[8], before[8]}));
+        QVERIFY(t->unfold(-1));
+        QCOMPARE(times(), before);
+        QVERIFY(t->fold("output") > 0); // the last one only
+        QCOMPARE(times().mid(0, 9), before.mid(0, 9));
+        QVERIFY(t->unfold(-1));
+        QCOMPARE(times(), before);
+        QVERIFY(t->clearAbove("prompt") > 0);
+        QCOMPARE(times(), QList<qint64>{before[12]});
+    }
     void marksGoWithTheirRows()
     {
         // Development servers, among others, begin a new page where the old one is. Prompts that were there are gone, and what

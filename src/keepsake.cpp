@@ -235,7 +235,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
         if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) marks.insert(c.y, &m);
     // And when each was printed, the last time if several
     QMap<uint32_t, qint64> stamps;
-    if (!lineOf) for (const Stamp &t : m_times)
+    for (const Stamp &t : m_times)
         if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(t.ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) stamps[c.y] = t.at;
     qint64 above = 0; // programs may go back up: what is below is not older than that
     for (auto t = stamps.begin(); t != stamps.end();) if (t.value() < above) t = stamps.erase(t); else above = (t++).value();
@@ -612,6 +612,19 @@ QList<QByteArray> TerminalView::styles(const QList<QByteArray> &lines, qsizetype
 
 static const QByteArray kPlain = "\x1b[0m\x1b]8;;\x1b\\";
 
+// When lines were printed ([line, time], in order), after the lines have moved: to where, or -1. Of several on one line the last counts.
+static QJsonArray moved(const QJsonArray &times, const std::function<int(int)> &to)
+{
+    QJsonArray l;
+    for (const QJsonValue &t : times) {
+        const int line = to(t[0].toInt());
+        if (line < 0) continue;
+        if (!l.isEmpty() && l.last()[0].toInt() == line) l.removeLast();
+        l << QJsonArray{line, t[1]};
+    }
+    return l;
+}
+
 // Puts one line in the place of each of these ranges, which are in order. How many went
 int TerminalView::hide(Text &t, const QList<std::pair<int, int>> &ranges)
 {
@@ -635,7 +648,8 @@ int TerminalView::hide(Text &t, const QList<std::pair<int, int>> &ranges)
             if (const int out = m.value("out").toInt(-1); out >= 0) m["out"] = out - first;
             inside << m;
         }
-        const QJsonObject o{{"text", QString::fromLatin1((style[first] + t.lines.mid(first, count).join('\n')).toBase64())}, {"marks", inside}};
+        const QJsonArray when = moved(t.head.value("times").toArray(), [&](int l) { return l >= first && l <= end ? l - first : -1; });
+        const QJsonObject o{{"text", QString::fromLatin1((style[first] + t.lines.mid(first, count).join('\n')).toBase64())}, {"marks", inside}, {"times", when}};
         n.watch = int(n.lines.size());
         n.marks << QJsonObject{{"l", first}, {"exit", -1}, {"manual", true}, {"fold", QString::fromLatin1(qCompress(QJsonDocument(o).toJson(QJsonDocument::Compact)).toBase64())}};
         for (; line <= end; ++line) to[line] = int(n.lines.size());
@@ -649,6 +663,7 @@ int TerminalView::hide(Text &t, const QList<std::pair<int, int>> &ranges)
     keepMarks(INT_MAX);
     for (QJsonObject &m : n.marks)
         for (const char *k : {"l", "out"}) if (const int l = m.value(k).toInt(-1); l >= 0) m[k] = to.value(l);
+    n.head["times"] = moved(t.head.value("times").toArray(), [&](int l) { return to.value(l, -1); });
     t = n;
     return sum;
 }
@@ -842,6 +857,8 @@ bool TerminalView::unfold(int row)
             QList<int> to(t.lines.size() + 1, 0);
             qsizetype mark = 0;
             QList<qsizetype> own; // marks of the outer text, still by their old lines
+            QMap<int, QJsonValue> times;
+            QSet<int> shut; // lines that stood for others: those know their times
             for (int line = 0; line <= t.lines.size(); ++line) {
                 to[line] = int(n.lines.size());
                 QList<QByteArray> instead;
@@ -857,6 +874,8 @@ bool TerminalView::unfold(int row)
                         again |= wanted < 0 && k.contains("fold");
                         n.marks << k;
                     }
+                    if (o.contains("times")) shut << line;
+                    for (const QJsonValue &v : o.value("times").toArray()) times[v[0].toInt() + to[line]] = v[1];
                     ++opened;
                     n.watch = to[line];
                 }
@@ -867,6 +886,10 @@ bool TerminalView::unfold(int row)
                 for (const char *k : {"l", "out"}) if (const int l = n.marks[i].value(k).toInt(-1); l >= 0) n.marks[i][k] = to.value(l);
             if (!opened) break;
             done += opened;
+            for (const QJsonValue &v : moved(t.head.value("times").toArray(), [&](int l) { return shut.contains(l) ? -1 : to.value(l, -1); })) times[v[0].toInt()] = v[1];
+            QJsonArray all;
+            for (auto it = times.cbegin(); it != times.cend(); ++it) all << QJsonArray{it.key(), it.value()};
+            n.head["times"] = all;
             t = n;
         }
         if (wanted < 0) t.watch = -1;
@@ -886,6 +909,7 @@ int TerminalView::clearAbove(const QString &what)
         const QByteArray style = styles(t.lines, first + 1).last();
         t.lines.remove(0, first);
         t.lines.first().prepend(style);
+        t.head["times"] = moved(t.head.value("times").toArray(), [&](int l) { return qMax(0, l - first); });
         t.marks.removeIf([&](const QJsonObject &m) { return m.value("l").toInt() < first; });
         for (QJsonObject &m : t.marks) { m["l"] = m.value("l").toInt() - first; if (const int out = m.value("out").toInt(-1); out >= 0) m["out"] = out - first; }
         return first;
