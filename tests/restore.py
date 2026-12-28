@@ -469,6 +469,135 @@ def tmuxEndedMeanwhile(w):
         tmux("kill-server")
 
 
+ASKS = r"""
+import json, os, select, sys, time, tty
+tty.setraw(0)
+def ask(question):
+    os.write(1, question)
+    got, end = b"", time.time() + 2
+    while time.time() < end:
+        if select.select([0], [], [], 0.12)[0]: got += os.read(0, 4096)
+        elif got: break
+    return got.decode(errors="replace").replace("\x1b", "^")
+def look():
+    r = {f"mode {n}": ask(b"\x1b[?%d$p" % n) for n in (1, 6, 7, 25, 66, 1000, 1002, 1003, 1004, 1006, 1007, 1049, 2004, 2026, 2027, 2031)}
+    r.update({"insert": ask(b"\x1b[4$p"), "kitty keys": ask(b"\x1b[?u"), "other keys": ask(b"\x1b[?4m"), "cursor": ask(b"\x1bP$q q\x1b\\"), "region": ask(b"\x1bP$qr\x1b\\"), "sides": ask(b"\x1bP$qs\x1b\\"), "mode 69": ask(b"\x1b[?69$p"),
+              "style": ask(b"\x1bP$qm\x1b\\"), "place": ask(b"\x1b[6n"), "color 1": ask(b"\x1b]4;1;?\x07"), "color 2": ask(b"\x1b]4;2;?\x07"), "text": ask(b"\x1b]10;?\x07"), "background": ask(b"\x1b]11;?\x07")})
+    return r
+screen, out = sys.argv[1:]
+if screen == "changed": # what was so when the full-screen program began is not so any more
+    os.write(1, b"\x1b[?25l\x1b[?1h\x1b[?1002h\x1b[?2004h\x1b[?7l\x1b=\x1b[4h\x1b[>4;2m\x1b[4;9r\x1b]4;1;rgb:12/34/56\x07\x1b[3 q\x1b(0\x1b[?1049h\x1b[2J\x1b[H"
+             b"\x1b[?25h\x1b[?1l\x1b[?1002l\x1b[?2004l\x1b[?7h\x1b>\x1b[4l\x1b[>4;0m\x1b[r\x1b[5;5H\x1b]104;1\x07\x1b[0 q\x1b(B")
+elif screen == "margins": # places count from the corner of the region, and there is one at the sides too
+    os.write(1, b"\x1b[?69h\x1b[4;14r\x1b[11;40s\x1b[?6h\x1b[3;5H")
+elif screen == "edge": # the next letter goes to the next line
+    os.write(1, b"\r" + b"e" * os.get_terminal_size().columns)
+else: os.write(1, (b"\x1b[?1049h\x1b[2J\x1b[H" if screen == "alternate" else b"") + b"\x1b[?1h\x1b[?25l\x1b[?1002h\x1b[?1004h\x1b[?1006h\x1b[?2004h\x1b[?2031h\x1b[?7l\x1b=\x1b[>1u\x1b[=13u\x1b[>4;2m\x1b[5 q"
+         b"\x1b[3;12r\x1b[7;9H\x1b]4;1;rgb:12/34/56\x07\x1b]11;rgb:01/02/03\x07\x1b[1;31;44m\x1b[4h\x1b(0")
+time.sleep(0.3)
+for n in "12":
+    while n == "2" and not os.path.exists(out + ".go"): time.sleep(0.1)
+    time.sleep(0.3)
+    while select.select([0], [], [], 0)[0]: os.read(0, 4096)
+    with open(out + ".new", "w") as f: json.dump(look(), f)
+    os.rename(out + ".new", out + n)
+os.write(1, b"x")
+with open(out + ".new", "w") as f: json.dump(ask(b"\x1b[6n"), f)
+os.rename(out + ".new", out + "3")
+while not os.path.exists(out + ".end"): time.sleep(0.1)
+if screen in ("alternate", "changed"): os.write(1, b"\x1b[?1049l")
+time.sleep(60)
+"""
+
+
+def agreementsHold(w):
+    """What a program and its terminal have agreed on holds when another axeTerm takes over: it asks for each before and after. Twice, and nobody looks at these tabs."""
+    with open(w.home + "/asks.py", "w") as f:
+        f.write(ASKS)
+    kinds = ("ordinary", "alternate", "changed", "margins", "edge", "cleared")
+    a = w.start()
+    a.first()
+    pane = {}
+    for k in kinds:
+        before = {p["pane"] for p in a.panes()}
+        a.act("new_tab")
+        pane[k] = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] not in before], "a tab")[0]
+        a.shows("box$", pane[k])
+        a.send(f"seq 5; python3 {w.home}/asks.py {k} {w.home}/{k}\r" if k != "cleared" else "seq 5\r", pane[k])
+        if k == "cleared":
+            a.shows("\n5\n", pane[k])
+            a.send(f"python3 {w.home}/asks.py {k} {w.home}/{k}\r", pane[k])
+    a.act("goto_tab:1")
+    out = lambda k, n: f"{w.home}/{k}{n}"
+    w.wait(lambda: all(os.path.exists(out(k, 1)) for k in kinds), "the first answers", 30)
+    a.act("clear_above", pane["cleared"])  # takes the text out and puts it back
+    assert "\n4\n" not in a.text(pane["cleared"]), a.text(pane["cleared"])
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    pid = next(int(p) for p in os.listdir("/proc") if p.isdigit() and cat(f"/proc/{p}/comm").strip() == "axeterm" and w.dir in cat(f"/proc/{p}/environ"))
+    time.sleep(1.5)
+    Term(w, None, a.path).saved()
+    os.kill(pid, signal.SIGKILL)
+    time.sleep(0.5)
+    b = w.start()
+    time.sleep(1.5)
+    for k in kinds:
+        open(out(k, ".go"), "w").close()
+    w.wait(lambda: all(os.path.exists(out(k, 3)) for k in kinds), "the answers afterwards", 30)
+    different = {}
+    for k in kinds:
+        x, y = json.loads(cat(out(k, 1))), json.loads(cat(out(k, 2)))
+        assert len(x) > 27, x
+        different.update({f"{k}: {n}": (x[n], y[n]) for n in x if x[n] != y[n] and (k, n) != ("cleared", "place")})
+    assert "1212" in json.loads(cat(out("ordinary", 1)))["color 1"]
+    if not json.loads(cat(out("edge", 3))).endswith(";2R"):
+        different["edge: the next letter"] = json.loads(cat(out("edge", 3)))
+    for k, letter in (("ordinary", "\u2502"), ("alternate", "\u2502"), ("changed", "x"), ("edge", "x")):
+        if letter not in b.text(pane[k]).splitlines()[-1]:
+            different[f"{k}: a letter"] = (letter, b.text(pane[k])[-60:])
+        open(out(k, ".end"), "w").close()
+    time.sleep(0.6)
+    for k in ("alternate", "changed"):
+        if "asks.py" not in b.text(pane[k]):
+            different[f"{k}: what is behind it"] = b.text(pane[k])[-60:]
+    assert not different, "\n".join(f"{n}: {v}" for n, v in different.items())
+
+
+def fullScreenIsOver(w):
+    """A full-screen program that ends right after another axeTerm took over is gone, also for the one after that. And a screen that was cleared stays so."""
+    with open(w.home + "/full.py", "w") as f:
+        f.write("import os, time\nos.write(1, b'\\x1b[?1049h\\x1b[HOLD-SCREEN')\nwhile not os.path.exists('go'): time.sleep(0.05)\nos.write(1, b'\\x1b[?1049l')\nprint('it-is-over')\n")
+    a = w.start()
+    one = a.first()
+    a.act("new_tab")
+    two = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] != one], "a tab")[0]
+    a.shows("box$", two)
+    a.send("seq 1000 1200; printf '\\033[H\\033[2J'; read -r x; printf '\\0337\\033[5;1Hfifth-row\\0338'; read -r y\r", two)
+    a.send("python3 full.py\r", one)
+    a.shows("OLD-SCREEN", one)
+    time.sleep(0.5)
+    a.saved()
+    a.ends(signal.SIGKILL)
+    open(w.home + "/go", "w").close()
+    time.sleep(0.3)
+    b = w.start()
+    b.shows("it-is-over", one)
+    b.send("\r", two)
+    b.shows("fifth-row", two)
+    rows = b.text(two).splitlines()
+    at = next(i for i, r in enumerate(rows) if r.startswith("fifth-row"))
+    assert at >= 4 and not "".join(rows[at - 4:at]).strip(), rows[max(0, at - 8):]
+    b.saved()
+    time.sleep(1)
+    b.ends(signal.SIGKILL)
+    time.sleep(0.5)
+    c = w.start()
+    time.sleep(1.5)
+    assert "it-is-over" in c.text(one) and "OLD-SCREEN" not in c.text(one), c.text(one)
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1190,7 +1319,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

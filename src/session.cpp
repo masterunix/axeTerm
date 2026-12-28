@@ -638,7 +638,7 @@ Session::Past Session::past(const QString &pane)
     };
     p.text = TerminalView::lastLines(read(pane), Config::instance()->value("restore-lines").toInt()); // which may have been more then
     p.alternate = read(pane + ".alt");
-    QFile::remove(file(pane + ".alt"));
+    if (!m_alive.contains(pane)) QFile::remove(file(pane + ".alt")); // it may not print anything before the next one has to know
     return p;
 }
 

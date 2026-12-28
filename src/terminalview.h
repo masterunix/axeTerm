@@ -334,13 +334,14 @@ private:
     void listenToPty();
     void showPast(const QByteArray &text, const QByteArray &alternate, bool lives);
     void takeUp(int fd, pid_t pid);
-    int lastRowWithText() const; // of the screen, not the scrollback
+    int lastRowWithText(int none = 0) const; // of the screen, not the scrollback
     GhosttyTrackedGridRef m_watched = nullptr;
     struct Text { QJsonObject head; QList<QByteArray> lines; QList<QJsonObject> marks; int watch = -1; }; // watch: the line to have in view
     static Text parse(const QByteArray &contents);
     static QList<QByteArray> styles(const QList<QByteArray> &lines, qsizetype count);
     static int hide(Text &t, const QList<std::pair<int, int>> &ranges);
     void replay(const Text &t);
+    void resume(const QJsonObject &head);
     bool rework(const std::function<int(Text &, const QList<int> &)> &edit, int *result = nullptr);
     void typeLater();
     bool readPty();
@@ -485,6 +486,8 @@ private:
     QString m_tty;     // and its terminal
     QList<int> m_shellJobs; // groups of processes that the shell calls its jobs, as of its last prompt
     void setShellJobs(const QString &numbers);
+    struct { GhosttyCursorStyle style = GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW; bool blinks = false; } m_shape; // of the cursor as the program wants it; hollow: not known yet
+    QByteArray manner() const; // the codes for it, and for the colors a program has set
     QString inFront() const;
     bool leadsToTmux() const; // tmux -CC runs in here, although it did not begin with us
     void openGate();          // from now on tmux speaks here, and no program

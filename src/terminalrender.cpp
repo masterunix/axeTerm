@@ -834,6 +834,7 @@ void TerminalView::updatePolish()
     }
     auto cur = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur);
+    m_shape = {cur.visual_style, cur.blinking};
     if (m_look.ownCursor) { // whatever the program asked for
         cur.visual_style = m_look.cursorStyle;
         cur.blinking = m_look.cursorBlink;

@@ -65,12 +65,37 @@ void TerminalView::typeLater()
     writePty(std::exchange(m_later, {}));
 }
 
+// What is as it is by default is left out, or a look chosen later would not count.
+QByteArray TerminalView::manner() const
+{
+    QByteArray out;
+    const auto same = [](const GhosttyColorRgb &a, const GhosttyColorRgb &b) { return a.r == b.r && a.g == b.g && a.b == b.b; };
+    const auto say = [&](const QByteArray &which, const GhosttyColorRgb &c) {
+        out += "\x1b]" + which + ";rgb:" + QByteArray::number(c.r, 16).rightJustified(2, '0') + '/' + QByteArray::number(c.g, 16).rightJustified(2, '0') + '/' + QByteArray::number(c.b, 16).rightJustified(2, '0') + "\x1b\\";
+    };
+    static constexpr struct { const char *code; GhosttyTerminalData now, own; } single[] = {
+        {"10", GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND, GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND_DEFAULT},
+        {"11", GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT},
+        {"12", GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, GHOSTTY_TERMINAL_DATA_COLOR_CURSOR_DEFAULT}};
+    for (const auto &c : single) {
+        GhosttyColorRgb now{}, own{};
+        if (ghostty_terminal_get(m_term, c.now, &now) != GHOSTTY_SUCCESS) continue;
+        if (ghostty_terminal_get(m_term, c.own, &own) != GHOSTTY_SUCCESS || !same(now, own)) say(c.code, now);
+    }
+    GhosttyColorRgb now[256], own[256];
+    if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE, now) == GHOSTTY_SUCCESS && ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, own) == GHOSTTY_SUCCESS)
+        for (int i = 0; i < 256; ++i) if (!same(now[i], own[i])) say("4;" + QByteArray::number(i), now[i]);
+    const int shape = m_shape.style == GHOSTTY_CURSOR_STYLE_BLOCK ? 1 : m_shape.style == GHOSTTY_CURSOR_STYLE_UNDERLINE ? 3 : m_shape.style == GHOSTTY_CURSOR_STYLE_BAR ? 5 : 0;
+    if (shape && (m_shape.style != m_look.cursorStyle || m_shape.blinks != m_look.cursorBlink)) out += "\x1b[" + QByteArray::number(shape + !m_shape.blinks) + " q";
+    return out;
+}
+
 // A line of JSON, then the text with its colors. Rows that belong to one line are one line, so that
 // it fits a window of any width.
 QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf) const
 {
     auto get = [&](GhosttyTerminalData d, auto v) { ghostty_terminal_get(m_term, d, &v); return v; };
-    QJsonObject h{{"cols", m_cols}, {"rows", m_rows}, {"at", double(QDateTime::currentMSecsSinceEpoch())}};
+    QJsonObject h{{"cols", m_cols}, {"rows", m_rows}, {"at", double(QDateTime::currentMSecsSinceEpoch())}, {"manner", QString::fromLatin1(manner().toBase64())}};
     *alternate = get(GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, GHOSTTY_TERMINAL_SCREEN_PRIMARY) == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
     if (*alternate) return QJsonDocument(h).toJson(QJsonDocument::Compact) + '\n' + format(m_term, GHOSTTY_FORMATTER_EXTRAS_ALL & ~GHOSTTY_FORMATTER_EXTRA_PALETTE, false, nullptr);
 
@@ -136,13 +161,35 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     GhosttySelection one{};
     if (at(GHOSTTY_POINT_TAG_ACTIVE, 0, 0, &one.start)) {
         one.end = one.start;
-        const QByteArray cell = format(m_term, GHOSTTY_FORMATTER_EXTRAS_NONE, false, &one);
-        QByteArray modes = format(m_term, GHOSTTY_FORMATTER_EXTRA_MODES | GHOSTTY_FORMATTER_EXTRA_KEYBOARD | GHOSTTY_FORMATTER_EXTRA_KITTY_KEYBOARD | GHOSTTY_FORMATTER_EXTRA_CHARSETS, false, &one);
-        if (const qsizetype i = cell.isEmpty() ? -1 : modes.indexOf(cell); i >= 0) modes.remove(i, cell.size());
-        h["modes"] = QString::fromLatin1(modes.toBase64());
+        // Some of it comes before the text and some after, and the core writes no state without any text. Only this cell, then, to be cut out again.
+        constexpr uint32_t before = GHOSTTY_FORMATTER_EXTRA_MODES | GHOSTTY_FORMATTER_EXTRA_TABSTOPS;
+        constexpr uint32_t after = GHOSTTY_FORMATTER_EXTRAS_ALL & ~(before | GHOSTTY_FORMATTER_EXTRA_PALETTE | GHOSTTY_FORMATTER_EXTRA_PWD);
+        const auto with = [&](uint32_t extras) { return format(m_term, extras, false, &one); };
+        const QByteArray cell = with(GHOSTTY_FORMATTER_EXTRAS_NONE), first = with(before), all = with(before | after);
+        h["last"] = lastRowWithText(-1); // -1: it was cleared
+        h["above"] = total > uint32_t(m_rows);
+        h["first"] = QString::fromLatin1(first.chopped(cell.size()).toBase64());
+        h["then"] = QString::fromLatin1(all.mid(first.size()).toBase64());
     }
     if (!m_sshHost.isEmpty()) { h["ssh"] = m_sshHost; h["sshArgs"] = QJsonArray::fromStringList(m_sshArgs); h["remote"] = m_remoteDir; }
     return QJsonDocument(h).toJson(QJsonDocument::Compact) + '\n' + format(m_term, GHOSTTY_FORMATTER_EXTRAS_NONE, true, &s);
+}
+
+static QByteArray codes(const QJsonObject &head, const char *key) { return QByteArray::fromBase64(head.value(key).toString().toLatin1()); }
+
+// After replay(): what a program and its terminal have agreed on, and the text in the same rows, because programs count them from the top of the screen
+void TerminalView::resume(const QJsonObject &head)
+{
+    const auto put = [&](const QByteArray &b) { ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())); };
+    uint16_t at = 0;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &at);
+    const int last = head.value("last").toInt(), up = head.value("up").toInt(), rows = qBound(1, head.value("rows").toInt(m_rows), 1000);
+    // With more above the screen the last row stays where it was. Without, there was room below, and longer text takes it. The cursor may be below the text.
+    int y = at;
+    const int over = y > last && head.value("above").toBool() ? y - last : qMax(0, y - up - (rows - 1));
+    if (over > 0) { put("\x1b[9999B" + QByteArray(over, '\n')); y -= over; }
+    put("\x1b]8;;\x1b\\\x1b[0m" + codes(head, "first") + codes(head, "then"));
+    if (y != last && !mode(GHOSTTY_MODE_ORIGIN)) put("\x1b[" + QByteArray::number(qBound(0, y - up, rows - 1) + 1) + ';' + QByteArray::number(head.value("x").toInt() + 1) + 'H');
 }
 
 // lives: its program is still there, so that everything has to be exactly as it was.
@@ -174,9 +221,12 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
         put("\x1b]8;;\x1b\\\x1b[0m\r\n\x1b[2m" + kBanner + when.toUtf8() + "\x1b[0m\r\n");
         return;
     }
-    if (const int up = h.value("up").toInt(); up > 0) put("\x1b[" + QByteArray::number(up) + 'A');
-    else if (up < 0) put(QByteArray("\r\n").repeated(-up));
-    put("\x1b]8;;\x1b\\\x1b[0m\x1b[" + QByteArray::number(h.value("x").toInt() + 1) + 'G' + QByteArray::fromBase64(h.value("modes").toString().toLatin1()));
+    if (h.contains("last")) resume(h);
+    else { // of a version before 28 December 2026
+        if (const int up = h.value("up").toInt(); up > 0) put("\x1b[" + QByteArray::number(up) + 'A');
+        else if (up < 0) put(QByteArray("\r\n").repeated(-up));
+        put("\x1b]8;;\x1b\\\x1b[0m\x1b[" + QByteArray::number(h.value("x").toInt() + 1) + 'G' + codes(h, "modes"));
+    }
     m_commandRunning = h.value("running").toBool();
     m_lastCommand = h.value("command").toString();
     m_commandTimer.start();
@@ -200,8 +250,18 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
     const QJsonObject a = head(alternate);
     if (!a.isEmpty()) {
         resize(qBound(2, a.value("cols").toInt(m_cols), 2000), qBound(1, a.value("rows").toInt(m_rows), 1000));
-        put(body(alternate));
+        // It tells only what is not as usual, and what was so when its program began may be over. Go there first: leaving brings the cursor of this screen back.
+        const QByteArray there = body(alternate), here = codes(h, "first") + codes(h, "modes");
+        for (const char *way : {"\x1b[?1049h", "\x1b[?1047h", "\x1b[?47h"}) if (there.contains(way)) { put(way); break; }
+        static const QRegularExpression mode("\x1b\\[(\\??\\d+)([hl])");
+        for (auto it = mode.globalMatch(QString::fromLatin1(here)); it.hasNext();) {
+            const auto m = it.next();
+            put("\x1b[" + m.captured(1).toLatin1() + (m.captured(2) == "h" ? 'l' : 'h'));
+        }
+        put("\x1b[r\x1b[>4;0m\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b}\x1b[0\"q\x1b[0m\x1b]8;;\x1b\\");
+        put(there);
     }
+    put(codes(a.isEmpty() ? h : a, "manner"));
     QString title = m_before.title;
     title.remove(QRegularExpression("[\\x00-\\x1f\\x7f]"));
     if (!title.isEmpty()) put("\x1b]2;" + title.toUtf8() + "\x1b\\");
@@ -456,14 +516,9 @@ bool TerminalView::rework(const std::function<int(Text &, const QList<int> &)> &
     m_marks.clear();
     for (const Stamp &s : m_times) ghostty_tracked_grid_ref_free(s.ref);
     m_times.clear();
-    // The pen of a program that is in the middle of something is put aside and taken up again.
-    put("\x1b" "7\x1b[?6l\x1b[r\x1b[?7h\x1b[4l" + kPlain + "\x1b[2J\x1b[3J\x1b[H");
+    put("\x1b[?6l\x1b[?69l\x1b[r\x1b[?7h\x1b[4l" + kPlain + "\x1b[2J\x1b[3J\x1b[H");
     replay(t);
-    put("\x1b" "8");
-    // It also remembered a place. The right one is counted from the last line.
-    const int up = t.head.value("up").toInt(), last = lastRowWithText();
-    put("\x1b[" + QByteArray::number(qBound(0, last - up, m_rows - 1) + 1) + ';' + QByteArray::number(t.head.value("x").toInt() + 1) + 'H'
-        + QByteArray::fromBase64(t.head.value("modes").toString().toLatin1()));
+    resume(t.head); // the pen of a program that is in the middle of something, too
     if (m_watched) {
         GhosttyPointCoordinate at{};
         if (ghostty_tracked_grid_ref_point(m_watched, GHOSTTY_POINT_TAG_SCREEN, &at) == GHOSTTY_SUCCESS)
@@ -476,9 +531,9 @@ bool TerminalView::rework(const std::function<int(Text &, const QList<int> &)> &
     return true;
 }
 
-int TerminalView::lastRowWithText() const
+int TerminalView::lastRowWithText(int none) const
 {
-    for (int y = m_rows - 1; y > 0; --y)
+    for (int y = m_rows - 1; y >= 0; --y)
         for (int x = 0; x < m_cols; ++x) {
             GhosttyPoint p{};
             p.tag = GHOSTTY_POINT_TAG_ACTIVE;
@@ -489,7 +544,7 @@ int TerminalView::lastRowWithText() const
             if (ghostty_terminal_grid_ref(m_term, p, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_cell(&r, &c) == GHOSTTY_SUCCESS) ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
             if (cp > 0x20) return y;
         }
-    return 0;
+    return none;
 }
 
 // The rows of the selection on the whole screen
