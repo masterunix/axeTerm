@@ -126,11 +126,11 @@ Item {
         // Where a dragged tab belongs: under the mouse, once it is there. One that is larger, as those with an agent, is passed
         // where the dragged one has room behind it, or the two would change places with every movement.
         function placeFor(from, where) {
-            const long = t => !t ? 0 : strip.vertical ? t.bodyHeight : t.bodyWidth
-            const own = long(itemAtIndex(from))
+            const length = t => !t ? 0 : strip.vertical ? t.bodyHeight : t.bodyWidth
+            const own = length(itemAtIndex(from))
             let start = strip.vertical ? originY : originX, to = from
             for (let i = 0; i < count; ++i) {
-                const t = itemAtIndex(i), body = start + (t ? t.head : 0), end = body + long(t)
+                const t = itemAtIndex(i), body = start + (t ? t.head : 0), end = body + length(t)
                 if (i < from && where < Math.min(end, body + own)) return i
                 if (i > from && where >= Math.max(start, end - own)) to = i
                 start = end
