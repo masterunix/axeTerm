@@ -96,21 +96,17 @@ void Writer::run()
     for (;;) {
         m_more.wait(l, [&] { return m_ends || !m_all.empty(); });
         if (m_all.empty()) return;
-        Then then;
-        {
-            const Work work = std::move(m_all.front());
-            m_all.pop_front();
-            m_now = work.name;
-            m_busy = true;
-            l.unlock();
-            then = work.what();
-        }
+        Work work = std::move(m_all.front());
+        m_all.pop_front();
+        m_now = work.name;
+        m_busy = true;
+        l.unlock();
+        Then then = work.what();
         l.lock();
         m_busy = false;
-        if (then) {
-            m_after.push_back(std::move(then));
-            QMetaObject::invokeMethod(this, &Writer::settle, Qt::QueuedConnection);
-        }
+        // What it was given goes back as well, to be taken apart where it comes from. Not everything may be touched here.
+        m_after.push_back([then = std::move(then), given = std::move(work.what)] { if (then) then(); });
+        QMetaObject::invokeMethod(this, &Writer::settle, Qt::QueuedConnection);
         m_done.notify_all();
     }
 }

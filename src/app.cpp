@@ -775,9 +775,10 @@ QString App::stateDir() { return QFileInfo(sessionFile()).absolutePath() + "/arr
 
 void App::saveArrangement(const QString &name, const QJSValue &then, QQuickWindow *only)
 {
-    const auto done = [then](const QString &wrong, qsizetype windows = 0) { if (then.isCallable()) then.call({wrong, int(windows)}); };
-    if (name.trimmed().isEmpty()) { done(tr("It needs a name")); return; }
-    if (!QDir().mkpath(stateDir())) { done(tr("Could not make the folder %1").arg(stateDir())); return; }
+    // Shared, because a value of the script engine may not even be copied in the thread that writes.
+    const auto done = std::make_shared<const std::function<void(const QString &, qsizetype)>>([then](const QString &wrong, qsizetype windows) { if (then.isCallable()) then.call({wrong, int(windows)}); });
+    if (name.trimmed().isEmpty()) { (*done)(tr("It needs a name"), 0); return; }
+    if (!QDir().mkpath(stateDir())) { (*done)(tr("Could not make the folder %1").arg(stateDir()), 0); return; }
     const auto save = [name, done](const QJsonArray &windows) {
         const QString file = stateDir() + '/' + fileFor(name) + ".json";
         const QByteArray text = QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windows}}).toJson();
@@ -785,7 +786,7 @@ void App::saveArrangement(const QString &name, const QJSValue &then, QQuickWindo
             QSaveFile f(file);
             if (f.open(QIODevice::WriteOnly)) f.write(text);
             const QString wrong = f.commit() ? QString() : tr("Could not save the windows: %1").arg(f.errorString());
-            return [done, wrong, count] { done(wrong, count); };
+            return [done, wrong, count] { (*done)(wrong, count); };
         });
     };
     if (only) { save(QJsonArray{m_session->look(only, false)}); return; }

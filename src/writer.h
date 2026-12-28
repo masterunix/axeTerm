@@ -18,6 +18,7 @@ public:
     using Then = std::function<void()>;      // what is to happen afterwards, in the main thread again; may be empty
     static Writer &disk();                   // the one for everything
     ~Writer() override;                      // does what is left
+    // What it holds is taken apart in the main thread, too. It must not copy anything of the script engine: hand that on in a shared_ptr.
     // name: what still waits under the same one has no use any more. The new one gets its place, or the last one.
     enum Place { Last, Same };
     void start(std::function<Then()> what, const QString &name = {}, Place place = Last);

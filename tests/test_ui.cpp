@@ -27,7 +27,9 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <atomic>
 #include <chrono>
+#include <memory>
 #include <thread>
 #include <QtTest>
 
@@ -368,6 +370,25 @@ private slots:
         QTest::qWait(150);
         QCOMPARE(said.size(), 1);
         m_cfg->unset("check-for-updates");
+    }
+    void whatTheDiskWasGivenComesBack()
+    {
+        // Values of the script engine belong to the main thread. "Save windows as…" had one taken apart in the thread that writes, and
+        // axeTerm crashed some time later, somewhere else (29 December 2026).
+        struct Probe { std::atomic<QThread *> *where; ~Probe() { *where = QThread::currentThread(); } };
+        std::atomic<QThread *> where = nullptr;
+        for (const bool then : {false, true}) {
+            where = nullptr;
+            {
+                const std::shared_ptr<Probe> p(new Probe{&where});
+                Writer::disk().start([p, then]() -> Writer::Then { QThread::msleep(40); if (then) return [] {}; return {}; });
+            }
+            QTRY_VERIFY(where.load());
+            QCOMPARE(where.load(), QThread::currentThread());
+        }
+        for (int i = 0; i < 120; ++i) js("App.saveArrangement('often', () => { clips = clips.slice() }), [1, 2, 3].map(x => ({ x: () => x }))");
+        Writer::disk().waitForDone();
+        QTRY_VERIFY(m_app->arrangements().contains("often"));
     }
     void standstillsAreWrittenDown()
     {
@@ -2151,11 +2172,8 @@ for line in sys.stdin:
     void codexIsDoneSometimes()
     {
         QDir().mkpath(m_dir.filePath("bin2")); // a real program of that name
-        QVERIFY(QFile::copy(QStandardPaths::findExecutable("sleep"), m_dir.filePath("bin2/codex")));
-#ifdef Q_OS_MACOS
-        QCOMPARE(QProcess::execute("codesign", {"--force", "--sign", "-", m_dir.filePath("bin2/codex")}), 0); // it ends copies of its own programs, unless they are signed as something else
-#endif
-        js(QString("newTab('', '%1 60')").arg(m_dir.filePath("bin2/codex")));
+        QVERIFY(QFile::copy(AXEMCP, m_dir.filePath("bin2/codex"))); // it waits for input. Macs end copies of their own programs, and some end them signed anew as well
+        js(QString("newTab('', '%1')").arg(m_dir.filePath("bin2/codex")));
         TerminalView *t = term();
         auto say = [&](const char *title) { QMetaObject::invokeMethod(t, "printForTest", Q_ARG(QByteArray, QByteArray("\x1b]0;") + title + "\x07.")); t->watchForTest(); return t->agent()["state"].toString(); };
         QTRY_VERIFY((print("."), t->process().section('/', -1) == "codex")); // looked up when it prints
