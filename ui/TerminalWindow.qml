@@ -109,6 +109,8 @@ Window {
     readonly property var replay: replayLazy.item || replayLazy
     readonly property var colors: colorsLazy.item || colorsLazy
     readonly property var belt: beltSlot.item
+    readonly property alias menuOpen: menu.open
+    function menuKey(key) { return menu.key(key) }
     property var folded: []        // names of groups that show only their first tab's label
     property int groupStamp: 0
     function outline() {
@@ -742,6 +744,7 @@ Window {
         const cut = spec.indexOf(":")
         const name = cut < 0 ? spec : spec.slice(0, cut), arg = cut < 0 ? "" : spec.slice(cut + 1)
         const t = term
+        menu.open = false
         switch (name) {
         case "tmux_sessions": {
             const tm = page.tmux || gates[0]

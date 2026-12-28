@@ -232,6 +232,11 @@ bool App::eventFilter(QObject *o, QEvent *e)
         if (!modifiers.contains(k->key())) emit captured(w, k->key(), int(k->modifiers()));
         return true;
     }
+    if (w->property("menuOpen").toBool()) {
+        QVariant taken;
+        QMetaObject::invokeMethod(w, "menuKey", Q_RETURN_ARG(QVariant, taken), Q_ARG(QVariant, k->key()));
+        if (taken.toBool()) return true;
+    }
     static const QList<int> held = {Qt::Key_Shift, Qt::Key_Control, Qt::Key_Alt, Qt::Key_AltGr, Qt::Key_Meta,
                                     Qt::Key_Super_L, Qt::Key_Super_R, Qt::Key_CapsLock, Qt::Key_NumLock};
     QString spec;

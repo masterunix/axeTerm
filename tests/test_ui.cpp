@@ -4776,6 +4776,48 @@ for line in sys.stdin:
         QCOMPARE(js("menu.open").toBool(), true);
         QTest::mouseClick(m_win, Qt::LeftButton, {}, {5, 595});
         QCOMPARE(js("menu.open").toBool(), false);
+        // By keys. The program hears nothing of it, not even that the keyboard was away
+        print("\x1b[?1004h");
+        const auto open = [&] { QTest::mouseClick(m_win, Qt::RightButton, {}, {400, 300}); return js("menu.open").toBool() && term()->hasActiveFocus(); };
+        const auto chosen = [&] { return js("menu.marked < 0 ? '' : menu.items[menu.marked][0]").toString(); };
+        const QString before = term()->screenText();
+        moveMouse({700, 20});
+        QVERIFY(open());
+        moveMouse({700, 20});
+        key(Qt::Key_Shift);
+        QCOMPARE(js("menu.open").toBool(), true);
+        key(Qt::Key_Down);
+        QCOMPARE(chosen(), QString("Paste")); // there is nothing to copy
+        key(Qt::Key_Up);
+        QCOMPARE(chosen(), QString("Close pane"));
+        key(Qt::Key_Home);
+        QCOMPARE(chosen(), QString("Paste"));
+        key(Qt::Key_Escape);
+        QCOMPARE(js("menu.open").toBool(), false);
+        QVERIFY(open());
+        for (int i = 0; i < 30 && chosen() != "New tab"; ++i) key(Qt::Key_Down);
+        QCOMPARE(term()->screenText(), before);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(tabs(), 2);
+        QCOMPARE(js("menu.open").toBool(), false);
+        act("close_tab");
+        // Whoever goes on typing goes on typing, and a shortcut does what it always does
+        QVERIFY(open());
+        type("x");
+        QCOMPARE(js("menu.open").toBool(), false);
+        QTRY_VERIFY(term()->screenText().contains("x"));
+        QVERIFY(open());
+        act("command_palette");
+        QCOMPARE(js("menu.open").toBool(), false);
+        key(Qt::Key_Escape);
+        // In a flat window what is chosen comes into sight
+        m_win->resize(700, 200);
+        QTest::qWait(100);
+        js("menu.popup(20, 20)");
+        QTest::qWait(100);
+        key(Qt::Key_End);
+        QVERIFY(js("(() => { const f = menu.children[1].children[0], y = f.contentY, i = menu.items.length; return y > 0 && y + f.height >= f.contentHeight - 1 })()").toBool());
+        key(Qt::Key_Escape);
     }
 
     void closingAsksWhenBusy()

@@ -8,6 +8,7 @@ Item {
     property bool open: false
     property var items: []
     property point at // where it was asked for
+    property int marked: -1 // by the mouse or by keys
     anchors.fill: parent
     visible: open
     function popup(x, y) {
@@ -18,9 +19,28 @@ Item {
     }
     function show(x, y, entries) {
         items = entries
+        marked = -1
         open = true
         list.contentY = 0
         at = Qt.point(x, y)
+    }
+    function can(i) { return !!items[i] && !!items[i][2] }
+    function run(i) { const a = items[i][1]; open = false; win.perform(a) }
+    // The keyboard stays with the terminal, which hears nothing of this: see App::eventFilter(). False: the key goes where it always goes.
+    function key(k) {
+        if ([Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_AltGr, Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R, Qt.Key_CapsLock, Qt.Key_NumLock].includes(k)) return false
+        const steps = { [Qt.Key_Down]: 1, [Qt.Key_Tab]: 1, [Qt.Key_Home]: 1, [Qt.Key_Up]: -1, [Qt.Key_Backtab]: -1, [Qt.Key_End]: -1 }, step = steps[k], n = items.length
+        if (k === Qt.Key_Escape) open = false
+        else if (step) {
+            let i = k === Qt.Key_Home || (marked < 0 && step > 0) ? n - 1 : k === Qt.Key_End || marked < 0 ? 0 : marked
+            for (let left = n; left > 0; --left) { i = (i + step + n) % n; if (can(i)) break }
+            marked = i
+            const e = entries.itemAt(i)
+            if (e) list.contentY = Math.max(0, Math.min(Math.max(list.contentY, e.y + e.height - list.height), e.y))
+        }
+        else if ([Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space].includes(k)) { if (can(marked)) run(marked) }
+        else { open = false; return false }
+        return true
     }
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onPressed: menu.open = false; onWheel: {} }
     Rectangle {
@@ -42,14 +62,16 @@ Item {
                 id: col
                 width: list.width
                 Repeater {
+                    id: entries
                     model: menu.items
                     Rectangle {
                         id: item
                         required property var modelData
+                        required property int index
                         width: col.width
                         height: modelData ? 28 : 9
                         radius: 6
-                        color: Qt.alpha(menu.win.cfg.accent, modelData && modelData[2] && ma.containsMouse ? 0.22 : 0)
+                        color: Qt.alpha(menu.win.cfg.accent, menu.marked === index && menu.can(index) ? 0.22 : 0)
                         Rectangle { visible: !item.modelData; anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: Qt.alpha(menu.win.cfg.foreground, 0.14) }
                         Text {
                             x: 10; anchors.verticalCenter: parent.verticalCenter
@@ -70,7 +92,9 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             enabled: !!item.modelData && item.modelData[2]
-                            onClicked: { const a = item.modelData[1]; menu.open = false; menu.win.perform(a) }
+                            onPositionChanged: menu.marked = item.index
+                            onExited: if (menu.marked === item.index) menu.marked = -1
+                            onClicked: menu.run(item.index)
                         }
                     }
                 }
