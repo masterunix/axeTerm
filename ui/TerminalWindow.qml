@@ -734,7 +734,7 @@ Window {
                     else seat(q)
                 }
                 folded = folded.concat(shut.filter(g => !folded.includes(g) && groups().includes(g)))
-                closed = w.closed.concat(closed).slice(-20)
+                closed = closed.concat(w.closed, w.parted.map(d => d.page.save()).filter(s => s)).slice(-20) // the latest last
                 w.closing = true
                 w.close()
             }

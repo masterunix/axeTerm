@@ -46,7 +46,7 @@ FocusScope {
             color: page.cfg.foreground; selectionColor: page.cfg.accent; selectedTextColor: page.cfg.background
             font { family: page.cfg.opts.fontFamily; pixelSize: 13 }
             onAccepted: page.go(text)
-            onActiveFocusChanged: if (activeFocus) selectAll()
+            onActiveFocusChanged: if (activeFocus) selectAll(); else text = web.url // it may have gone elsewhere meanwhile
             Keys.onEscapePressed: { text = web.url; web.forceActiveFocus() }
         }
         Rectangle { y: parent.height - 1; width: parent.width; height: 1; color: page.cfg.foreground; opacity: 0.4 }
@@ -58,7 +58,7 @@ FocusScope {
         focus: true
         backgroundColor: "white" // what pages expect that do not say
         settings.focusOnNavigationEnabled: false
-        onUrlChanged: { address.text = url; if (page.pane && String(url)) page.pane.url = String(url) }
+        onUrlChanged: { if (!address.activeFocus) address.text = url; if (page.pane && String(url)) page.pane.url = String(url) }
         onTitleChanged: if (page.pane) page.pane.term.givenTitle = title
         onNewWindowRequested: r => { url = r.requestedUrl }
         onPermissionRequested: p => p.deny()

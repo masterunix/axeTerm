@@ -1465,6 +1465,31 @@ for line in sys.stdin:
         type("!");
         QTRY_VERIFY(term()->screenText().contains("travels!"));
     }
+    void renamingIsLeftAlone()
+    {
+        print("\x1b]0;before\x07");
+        QTRY_COMPARE(js("page.title").toString(), QString("before"));
+        act("rename_tab");
+        QTRY_COMPARE(js("activeFocusItem.selectedText").toString(), QString("before"));
+        print("\x1b]0;busy 1\x07"); // before the first letter, and between two
+        QTest::qWait(50);
+        type("my");
+        print("\x1b]0;busy 2\x07");
+        QTest::qWait(50);
+        type("tab");
+        key(Qt::Key_Return);
+        QCOMPARE(js("page.title").toString(), QString("mytab"));
+        js("page.customTitle = ''");
+        act("rename_tab"); // and away again without a change
+        QTRY_COMPARE(js("activeFocusItem.selectedText").toString(), QString("busy 2"));
+        js("page.current.forceActiveFocus()");
+        print("\x1b]0;busy 3\x07");
+        QTRY_COMPARE(js("page.title").toString(), QString("busy 3"));
+        act("rename_tab");
+        type("kept"); // what was typed counts
+        js("page.current.forceActiveFocus()");
+        QCOMPARE(js("page.title").toString(), QString("kept"));
+    }
     void movedTabsStayAsTheyAre()
     {
         QQuickWindow *first = m_win;
@@ -1484,6 +1509,8 @@ for line in sys.stdin:
         act("new_tab"); js("page.customTitle = 'gone'"); act("close_tab");
         QTRY_COMPARE(js("closed.length").toInt(), 1);
         m_cfg->unset("undo-timeout");
+        act("new_tab"); js("page.customTitle = 'just now'"); act("close_tab"); // it still runs
+        QCOMPARE(js("parted.length").toInt(), 1);
         act("goto_tab:1"); act("fold_group:g");
         QCOMPARE(js("folded.join()").toString(), QString("g"));
         m_win = first;
@@ -1492,7 +1519,7 @@ for line in sys.stdin:
         QCOMPARE(tabs(), 3);
         QCOMPARE(js("buried.map(p => p.title).join()").toString(), QString("under"));
         QCOMPARE(js("folded.join()").toString(), QString("g"));
-        QCOMPARE(js("closed.map(p => p.title).join()").toString(), QString("gone"));
+        QCOMPARE(js("closed.map(p => p.title).join()").toString(), QString("gone,just now"));
         QCOMPARE(js(looks).toString(), was); // that one is in front
         // Saved and brought back as well
         QCOMPARE(js("page.save(true).floatsHidden").toBool(), true);

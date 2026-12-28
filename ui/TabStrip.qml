@@ -344,12 +344,12 @@ Item {
                     active: tab.editing
                     anchors { left: strip.edge === "right" ? parent.left : badge.right; leftMargin: strip.edge === "right" ? 12 : 6; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
                     sourceComponent: TextInput {
-                        text: tab.page.title
                         color: strip.ink
                         selectionColor: strip.cfg.accent
                         clip: true
                         selectedTextColor: strip.base
                         font { family: strip.cfg.opts.fontFamily; pixelSize: strip.letters }
+                        // Its title now. Bound to it, a program that changes its title would write over what is being typed.
                         function done(keep) {
                             if (!strip.renaming) return
                             if (keep && tab.page.tmux) tab.page.tmux.rename(tab.page.tmuxWindow, text.trim())
@@ -357,10 +357,11 @@ Item {
                             strip.renaming = null
                             strip.win.refocus()
                         }
-                        Component.onCompleted: { forceActiveFocus(); selectAll(); Qt.callLater(() => { if (tab.editing) list.positionViewAtIndex(tab.index, ListView.Contain) }) }
+                        property string was
+                        Component.onCompleted: { text = was = tab.page.title; forceActiveFocus(); selectAll(); Qt.callLater(() => { if (tab.editing) list.positionViewAtIndex(tab.index, ListView.Contain) }) }
                         Keys.onReturnPressed: done(true)
                         Keys.onEscapePressed: done(false)
-                        onActiveFocusChanged: if (!activeFocus) done(true)
+                        onActiveFocusChanged: if (!activeFocus) done(text !== was) // only looked at: it goes on changing by itself
                     }
                 }
             }
