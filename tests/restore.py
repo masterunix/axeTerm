@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """restore.py <build folder> <scenario>: ends a real axeTerm in some way, starts the next one and
 looks at what came back. Everything happens in a folder of its own, without showing a window."""
-import json, os, resource, shutil, signal, socket, subprocess, sys, tempfile, time
+import json, os, resource, shutil, signal, socket, subprocess, sys, tempfile, time, zlib
 
 BUILD = os.path.abspath(sys.argv[1])
 
@@ -596,6 +596,33 @@ def fullScreenIsOver(w):
     c = w.start()
     time.sleep(1.5)
     assert "it-is-over" in c.text(one) and "OLD-SCREEN" not in c.text(one), c.text(one)
+
+
+def wildNumbers(w):
+    """A damaged record may claim anything about where the text and the cursor were. That costs neither time nor memory."""
+    a = w.start()
+    one = a.first()
+    a.send("echo still-here\r", one)
+    a.shows("\nstill-here", one)
+    most = lambda t: int(cat(f"/proc/{t.p.pid}/status").split("VmHWM:")[1].split()[0]) // 1024
+    usual, seen = most(a), "still-here"
+    for n, wild in enumerate(({"last": -300000000, "above": True}, {"last": 5, "up": -300000000}, {"last": 300000000, "up": 300000000, "x": -300000000}, {"up": -100000000, "last": None})):
+        a.saved()
+        a.ends(signal.SIGKILL)
+        time.sleep(0.3)
+        name = next(f"{w.sessions}/{d}/{one}" for d in os.listdir(w.sessions) if os.path.exists(f"{w.sessions}/{d}/{one}"))
+        with open(name, "rb") as f:
+            head, text = zlib.decompress(f.read()[4:]).split(b"\n", 1)
+        head = {k: v for k, v in {**json.loads(head), **wild}.items() if v is not None}
+        raw = json.dumps(head).encode() + b"\n" + text
+        with open(name, "wb") as f:
+            f.write(len(raw).to_bytes(4, "big") + zlib.compress(raw))
+        a = w.start()
+        a.shows(seen, one)  # what is typed now may well end up in the middle of it
+        a.send(f"echo go-{n}-$((40+2))\r", one)
+        seen = f"go-{n}-42"
+        a.shows(seen, one)
+        assert most(a) < usual + 90, f"{wild}: {most(a)} MB instead of {usual}"
 
 
 def several(w):
@@ -1319,7 +1346,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

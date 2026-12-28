@@ -183,13 +183,14 @@ void TerminalView::resume(const QJsonObject &head)
     const auto put = [&](const QByteArray &b) { ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())); };
     uint16_t at = 0;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &at);
-    const int last = head.value("last").toInt(), up = head.value("up").toInt(), rows = qBound(1, head.value("rows").toInt(m_rows), 1000);
+    // From a file, and that may be damaged: no number may cost more than a screen.
+    const int rows = qBound(1, head.value("rows").toInt(m_rows), 1000), last = qBound(-1, head.value("last").toInt(), rows - 1), up = qBound(-rows, head.value("up").toInt(), rows);
     // With more above the screen the last row stays where it was. Without, there was room below, and longer text takes it. The cursor may be below the text.
     int y = at;
     const int over = y > last && head.value("above").toBool() ? y - last : qMax(0, y - up - (rows - 1));
     if (over > 0) { put("\x1b[9999B" + QByteArray(over, '\n')); y -= over; }
     put("\x1b]8;;\x1b\\\x1b[0m" + codes(head, "first") + codes(head, "then"));
-    if (y != last && !mode(GHOSTTY_MODE_ORIGIN)) put("\x1b[" + QByteArray::number(qBound(0, y - up, rows - 1) + 1) + ';' + QByteArray::number(head.value("x").toInt() + 1) + 'H');
+    if (y != last && !mode(GHOSTTY_MODE_ORIGIN)) put("\x1b[" + QByteArray::number(qBound(0, y - up, rows - 1) + 1) + ';' + QByteArray::number(qBound(0, head.value("x").toInt(), 2000) + 1) + 'H');
 }
 
 // lives: its program is still there, so that everything has to be exactly as it was.
@@ -223,9 +224,9 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
     }
     if (h.contains("last")) resume(h);
     else { // of a version before 28 December 2026
-        if (const int up = h.value("up").toInt(); up > 0) put("\x1b[" + QByteArray::number(up) + 'A');
+        if (const int up = qBound(-1000, h.value("up").toInt(), 1000); up > 0) put("\x1b[" + QByteArray::number(up) + 'A');
         else if (up < 0) put(QByteArray("\r\n").repeated(-up));
-        put("\x1b]8;;\x1b\\\x1b[0m\x1b[" + QByteArray::number(h.value("x").toInt() + 1) + 'G' + codes(h, "modes"));
+        put("\x1b]8;;\x1b\\\x1b[0m\x1b[" + QByteArray::number(qBound(0, h.value("x").toInt(), 2000) + 1) + 'G' + codes(h, "modes"));
     }
     m_commandRunning = h.value("running").toBool();
     m_lastCommand = h.value("command").toString();
