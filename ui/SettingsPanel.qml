@@ -19,7 +19,7 @@ Rectangle {
     property real shown: open ? 1 : 0 // animate this, so that resizing the window does not
     Behavior on shown { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
     x: parent.width - width * shown
-    visible: shown > 0
+    visible: open || shown > 0 // from the first moment: only what is there keeps the keyboard
     color: Qt.tint(panel.win.cfg.background, Qt.alpha(ink, 0.05))
     Rectangle { width: 1; height: parent.height; color: Qt.alpha(panel.ink, 0.2) }
     MouseArea { anchors.fill: parent; onWheel: {} }

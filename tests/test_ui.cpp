@@ -3709,6 +3709,15 @@ for line in sys.stdin:
         QCOMPARE(js("activeFocusItem.text").toString(), QString("cursor"));
         js("settings.hide()");
         QTRY_VERIFY(front->hasActiveFocus());
+        // And in the moment in which they open. They were not there yet for whoever looked, and what one typed went to the terminal: seen on a slow computer (29 December 2026).
+        act("new_tab");
+        QTRY_COMPARE(js("settings.shown").toDouble(), 0.0); // all of the way out
+        js("settings.show()"); js("settings.find('')"); js("shut(page)");
+        QTRY_COMPARE(term(), front.data());
+        type("quick");
+        QCOMPARE(js("activeFocusItem.text").toString(), QString("quick"));
+        js("settings.hide()");
+        QTRY_VERIFY(front->hasActiveFocus());
         QTest::qWait(100);
         QVERIFY2(front->screenText().trimmed().isEmpty(), qPrintable(front->screenText()));
     }

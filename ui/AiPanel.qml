@@ -19,7 +19,7 @@ Rectangle {
     property real shown: open ? 1 : 0
     Behavior on shown { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
     x: parent.width - width * shown
-    visible: shown > 0
+    visible: open || shown > 0 // from the first moment: only what is there keeps the keyboard
     color: panel.win.cfg.background
     Rectangle { width: 1; height: parent.height; color: Qt.tint(panel.win.cfg.background, Qt.alpha(panel.ink, 0.5)) }
     MouseArea { anchors.fill: parent; onWheel: {} }
