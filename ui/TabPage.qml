@@ -276,14 +276,14 @@ Item {
     }
     // Everything in it, for another window.
     function hand() {
-        const s = { title: customTitle, tint: ownTint, group: group, pinned: pinned, tree: tree, floats: floats, panes: panes, current: current }
-        tree = null; panes = []; floats = []; current = null; zoomed = null; dividers = []
+        const s = { title: customTitle, tint: ownTint, group: group, pinned: pinned, tree: tree, floats: floats, panes: panes, current: current, zoomed: zoomed, floatsShown: floatsShown, broadcast: broadcast }
+        tree = null; panes = []; floats = []; current = null; zoomed = null; broadcast = false; dividers = []
         return s
     }
     function receive(s) {
         for (const p of s.panes) { p.page = page; App.movePane(p, page) }
         customTitle = s.title; ownTint = s.tint; group = s.group; pinned = s.pinned === true
-        panes = s.panes.slice(); tree = s.tree; floats = s.floats; current = s.current
+        panes = s.panes.slice(); tree = s.tree; floats = s.floats; current = s.current; zoomed = s.zoomed; floatsShown = s.floatsShown; broadcast = s.broadcast
         for (const p of panes) paneCreated(p)
         relayout()
         if (visible) settle(current)
@@ -413,6 +413,7 @@ Item {
         if (!tree) return null
         const s = { title: customTitle, tint: ownTint, group: group, tree: walk(tree), floats: floats.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, pane: walk({ pane: f.pane }) })) }
         if (pinned) s.pinned = true
+        if (floats.length && !floatsShown) s.floatsHidden = true
         s.front = inOrder().indexOf(current) // copies get names of their own, so by its place
         s.zoomed = zoomed !== null
         if (full) { s.current = panes.filter(p => !p.url).findIndex(p => p === current); s.order = panes.filter(p => !p.url).map(p => p.term.paneId) }
@@ -439,6 +440,7 @@ Item {
         const was = s.order && s.current >= 0 ? panes.find(p => !p.url && p.term.paneId === s.order[s.current]) : inOrder()[s.front]
         if (was) current = was
         else if (current && floating(current)) current = order(tree)[0]
+        if (s.floatsHidden) { floatsShown = false; if (floating(current)) current = order(tree)[0] }
         if (s.zoomed && current && panes.length > 1) zoomed = current
         relayout()
     }

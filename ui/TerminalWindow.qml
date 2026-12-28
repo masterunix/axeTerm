@@ -721,15 +721,26 @@ Window {
             else palette.type("Name of the group", go)
             break
         }
-        case "merge_windows":
+        case "merge_windows": {
+            let front = null // what was in front there
             for (const w of App.windows()) {
                 if (w === win) continue
-                for (const p of w.allPages()) if (!p.tmux) { const q = addPage(); q.receive(p.hand()); seat(q) }
+                const under = w.buried, shut = w.folded, top = w.page
+                for (const p of w.allPages()) if (!p.tmux) {
+                    const q = addPage()
+                    q.receive(p.hand())
+                    if (p === top) front = q
+                    if (under.includes(p)) { q.visible = false; tabs.remove(indexOf(q)); buried = buried.concat([q]) }
+                    else seat(q)
+                }
+                folded = folded.concat(shut.filter(g => !folded.includes(g) && groups().includes(g)))
+                closed = w.closed.concat(closed).slice(-20)
                 w.closing = true
                 w.close()
             }
-            selectTab(tabs.count - 1)
+            if (front) selectTab(indexOf(front))
             break
+        }
         case "next_group": {
             const l = groups().filter(g => inBar().some(p => p.group === g))
             if (!l.length) { toast.show("There are no groups"); break }

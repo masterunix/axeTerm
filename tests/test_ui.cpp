@@ -1465,6 +1465,42 @@ for line in sys.stdin:
         type("!");
         QTRY_VERIFY(term()->screenText().contains("travels!"));
     }
+    void movedTabsStayAsTheyAre()
+    {
+        QQuickWindow *first = m_win;
+        const auto other = [&] { return qobject_cast<QQuickWindow *>(m_app->windows().last().value<QObject *>()); };
+        const char *looks = "[page.zoomed === page.current && page.zoomed !== null, page.floats.length, page.floatsShown, page.broadcast].join()";
+        act("new_tab");
+        act("split_right"); act("new_float"); act("toggle_floats"); act("goto_pane:2"); act("toggle_broadcast"); act("toggle_zoom");
+        const QString was = js(looks).toString();
+        QCOMPARE(was, QString("true,1,false,true"));
+        act("tab_to_new_window");
+        QTRY_COMPARE(m_app->windows().size(), 2);
+        m_win = other();
+        QCOMPARE(js(looks).toString(), was);
+        // Next to it, there: a folded group, a hidden tab, and one that was closed
+        act("new_tab"); act("group_tab:g"); act("new_tab"); js("page.customTitle = 'under'"); act("bury_tab");
+        set("undo-timeout", 0);
+        act("new_tab"); js("page.customTitle = 'gone'"); act("close_tab");
+        QTRY_COMPARE(js("closed.length").toInt(), 1);
+        m_cfg->unset("undo-timeout");
+        act("goto_tab:1"); act("fold_group:g");
+        QCOMPARE(js("folded.join()").toString(), QString("g"));
+        m_win = first;
+        act("merge_windows");
+        QTRY_COMPARE(m_app->windows().size(), 1);
+        QCOMPARE(tabs(), 3);
+        QCOMPARE(js("buried.map(p => p.title).join()").toString(), QString("under"));
+        QCOMPARE(js("folded.join()").toString(), QString("g"));
+        QCOMPARE(js("closed.map(p => p.title).join()").toString(), QString("gone"));
+        QCOMPARE(js(looks).toString(), was); // that one is in front
+        // Saved and brought back as well
+        QCOMPARE(js("page.save(true).floatsHidden").toBool(), true);
+        act("duplicate_tab");
+        QCOMPARE(js("page.floats.length + ' ' + page.floatsShown").toString(), QString("1 false"));
+        js("unbury(buried[0])");
+        QCOMPARE(js("page.title").toString(), QString("under"));
+    }
     void chosenPanesHear()
     {
         act("toggle_hears");
