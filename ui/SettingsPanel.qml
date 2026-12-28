@@ -733,6 +733,7 @@ Rectangle {
                 Field { text: "Except those with"; key: "ignore-notifications"; prop: "ignoreNotifications"; hint: "a pattern, such as ^Build" }
                 Toggle { text: "Flash on bell"; key: "visual-bell"; prop: "visualBell" }
                 Toggle { text: "Ask for attention on bell"; key: "bell-attention"; prop: "bellAttention" }
+                Toggle { text: "Count bells while I am away"; key: "bell-count"; prop: "bellCount" }
                 Field { text: "Bell sound"; key: "bell-sound"; prop: "bellSound"; hint: "system, or a file" }
                 Field { text: "Sound when a command is done"; key: "done-sound"; prop: "doneSound"; hint: "for those with an alert" }
                 Field { text: "No bell from"; key: "bell-ignore"; prop: "bellIgnore"; hint: "vim less" }
@@ -767,6 +768,7 @@ Rectangle {
                 Toggle { text: "Ctrl and wheel change the text size"; key: "wheel-zoom"; prop: "wheelZoom" }
                 Toggle { text: "Programs may use the mouse"; key: "mouse-reporting"; prop: "mouseReporting" }
                 Toggle { text: "Programs may ask for Shift+mouse"; key: "mouse-shift-capture"; prop: "mouseShiftCapture" }
+                Field { text: "Programs may not use"; key: "programs-may-not"; prop: "programsMayNot"; hint: "title clicks wheel focus scroll brackets cursor" }
                 Field { text: "Double-click within (ms)"; key: "click-repeat-interval"; prop: "clickRepeatInterval"; number: true }
                 Toggle { text: "The cursor leaves a trail when it jumps"; key: "cursor-trail"; prop: "cursorTrail" }
                 Toggle { text: "Going past the last pane leads to the first"; key: "split-navigation-wraps"; prop: "splitNavigationWraps" }

@@ -173,6 +173,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `mouse-reporting` `mouse-hide-while-typing` `wheel-zoom` | `true` | |
 | `scroll-on-keystroke` `scroll-on-output` | `true` `false` | |
 | `link-url` `link-previews` | `true` | Find links in plain text; show where they lead |
+| `programs-may-not` | | What is kept from programs, any of: `title` (change it), `clicks`, `wheel` (get them; the rest of the mouse still works), `focus` (learn when you come and go), `scroll` (get arrow keys for the wheel), `brackets` (mark what is pasted), `cursor` (change its shape and blinking) |
 | `mouse-shift-capture` `click-repeat-interval` | `false` `0` | Programs may ask for Shift+mouse; milliseconds for a double-click, 0 is the system's |
 | `idle-text` `idle-after` | `60` | Typed after that many idle seconds, to keep a connection open |
 | `title-report` | `false` | Programs may read the title back; not safe with untrusted output |
@@ -181,6 +182,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `ignore-notifications` | | A pattern; what programs say that matches it is not shown |
 | `bell-ignore` | | Programs whose bell is not heard, such as `vim less` |
 | `bell-sound` `bell-attention` | `true` | `system` or a sound file; mark the window as urgent |
+| `bell-count` | `true` | Show how often it rang while you were in another window, in the title and on the icon where the desktop can |
 | `confirm-close` | `true` | Ask when something is still running |
 | `restore-session` | `true` | Bring windows back at the next start, see below |
 | `restore-lines` | `10000` | Lines of text each pane gets back; `0` keeps no text on the disk |

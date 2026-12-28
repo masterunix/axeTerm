@@ -395,6 +395,14 @@ void TerminalView::applyConfig()
     const bool blink = cfg->value("cursor-blink").toBool();
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, &cs);
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, &blink);
+    if (const auto barred = cfg->value("programs-may-not").toString().split(QRegularExpression("[\\s,]+"), Qt::SkipEmptyParts); barred != m_barred) {
+        const QString was = title();
+        m_barred = barred;
+        if (title() != was) emit titleChanged();
+    }
+    m_look.ownCursor = barred("cursor");
+    m_look.cursorStyle = cs;
+    m_look.cursorBlink = blink;
     const size_t maxLines = size_t(qMax(0, cfg->value("scrollback-lines").toInt())), maxBytes = SIZE_MAX;
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &maxBytes);
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &maxLines);
@@ -823,6 +831,10 @@ void TerminalView::updatePolish()
     }
     auto cur = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur);
+    if (m_look.ownCursor) { // whatever the program asked for
+        cur.visual_style = m_look.cursorStyle;
+        cur.blinking = m_look.cursorBlink;
+    }
     // A cursor that moves or blinks leaves a trail just like text does.
     const bool cursorMoved = cur.viewport_x != m_cursor.viewport_x || cur.viewport_y != m_cursor.viewport_y
         || cur.visible != m_cursor.visible || cur.viewport_has_value != m_cursor.viewport_has_value

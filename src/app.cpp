@@ -43,8 +43,8 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     m_notesTimer.setSingleShot(true);
     m_notesTimer.setInterval(500);
     connect(&m_notesTimer, &QTimer::timeout, this, &App::writeNotes);
-    connect(Config::instance(), &Config::changed, this, [this] { m_typed.clear(); });
-    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_notesTimer.isActive()) writeNotes(); });
+    connect(Config::instance(), &Config::changed, this, [this] { m_typed.clear(); countBells(); });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_notesTimer.isActive()) writeNotes(); if (m_badge) qGuiApp->setBadgeNumber(0); });
     m_foldersTimer.setSingleShot(true);
     connect(&m_foldersTimer, &QTimer::timeout, this, [this] {
         const QString file = QFileInfo(sessionFile()).absolutePath() + "/folders";
@@ -350,6 +350,7 @@ void App::windowClosed(QQuickWindow *w, bool ended, bool killed)
 {
     m_session->closed(w, ended, killed);
     forget(w);
+    countBells();
     w->deleteLater();
     if (m_windows.isEmpty() && !Config::instance()->value("keep-running").toBool()) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
 }
@@ -648,6 +649,16 @@ QString App::sshCommand(const QString &host) const
 
 QString App::clipboardText() const { return QGuiApplication::clipboard()->text(); }
 void App::copyText(const QString &text) { QGuiApplication::clipboard()->setText(text); }
+
+void App::countBells()
+{
+    int n = 0;
+    if (Config::instance()->value("bell-count").toBool())
+        for (const auto &w : std::as_const(m_windows)) if (w) n += w->property("rung").toInt();
+    if (n == m_badge) return;
+    m_badge = n;
+    qGuiApp->setBadgeNumber(n);
+}
 
 void App::playBell(const QString &sound)
 {

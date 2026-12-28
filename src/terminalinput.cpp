@@ -263,7 +263,7 @@ void TerminalView::focusInEvent(QFocusEvent *e)
 {
     QQuickItem::focusInEvent(e);
     m_lastFocus = QDateTime::currentMSecsSinceEpoch();
-    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && m_tmuxPane.isEmpty()) writePty("\x1b[I");
+    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && !barred("focus") && m_tmuxPane.isEmpty()) writePty("\x1b[I");
     m_blinkOn = true;
     m_lastInput.start();
     m_blink.start();
@@ -273,7 +273,7 @@ void TerminalView::focusInEvent(QFocusEvent *e)
 void TerminalView::focusOutEvent(QFocusEvent *e)
 {
     QQuickItem::focusOutEvent(e);
-    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && m_tmuxPane.isEmpty()) writePty("\x1b[O");
+    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && !barred("focus") && m_tmuxPane.isEmpty()) writePty("\x1b[O");
     m_blink.stop();
     m_blinkOn = true;
     damage(true);
@@ -289,8 +289,9 @@ QPoint TerminalView::cellAt(QPointF pos, bool clamp) const
     return {x, y};
 }
 
-bool TerminalView::mouseTracked(Qt::KeyboardModifiers mods) const
+bool TerminalView::mouseTracked(Qt::KeyboardModifiers mods, bool wheel) const
 {
+    if (barred(wheel ? "wheel" : "clicks")) return false;
     if (mods & Qt::ShiftModifier) { // shift means "select", unless a program may ask for it
         bool wants = false;
         if (!config()->value("mouse-shift-capture").toBool()
@@ -560,7 +561,7 @@ void TerminalView::wheelEvent(QWheelEvent *e)
     const int n = int(m_wheel);
     if (!n) return;
     m_wheel -= n;
-    if (mouseTracked(e->modifiers())) {
+    if (mouseTracked(e->modifiers(), true)) {
         for (int i = 0; i < std::abs(n); ++i)
             sendMouse(GHOSTTY_MOUSE_ACTION_PRESS, n > 0 ? GHOSTTY_MOUSE_BUTTON_FOUR : GHOSTTY_MOUSE_BUTTON_FIVE, e->position(), e->modifiers(), false);
         return;
@@ -573,7 +574,7 @@ void TerminalView::wheelEvent(QWheelEvent *e)
             return;
         }
         // Pagers without mouse support still expect the wheel to move.
-        if (!mode(GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL)) return;
+        if (!mode(GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL) || barred("scroll")) return;
         const bool app = mode(GHOSTTY_MODE_CURSOR_KEYS);
         writeUser(QByteArray(n > 0 ? (app ? "\x1bOA" : "\x1b[A") : (app ? "\x1bOB" : "\x1b[B")).repeated(std::abs(n)));
         return;
@@ -833,7 +834,7 @@ bool TerminalView::pasteText(const QString &text, bool confirmed)
     if (m_readOnly || m_gate) { emit inputBlocked(); return false; }
     if (ended()) return false;
     QByteArray in = text.toUtf8();
-    const bool bracketed = mode(GHOSTTY_MODE_BRACKETED_PASTE);
+    const bool bracketed = mode(GHOSTTY_MODE_BRACKETED_PASTE) && !barred("brackets");
     if (!confirmed && !bracketed && config()->value("paste-protection").toBool()
         && !ghostty_paste_is_safe(in.constData(), size_t(in.size()))) {
         emit pasteNeedsConfirmation(text);

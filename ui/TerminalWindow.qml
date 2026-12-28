@@ -36,10 +36,13 @@ Window {
     onHeightChanged: App.touch()
     onVisibilityChanged: App.touch()
     onCurrentChanged: App.touch()
-    onActiveChanged: { if (active) used = Date.now(); App.touch(); settle() }
+    property int rung: 0 // bells while you were away
+    onRungChanged: App.countBells()
+    onActiveChanged: { if (active) { used = Date.now(); rung = 0 } App.touch(); settle() }
     function settle() { if (dropDown && !active && Config.opts.dropDownAutohide) leaving.restart(); else leaving.stop() }
     Timer { id: leaving; interval: 120; onTriggered: if (!win.active) win.hide() }
-    title: fixedTitle ? fixedTitle : !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
+    title: fixedTitle ? fixedTitle : (rung && Config.opts.bellCount ? "(" + (rung > 98 ? "99+" : rung) + ") " : "") + ownTitle
+    readonly property string ownTitle: !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
     color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
     flags: dropDown ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint : Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
 
@@ -355,7 +358,7 @@ Window {
             if (!win.active) win.alert(0)
         })
         on(t.inputBlocked, () => say("This pane is read-only"))
-        on(t.bell, () => { if (Config.opts.bellIgnore.split(/[\s,]+/).includes(t.process)) return; App.playBell(Config.opts.bellSound); if (!win.active && Config.opts.bellAttention) win.alert(0); if (!p.visible) p.attention = true })
+        on(t.bell, () => { if (t.process && Config.opts.bellIgnore.split(/[\s,]+/).includes(t.process)) return; App.playBell(Config.opts.bellSound); if (!win.active) { if (Config.opts.bellAttention) win.alert(0); if (rung < 99) ++rung } if (!p.visible) p.attention = true })
     }
     function notify(p, title, body) {
         if (win.active && p === win.page && !Config.opts.notifyFocused) return

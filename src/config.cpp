@@ -206,6 +206,7 @@ const QList<Def> &defs()
         {"right-click", QStringLiteral("menu")},
         {"middle-click", QStringLiteral("selection")},
         {"mouse-reporting", true},
+        {"programs-may-not", QString()}, // of barrable() below
         {"mouse-hide-while-typing", true},
         {"wheel-zoom", true},
         {"scroll-on-keystroke", true},
@@ -217,6 +218,7 @@ const QList<Def> &defs()
         {"ignore-notifications", QString()}, // a pattern: those of programs that match it are not shown
         {"bell-sound", QString()},        // system, or a sound file
         {"bell-attention", true},
+        {"bell-count", true},            // how often it rang while you were away, in the title and on the icon
         {"done-sound", QString()},       // for "alert when this command ends": system, or a file
         {"failed-sound", QString()},
         {"bell-ignore", QString()},      // programs whose bell is not heard
@@ -273,6 +275,13 @@ const QList<Def> &defs()
 }
 
 // What the options that are one of a few words may say.
+static bool barrable(const QString &words)
+{
+    static const QStringList all{"title", "clicks", "wheel", "focus", "scroll", "brackets", "cursor"};
+    const auto l = words.split(QRegularExpression("[\\s,]+"), Qt::SkipEmptyParts);
+    return std::all_of(l.begin(), l.end(), [](const QString &w) { return all.contains(w); });
+}
+
 const QHash<QString, QStringList> &choices()
 {
     static const QHash<QString, QStringList> c = {
@@ -1061,6 +1070,7 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
             default:
                 v = val;
                 if (choices().contains(key)) ok = choices()[key].contains(val);
+                else if (key == "programs-may-not") ok = barrable(val);
                 else if (kColorKeys.contains(key)) ok = val.isEmpty() || parseColor(val).isValid();
             }
             if (ok) user.insert(key, v);

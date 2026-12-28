@@ -537,6 +537,12 @@ private slots:
         on(R"({"hook_event_name":"PostToolUse","agent_id":"helper","tool_name":"Read"})");
         QCOMPARE(a.state, QString("working"));
     }
+    void silentProgramsHaveAName()
+    {
+        auto *t = open("sleep 60");
+        QTRY_COMPARE_WITH_TIMEOUT(t->process(), QString("sleep"), 2000);
+        QCOMPARE(t->title(), QString("sleep"));
+    }
     void aNewPaneIsWhereItBelongs()
     {
         // Asked at once: not our own folder and name, which the process has before the program starts.
@@ -1471,6 +1477,45 @@ private slots:
         QCOMPARE(keys(), soFar);
     }
 
+    void programsMayNot()
+    {
+        // on the other screen, with the mouse, focus reports, marked pastes, a title and a thin cursor
+        auto *t = record("\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?1007h\x1b]0;mine\x07\x1b[6 q");
+        QTRY_COMPARE(t->title(), QString("mine"));
+        const auto wheel = [&] {
+            const QPointF at = cell(t, 3.5, 2.5);
+            QWheelEvent e(at, t->mapToGlobal(at), {}, {0, 120}, {}, {}, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(m_win.get(), &e);
+        };
+        const auto fresh = [&](const std::function<void()> &f) { const auto n = keys().size(); f(); QTest::qWait(80); return keys().mid(n); };
+        const auto click = [&] { QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, cell(t, 3.5, 2.5)); };
+        const auto away = [&] { t->setFocus(false); t->forceActiveFocus(); };
+        QVERIFY(fresh(click).startsWith("\x1b[<0;"));
+        QVERIFY(fresh(wheel).startsWith("\x1b[<64;"));
+        QCOMPARE(fresh(away), QByteArray("\x1b[O\x1b[I"));
+        QSignalSpy named(t, &TerminalView::titleChanged);
+        setOption("programs-may-not", "title, clicks focus");
+        QVERIFY(t->title() != "mine");
+        QCOMPARE(named.count(), 1);
+        QCOMPARE(fresh(click), QByteArray());
+        QVERIFY(fresh(wheel).startsWith("\x1b[<64;"));
+        QCOMPARE(fresh(away), QByteArray());
+        setOption("programs-may-not", "wheel");
+        QCOMPARE(t->title(), QString("mine"));
+        QVERIFY(fresh(click).startsWith("\x1b[<0;"));
+        QVERIFY(fresh(wheel).startsWith("\x1b[A")); // as for a program without the mouse
+        setOption("programs-may-not", "wheel scroll brackets");
+        QCOMPARE(fresh(wheel), QByteArray());
+        QCOMPARE(fresh([&] { t->pasteText("x", true); }), QByteArray("x"));
+        setOption("programs-may-not", "");
+        QCOMPARE(fresh([&] { t->pasteText("x", true); }), QByteArray("\x1b[200~x\x1b[201~"));
+        t->printForTest("\x1b[2J\x1b[H");
+        const auto under = [&] { QCoreApplication::processEvents(); return t->drawnForTest(0, 0)["back"].value<QColor>(); };
+        const QColor thin = under();
+        setOption("programs-may-not", "cursor");
+        QVERIFY(under() != thin); // a block again
+    }
+
     void searchCountsAndMoves()
     {
         QByteArray d;
@@ -1835,8 +1880,8 @@ private slots:
     }
     void configReportsMistakes()
     {
-        Config c(file("cfg3", "look = nope\nfont-size = big\nwhat = 1\nkeybind = ctrl+blah=copy\n"));
-        QCOMPARE(c.errors().size(), 4);
+        Config c(file("cfg3", "look = nope\nfont-size = big\nwhat = 1\nkeybind = ctrl+blah=copy\nprograms-may-not = title mouse\nprograms-may-not = title, wheel\n"));
+        QCOMPARE(c.errors().size(), 5); // the last line is fine
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));
     }
     void ownLooks()

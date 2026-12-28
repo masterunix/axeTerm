@@ -396,7 +396,9 @@ private:
     // input
     void key(QKeyEvent *e, GhosttyKeyAction action);
     bool sendMouse(GhosttyMouseAction action, int button, QPointF pos, Qt::KeyboardModifiers mods, bool anyPressed);
-    bool mouseTracked(Qt::KeyboardModifiers mods) const;
+    bool mouseTracked(Qt::KeyboardModifiers mods, bool wheel = false) const;
+    bool barred(const char *what) const { return m_barred.contains(QLatin1String(what)); } // programs-may-not
+    QStringList m_barred;
     QPoint cellAt(QPointF pos, bool clamp = true) const;
     bool gestureEvent(GhosttySelectionGestureEventType type, QPointF pos, Qt::KeyboardModifiers mods);
     void setSelection(const GhosttySelection *s);
@@ -520,7 +522,8 @@ private:
     struct Drawing {
         double contrast = 1, faint = 0.5, cursorOpacity = 1;
         int cursorThickness = 0;
-        bool textBlink = true, smartCursor = false;
+        bool textBlink = true, smartCursor = false, ownCursor = false, cursorBlink = true;
+        GhosttyCursorStyle cursorStyle = GHOSTTY_CURSOR_STYLE_BLOCK;
         double strike = 0, cellOpacity = 1;
         bool reach = true, trail = false;
         bool boldBright = false, guide = false, hideUnfocused = false, times = false, lineTimes = false;

@@ -246,6 +246,43 @@ private slots:
         QVERIFY(ctl({}, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"list_panes\"}}\n", nullptr, AXEMCP).contains("not allowed"));
         m_cfg->unset("api");
     }
+    void bellsWhileAway()
+    {
+        m_win->requestActivate();
+        QTRY_VERIFY(m_win->isActive());
+        QTRY_COMPARE(term()->property("process").toString(), QString("cat")); // it says nothing itself
+        const QString title = m_win->title();
+        emit term()->bell();
+        QCOMPARE(m_win->title(), title); // you were there
+        QWindow other;
+        other.show();
+        other.requestActivate();
+        QTRY_VERIFY(!m_win->isActive());
+        emit term()->bell();
+        emit term()->bell();
+        QCOMPARE(m_win->title(), "(2) " + title);
+        set("bell-ignore", term()->property("process"));
+        emit term()->bell();
+        QCOMPARE(m_win->title(), "(2) " + title);
+        m_cfg->unset("bell-ignore");
+        set("bell-count", false);
+        QCOMPARE(m_win->title(), title);
+        m_cfg->unset("bell-count");
+        for (int i = 0; i < 200; ++i) emit term()->bell();
+        QCOMPARE(m_win->title(), "(99+) " + title);
+        m_win->requestActivate();
+        QTRY_VERIFY(m_win->isActive());
+        QCOMPARE(js("win.rung").toInt(), 0);
+        QCOMPARE(m_win->title(), title);
+        // a pane whose program is not known yet is heard as well
+        other.requestActivate();
+        QTRY_VERIFY(!m_win->isActive());
+        act("new_tab");
+        emit term()->bell();
+        QCOMPARE(js("win.rung").toInt(), 1);
+        m_win->requestActivate();
+        QTRY_VERIFY(m_win->isActive());
+    }
     void pluginsTakePart()
     {
         script("plugins/greeter", R"(#!/usr/bin/env python3

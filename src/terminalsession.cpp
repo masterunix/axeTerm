@@ -259,6 +259,7 @@ void TerminalView::listenToPty()
     m_writable = new QSocketNotifier(m_pty->fd(), QSocketNotifier::Write, this);
     m_writable->setEnabled(false);
     connect(m_writable, &QSocketNotifier::activated, this, &TerminalView::flushPty);
+    m_metaTimer.start(); // what runs here is known even if it never prints anything
 }
 
 // True if there may be more.
@@ -1094,7 +1095,7 @@ QString TerminalView::typedCommand(bool toCursor) const
 
 QString TerminalView::title() const
 {
-    if (!m_title.isEmpty()) {
+    if (!m_title.isEmpty() && !barred("title")) {
         QString rest;
         if (m_agent.name == "codex" && !m_title.isEmpty()) { Agent::fromCodexTitle(m_title, &rest); return rest.isEmpty() ? QStringLiteral("codex") : rest; }
         return m_agent.name.isEmpty() || Agent::fromTitle(m_title, &rest).isEmpty() ? m_title : rest;

@@ -81,6 +81,7 @@ public:
     Q_INVOKABLE QString clipboardText() const;
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void playBell(const QString &sound); // "system" or a file
+    Q_INVOKABLE void countBells();                   // on the icon: those of all windows that nobody has seen yet
     // Shadertoy-style GLSL to something the GPU takes. The path, or "" with the reason in shaderError().
     Q_INVOKABLE QString compileShader(const QString &file);
     Q_INVOKABLE QString shaderError() const { return m_shaderError; }
@@ -160,6 +161,7 @@ private:
     QList<QKeyCombination> m_typed; // the first chords of a longer binding
     QPointer<QQuickItem> m_typedIn; // and where
     QElapsedTimer m_lastBell;
+    int m_badge = 0;
     QString m_shaderError;
     class Session *m_session = nullptr;
     QJsonObject m_dropState;                 // of a drop-down window nobody has asked for yet
