@@ -4291,6 +4291,27 @@ for line in sys.stdin:
         act("look:neon-cyan");
     }
 
+    void dialogsAreNotOurs()
+    {
+        // Where the desktop has no dialogs Qt makes its own, and those are windows too. Taken for the one in front, one was handed to the
+        // interface, which threw it away as garbage. Qt did not know, and axeTerm crashed when the window was closed.
+        QQuickWindow *other = m_win;
+        m_app->newWindow();
+        m_win = qobject_cast<QQuickWindow *>(m_app->windows().last().value<QObject *>());
+        QVERIFY(m_win != other && QTest::qWaitForWindowExposed(m_win));
+        act("paste_file");
+        QPointer<QWindow> dialog;
+        QTRY_VERIFY((dialog = QGuiApplication::focusWindow()) && dialog != m_win && dialog != other);
+        emit Api::instance()->said("hello");
+        for (int i = 0; i < 3; ++i) { m_engine->collectGarbage(); QTest::qWait(20); }
+        QVERIFY(dialog);
+        QCOMPARE(js("toast.said").toString(), QString("hello")); // in the window it belongs to
+        dialog->close();
+        m_win->setProperty("closing", true);
+        m_win->close();
+        m_win = other;
+        QTest::qWait(300);
+    }
     void nothingReachesTheDesktop()
     {
         act("scripts_folder");

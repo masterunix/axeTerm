@@ -149,7 +149,10 @@ void App::listen()
 
 QQuickWindow *App::front() const
 {
-    if (auto *w = qobject_cast<QQuickWindow *>(qGuiApp->focusWindow())) return w;
+    // Dialogs that Qt makes itself are windows as well. One of those stands for the window it belongs to: handed to the
+    // interface, which takes what belongs to nobody for its own, it would be thrown away while Qt still uses it.
+    for (const QWindow *f = qGuiApp->focusWindow(); f; f = f->transientParent())
+        for (const auto &w : m_windows) if (w == f) return w;
     return m_windows.isEmpty() ? nullptr : m_windows.last().data();
 }
 
