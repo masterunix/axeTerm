@@ -15,13 +15,18 @@ class Tmux : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString session READ session NOTIFY sessionChanged)
     Q_PROPERTY(QString status MEMBER m_status NOTIFY statusChanged) // what its own line would say, after askStatus()
+    Q_PROPERTY(bool resumed READ resumed CONSTANT)
 public:
     explicit Tmux(TerminalView *gateway);
     QString session() const { return m_session; }
+    bool resumed() const { return m_resumed; }
+    Q_INVOKABLE QObject *gateway() const;
     // Takes what the gateway prints. Returns what comes after the end, if it ended.
     QByteArray read(const QByteArray &data);
     bool ended() const { return m_ended; }
     void abandon() { if (!std::exchange(m_ended, true)) emit finished({}); } // nothing more will come from there
+    // Goes on with a connection that another axeTerm began. Nobody knows how far that one had read.
+    void resume();
 
     void adopt(const QString &pane, TerminalView *view);
     void type(const QString &pane, const QByteArray &bytes);
@@ -67,7 +72,8 @@ private:
     QList<Answer> m_waiting;
     QList<QByteArray> m_block;
     QByteArray m_blockId;
-    bool m_inBlock = false, m_ours = false, m_started = false, m_ended = false;
+    QByteArray m_marker; // until it comes back, what we hear was meant for the one before us
+    bool m_resumed = false, m_inBlock = false, m_ours = false, m_started = false, m_ended = false;
     QString m_session, m_reason, m_status;
     QSize m_size;
     struct Pane { QPointer<TerminalView> view; bool filled = false; };

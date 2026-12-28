@@ -268,6 +268,7 @@ Window {
             }
             for (const p of hidden) if (tabs.count > 1) for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === p) { tabs.remove(i); buried = buried.concat([p]); break }
             folded = restoreState.folded || []
+            wasInTmux = restoreState.inTmux === true
             selectTab(Math.max(0, indexOf(front)))
         }
         if (!tabs.count) { newTab(startDirectory, command); if (hold) term.hold = true }
@@ -290,7 +291,7 @@ Window {
         let at = 0
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
         if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
-        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown } : { tabs: l, current: at, folded: folded, size: [width, height] }
+        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux) } : { tabs: l, current: at, folded: folded, size: [width, height] }
     }
     function allPages() { const l = buried.slice(); for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l }
     function busyList(only) {
@@ -318,6 +319,7 @@ Window {
     function pageOf(tm, id) { for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p.tmux === tm && p.tmuxWindow === id) return i } return -1 }
     property var gates: []         // connections to tmux whose windows are tabs here; the tab with the connection may be in another window
     property var holds: []         // how to let go of them
+    property bool wasInTmux: false // when it was saved, a tab of tmux was in front
     function fitTmux() { for (const tm of gates) { for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p.tmux === tm && (p.visible || !page || page.tmux !== tm)) { const c = p.cells(area.width, area.height); tm.resize(c.width, c.height); break } } } }
     function attachTmux(tm) {
         const held = [], on = (signal, f) => { signal.connect(f); held.push([signal, f]) }
@@ -328,7 +330,10 @@ Window {
             const p = addPage()
             p.tmux = tm; p.tmuxWindow = id; p.tmuxName = name; p.tmuxChosen = pane
             p.follow(layout)
-            selectTab(active || before < 0 ? tabs.count - 1 : before)
+            // Taken over from another axeTerm it does not push itself in front of what was there
+            const wanted = active && (!tm.resumed || wasInTmux || (page && (page.tmux === tm || page.panes.some(q => q.term === tm.gateway()))))
+            if (wanted) wasInTmux = false
+            selectTab(wanted || before < 0 ? tabs.count - 1 : before)
             Qt.callLater(fitTmux)
         })
         on(tm.windowChanged, (id, layout) => { const i = pageOf(tm, id); if (i >= 0) { tabs.get(i).page.follow(layout); Qt.callLater(fitTmux) } })

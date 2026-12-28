@@ -388,6 +388,87 @@ def jobsAreKnown(w):
     assert len(b.panes()) == 2, "closed without a question"
 
 
+def tmuxGoesOn(w):
+    """A connection to tmux outlives us like any program. The next axeTerm goes on with it: its tabs are there, and nothing that is typed is a command to tmux."""
+    if not shutil.which("tmux", path=w.env["PATH"]):
+        return print("no tmux here")
+    w.env["TMUX_TMPDIR"] = w.run_
+    tmux = lambda *a: subprocess.run(["tmux", "-f", "/dev/null", *a], env=w.env, capture_output=True, text=True).stdout.strip()
+    try:
+        a = w.start()
+        one = a.first()
+        a.act("new_tab")
+        a.shows("box$", w.wait(lambda: len(a.panes()) == 2 and [p["pane"] for p in a.panes() if p["pane"] != one], "another tab")[0])
+        a.send("tmux -f /dev/null -CC new-session -s on 'bash --norc --noprofile'\r", one)
+        w.wait(lambda: len(a.panes()) == 3, "the tab of tmux")
+        inside = lambda t: [p["pane"] for p in t.panes() if "here-42" in t.text(p["pane"]) and p["pane"] != one]
+        a.send("echo here-$((40+2))\r", w.wait(lambda: [p["pane"] for p in a.panes() if "bash-" in a.text(p["pane"])], "its prompt")[0])
+        w.wait(lambda: inside(a), "what is printed there")
+        def front():
+            """Is a tab of tmux in front, as the record of the session has it?"""
+            d = max((f"{w.sessions}/{d}/state.json" for d in os.listdir(w.sessions) if os.path.exists(f"{w.sessions}/{d}/state.json")), key=os.path.getmtime)
+            return json.loads(cat(d))["windows"][0].get("inTmux")
+        for n, how in enumerate(("restart", "crash", "restart")):
+            a.saved()
+            assert front() is (n < 2), (n, front())
+            if how == "restart":
+                a.act("restart_axeterm")
+                a.ends()
+                w.wait(lambda: w.answers(a.path), "the next one", 15)
+                pid = next(int(p) for p in os.listdir("/proc") if p.isdigit() and cat(f"/proc/{p}/comm").strip() == "axeterm" and w.dir in cat(f"/proc/{p}/environ"))
+                a = Term(w, None, a.path)
+            else:
+                os.kill(pid, signal.SIGKILL)
+                time.sleep(0.5)
+                a = w.start()
+            tab = w.wait(lambda: inside(a), f"the tab of tmux after {n + 1} times")[0]
+            assert len(a.panes()) == 3, a.panes()
+            a.send(f"echo again-{n}-$((40+2))\r", tab)
+            a.shows(f"again-{n}-42", tab)
+            a.send("kill-server\r", one)
+            time.sleep(0.3)
+            assert tmux("list-windows", "-F", "x") == "x", "what was typed was a command"
+            if n == 1:
+                a.act("goto_tab:2")  # and this one stays where it is
+        assert tmux("list-clients", "-F", "x") == "x"
+        a.saved()
+        assert front() is False
+    finally:
+        tmux("kill-server")
+
+
+def tmuxEndedMeanwhile(w):
+    """Behind something else, as ssh is, tmux may end between a crash and the next start. Then nothing of ours is typed into what comes after it."""
+    if not shutil.which("tmux", path=w.env["PATH"]):
+        return print("no tmux here")
+    w.env["TMUX_TMPDIR"] = w.run_
+    tmux = lambda *a: subprocess.run(["tmux", "-f", "/dev/null", *a], env=w.env, capture_output=True, text=True).stdout.strip()
+    with open(w.home + "/far.sh", "w") as f:
+        f.write("tmux -f /dev/null -CC new-session -A -s far 'bash --norc --noprofile'\necho over-there; read -r x; echo \"got-[$x]\"; read -r y\n")
+    try:
+        for ended in (False, True):
+            a = w.start()
+            one = a.panes()[0]["pane"]
+            if not ended:
+                a.shows("box$", one)
+                a.send(f"bash {w.home}/far.sh\r", one)
+            w.wait(lambda: len(a.panes()) == 2, "the tab of tmux")
+            a.saved()
+            a.ends(signal.SIGKILL)
+            if ended:
+                tmux("kill-server")
+                time.sleep(0.5)
+        b = w.start()
+        b.shows("over-there", one)
+        time.sleep(1.5)
+        assert "got-" not in b.text(one), "something was typed:\n" + b.text(one)
+        b.send("mine\r", one)
+        b.shows("got-[mine]", one)
+        assert len(b.panes()) == 1
+    finally:
+        tmux("kill-server")
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1109,7 +1190,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

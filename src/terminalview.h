@@ -442,7 +442,7 @@ private:
     QTimer m_asking;
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;
@@ -486,6 +486,8 @@ private:
     QList<int> m_shellJobs; // groups of processes that the shell calls its jobs, as of its last prompt
     void setShellJobs(const QString &numbers);
     QString inFront() const;
+    bool leadsToTmux() const; // tmux -CC runs in here, although it did not begin with us
+    void openGate();          // from now on tmux speaks here, and no program
     QString m_profile, m_ruleProfile;
     QPointer<Config> m_config;
     void followProfile();

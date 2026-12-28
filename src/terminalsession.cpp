@@ -325,8 +325,7 @@ void TerminalView::feed(const char *data, size_t len)
         if (at > 0) vt(data, size_t(at));
         static const char hello[] = "\r\n\x1b[0;1mtmux is attached.\x1b[0m Its windows are tabs now. Close this one, or press Ctrl+C here, to detach.\r\n";
         vt(hello, sizeof hello - 1);
-        m_gate = new Tmux(this);
-        emit tmuxStarted(m_gate); // whoever shows the windows listens from the start
+        openGate();
         if (!rest.isEmpty()) feed(rest.constData(), size_t(rest.size()));
         return;
     }
@@ -1118,11 +1117,27 @@ QString TerminalView::shellJob() const
     return Platform::isShell(m_process) ? QString() : m_process; // of a tmux on another computer only the name is known
 }
 
+void TerminalView::openGate()
+{
+    m_gate = new Tmux(this);
+    // It may end without a word, and then nothing comes that would let the shell have this pane again.
+    connect(m_gate, &Tmux::finished, this, [this, gate = m_gate] { if (m_gate == gate) { m_gate = nullptr; gate->deleteLater(); } }, Qt::QueuedConnection);
+    emit tmuxStarted(m_gate); // whoever shows the windows listens from the start
+}
+
 static QStringList lineOf(pid_t pid)
 {
     QStringList l;
     for (const std::string &a : Pty::commandLine(pid)) l << QString::fromLocal8Bit(a);
     return l;
+}
+
+bool TerminalView::leadsToTmux() const
+{
+    const QStringList line = lineOf(foreground());
+    if (QFileInfo(line.value(0)).fileName().startsWith("tmux"))
+        return std::any_of(line.begin() + 1, line.end(), [](const QString &a) { return a.startsWith('-') && a.contains("CC"); });
+    return m_before.gate && (m_direct || !shellJob().isEmpty()); // behind ssh, or a script of yours
 }
 
 pid_t TerminalView::mainPid() const { return m_pty ? m_pty->pid() : Pty::inside(m_first); }

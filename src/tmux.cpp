@@ -2,7 +2,9 @@
 #include "tmux.h"
 #include "shellpty.h"
 #include "terminalview.h"
+#include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QTimer>
 
 Tmux::Tmux(TerminalView *gateway) : QObject(gateway), m_gateway(gateway)
 {
@@ -96,8 +98,28 @@ QByteArray Tmux::read(const QByteArray &data)
     return rest;
 }
 
+QObject *Tmux::gateway() const { return m_gateway; }
+
+void Tmux::resume()
+{
+    m_resumed = true;
+    m_marker = "axeterm-" + QByteArray::number(QRandomGenerator::global()->generate64(), 36);
+    // First what is waiting to be read: if tmux has said goodbye while nobody looked, this would be typed into whatever is there now.
+    QTimer::singleShot(500, this, [this] { if (!m_ended) m_gateway->toGateway("display-message -p " + m_marker + '\n'); });
+    QTimer::singleShot(8000, this, [this] { if (!m_marker.isEmpty()) abandon(); }); // that is not tmux, or not any more
+}
+
 void Tmux::line(const QByteArray &l)
 {
+    if (!m_marker.isEmpty()) {
+        if (l.startsWith("%begin ")) m_blockId = l.split(' ').value(2);
+        if (l != m_marker) return;
+        // The answer to our question: from here on everything is as after attaching.
+        m_marker.clear();
+        m_inBlock = m_ours = true;
+        m_waiting << Answer();
+        return;
+    }
     if (m_inBlock) {
         const bool end = l.startsWith("%end "), error = l.startsWith("%error ");
         if ((!end && !error) || l.mid(end ? 5 : 7).split(' ').value(1) != m_blockId) { m_block << l; return; }
