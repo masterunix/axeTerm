@@ -188,6 +188,10 @@ public:
     Q_INVOKABLE void scrollToEdge(bool top);
     Q_INVOKABLE void jumpPrompt(int delta);
     Q_INVOKABLE bool copyLastOutput();
+    Q_INVOKABLE bool selectOutput();  // of the last command
+    Q_INVOKABLE bool selectCommand(); // the one at the prompt, or the last one
+    Q_INVOKABLE void clearScrollback() { insert("\x1b[3J"); damage(true); } // and nothing else
+    Q_INVOKABLE void resetCharset() { insert("\x1b(B\x1b)B\x0f"); damage(true); }
     Q_INVOKABLE void search(const QString &needle);
     Q_INVOKABLE void searchNext(bool older);
     Q_INVOKABLE void endSearch();
@@ -203,7 +207,7 @@ public:
     Q_INVOKABLE void adjustSelection(const QString &how);
     Q_INVOKABLE void startCopyMode();
     Q_INVOKABLE void setMark();
-    Q_INVOKABLE bool jumpMark(int step, bool notes = false);
+    Q_INVOKABLE bool jumpMark(int step, bool notes = false, bool any = false); // any: prompts as well
     Q_INVOKABLE void pasteSlowly();
     Q_INVOKABLE QStringList completions() const; // how the word before the cursor went on elsewhere
     Q_INVOKABLE QString wordAtCursor() const;
@@ -399,6 +403,7 @@ private:
     void openLink(const QString &link);
     void copyModeKey(QKeyEvent *e);
     bool lastOutput(GhosttySelection &s) const;
+    bool commandOf(const Mark &m, GhosttySelection &s) const;
     bool outputOf(const Mark &m, GhosttySelection &s, uint32_t until) const; // until: the row of the next prompt
     QString typedCommand(bool toCursor = false) const;
     Mark *lastPrompt();

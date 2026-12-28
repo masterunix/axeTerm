@@ -106,6 +106,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `split-preserve-zoom` | `false` | Stay zoomed when splitting |
 | `undo-timeout` | `5` | Seconds a closed tab keeps running, so that reopening it brings back the same shell |
 | `keep-running` | `false` | Stay in the background without a window, ready for `--toggle` |
+| `secure-keyboard-entry` | `false` | macOS: while axeTerm is in front, no other program hears what you type. Also in the axeTerm menu |
 | `window-padding-x` `window-padding-y` | `-1` | Sides, and top and bottom; -1 goes by `window-padding` |
 | `window-padding-balance` | `false` | Centers the text in what is left over |
 | `window-padding-color` | `extend` | The edge takes the color of the cells beside it, above and below only from rows that have a color from end to end; `background` leaves it alone |
@@ -309,8 +310,8 @@ or in the panes of a profile that says so.
 | `close_pane` / `close_window` | Ctrl+Shift+W / Q | ⌘W / ⇧⌘W |
 | `next_tab` / `previous_tab` | Ctrl+Tab / Ctrl+Shift+Tab | same, or ⇧⌘] / ⇧⌘[ |
 | `goto_tab:1`…`8`, `last_tab` | Alt+1…8, Alt+9 | ⌘1…8, ⌘9 |
-| `rename_tab` / `reopen_tab` | Ctrl+Shift+R / Z | ⇧⌘I / ⇧⌘T |
-| `move_tab_left` / `move_tab_right` | Ctrl+Shift+PgUp / PgDn | ⌥⇧⌘← / → |
+| `rename_tab` / `reopen_tab` | Ctrl+Shift+R / Z | ⌃⌘R / ⇧⌘T |
+| `move_tab_left` / `move_tab_right` | Ctrl+Shift+PgUp / PgDn | ⌥⇧⌘← / →, or ⌥⇧⌘[ / ] |
 | `split_right` / `split_down` | Ctrl+Shift+D / E | ⌘D / ⇧⌘D |
 | `focus_left` `_right` `_up` `_down` | Ctrl+Alt+arrows | ⌥⌘arrows |
 | `resize_split:left` (`right` `up` `down`; `left,80` for pixels) | Ctrl+Alt+Shift+arrows | ⌃⌘arrows |
@@ -318,33 +319,38 @@ or in the panes of a profile that says so.
 | `toggle_zoom` / `equalize_panes` | Ctrl+Shift+Enter / = | ⇧⌘Enter / ⌃⌘= |
 | `toggle_broadcast` | Ctrl+Shift+B | ⌥⌘I |
 | `copy` / `paste` / `select_all` | Ctrl+Shift+C / V / A | ⌘C / ⌘V / ⌘A |
-| `copy_last_output` | Ctrl+Shift+O | ⇧⌘A |
+| `copy_last_output` | Ctrl+Shift+O | ⌃⌘C (⇧⌘A selects it) |
 | `search` | Ctrl+Shift+F | ⌘F |
 | `command_palette` / `settings` | Ctrl+Shift+P / Ctrl+, | ⇧⌘P / ⌘, |
 | `previous_prompt` / `next_prompt` | Ctrl+Shift+↑ / ↓ | ⌘↑ / ⌘↓ |
-| `next_look` | Ctrl+Shift+G | ⇧⌘E |
+| `next_look` | Ctrl+Shift+G | ⌃⌘E |
 | `increase_font` / `decrease_font` / `reset_font` | Ctrl+= / - / 0 | ⌘= / - / 0 |
 | `scroll_page_up` / `_down` / `scroll_top` / `_bottom` | Shift+PgUp / PgDn / Home / End | ⌘PgUp / PgDn / Home / End |
 | `clear` | Ctrl+Shift+K | ⌘K |
 | `copy_mode`: select with arrows or hjkl, `v`, `y` | Ctrl+Shift+Space | ⇧⌘C |
-| `ai_ask` / `agents` / `next_agent` | Ctrl+Shift+Y / L / J | ⌘Y / ⇧⌘L / ⇧⌘J |
+| `ai_ask` / `agents` / `next_agent` | Ctrl+Shift+Y / L / J | ⌘Y / ⇧⌘Y / ⌃⌘J |
 | `autocomplete` / `paste_history` | Ctrl+Shift+; / H | ⌘; / ⇧⌘H |
-| `composer` / `search_all` | Ctrl+Shift+. / Ctrl+Alt+F | ⇧⌘. / ⌥⌘F |
-| `set_mark` / `tab_overview` / `inspector` | Ctrl+Shift+M / \\ / I | ⇧⌘M / ⇧⌘\\ / ⌥⇧⌘I |
+| `composer` / `search_all` | Ctrl+Shift+. / Ctrl+Alt+F | ⇧⌘. / ⇧⌘F |
+| `set_mark` / `tab_overview` / `inspector` | Ctrl+Shift+M / \\ / I | ⇧⌘M / ⇧⌘\\ / ⌃⌘I |
 | `toggle_fullscreen` | F11 | ⌃⌘F |
 
-Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `toggle_effects`, `look:plasma`, `set:tab-position=left`, `reset`, `open_config`, `screenshot:/path.png`,
+On a Mac the menus at the top of the screen are those of iTerm2, with the same keys, and they show the keys you choose here. Hold Option while a menu is open for more.
+
+Without a default (on a Mac most of these have the key iTerm2 gives them): `settings:keys` (or `look` `text` `window` `terminal`), `toggle_effects`, `look:plasma`, `set:tab-position=left`, `reset`, `open_config`, `screenshot:/path.png`,
 `split_left`, `split_up`, `duplicate_tab`, `close_other_tabs`, `close_tabs_after`, `pick_tab_color`, `pick_text_color`, `pick_screen_color`, `tab_color:#rrggbb`, `clear_history` (commands and copied texts, also on the disk), `paste_selection`, `reload_config`, `quit`, `set_tab_title:name`,
 `search_selection`, `paste_escaped`, `copy_title`, `copy_path`, `open_folder`, `save_output`, `toggle_logging`, `alert_when_done`,
 `toggle_read_only`, `toggle_mouse_reporting`, `toggle_status_bar`, `toggle_tab_bar`, `toggle_decoration`, `toggle_opacity`,
 `open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
 `pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
-`toggle_hears`, `tab_to_new_window`, `tab_to_window` (`tab_to_window:pane` to the window that has this one), `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
+`broadcast_off`, `toggle_hears`, `new_tab_beside`, `new_tab_same`, `new_window_same`, `duplicate_window`, `split_with:right` (`down`; asks for a profile), `previous_group`, `tmux_window`, `ssh_disconnect`,
+`save_selection:file`, `open_selection`, `select_output`, `select_command`, `next_match`, `previous_match`, `clear_search`, `jump_to_mark`, `clear_scrollback`, `reset_charset`, `reset_size`, `edit:undo` (`redo` `cut`), `toggle:cursor-guide` (any option that is on or off),
+`toggle_tool:notes`, `mode:Bracketed paste`, `rename_window:title`, `minimize`, `bring_all_to_front`, `save_window:name`, `load_arrangement`, `window_style:centered` (`normal` `fullscreen` `maximized` `plain` `top` `bottom` `left` `right`, `full-top` and so on; `-plain` after it for no
+title bar), `arrange_windows:row` (`cascade`), `resize_window:wider` (`narrower` `taller` `shorter`), `connect_claude`, `about`, `help`, `tab_to_new_window`, `tab_to_window` (`tab_to_window:pane` to the window that has this one), `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all` `color`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `nest_group:name`, `unnest_group`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
-`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown`; those the selection touches, or all), `show_changes`, `read` (Markdown and tables, also those of `df`, `ls -l` or `docker ps`, as they are meant to look), `fold` (`fold:selection` `fold:output` `fold:all`), `unfold`, `clear_above`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
+`restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown` `html` `commands` `output`; those the selection touches, or all), `show_changes`, `read` (Markdown and tables, also those of `df`, `ls -l` or `docker ps`, as they are meant to look), `fold` (`fold:selection` `fold:output` `fold:all`), `unfold`, `clear_above`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
 **Many windows, or one:** `merge_windows` ("Bring all windows together") turns the tabs of all other windows into tabs of the one you are in, also when each window
 is an axeTerm of its own, as on Omarchy. What runs in them goes on, and what you look at stays in front. The drop-down window stays what it is, and so do windows that

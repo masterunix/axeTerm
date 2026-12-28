@@ -95,6 +95,7 @@ const QList<Def> &defs()
         {"custom-shader-animation", true},
         {"undo-timeout", 5},              // seconds a closed tab lives on
         {"keep-running", false},          // without a window, for --toggle
+        {"secure-keyboard-entry", false}, // a Mac: no other program hears what is typed
         {"notify-focused", false},
         {"text-blink", true},
         {"smart-cursor-color", false},
@@ -344,23 +345,35 @@ Theme rawTheme();
 QStringList defaultBindings()
 {
     QStringList b;
-    if (kMac) {
-        b = {"cmd+t=new_tab", "cmd+w=close_pane", "cmd+shift+w=close_window", "cmd+n=new_window", "cmd+q=quit",
-             "ctrl+tab=next_tab", "ctrl+shift+tab=previous_tab", "cmd+shift+]=next_tab", "cmd+shift+[=previous_tab",
-             "cmd+d=split_right", "cmd+shift+d=split_down", "cmd+]=next_pane", "cmd+[=previous_pane",
+    if (kMac) { // as in the menus of iTerm2, which MacMenu.qml has as well. The first with cmd is the one the menu shows
+        b = {"cmd+t=new_tab", "cmd+alt+t=new_tab_beside", "cmd+alt+shift+t=new_tab_same", "cmd+n=new_window", "cmd+alt+shift+n=new_window_same", "cmd+alt+n=new_float",
+             "cmd+w=close_pane", "cmd+alt+w=close_tab", "cmd+shift+w=close_window", "cmd+shift+t=reopen_tab", "cmd+q=quit", "cmd+m=minimize", "cmd+shift+0=toggle_maximize",
+             "ctrl+tab=next_tab", "ctrl+shift+tab=previous_tab", "cmd+shift+]=next_tab", "cmd+shift+[=previous_tab", "cmd+ctrl+shift+]=next_group", "cmd+ctrl+shift+[=previous_group",
+             "cmd+alt+shift+]=move_tab_right", "cmd+alt+shift+[=move_tab_left", "cmd+alt+shift+right=move_tab_right", "cmd+alt+shift+left=move_tab_left",
+             "cmd+d=split_right", "cmd+shift+d=split_down", "cmd+alt+shift+v=split_with:right", "cmd+alt+shift+h=split_with:down", "cmd+]=next_pane", "cmd+[=previous_pane",
              "cmd+alt+left=focus_left", "cmd+alt+right=focus_right", "cmd+alt+up=focus_up", "cmd+alt+down=focus_down",
-             "cmd+shift+enter=toggle_zoom", "cmd+ctrl+equal=equalize_panes", "cmd+alt+i=toggle_broadcast",
-             "cmd+c=copy", "cmd+v=paste", "cmd+a=select_all", "cmd+f=search", "cmd+shift+p=command_palette",
-             "cmd+comma=settings", "cmd+shift+comma=reload_config", "cmd+equal=increase_font", "cmd+plus=increase_font",
-             "cmd+minus=decrease_font", "cmd+0=reset_font", "cmd+up=previous_prompt", "cmd+down=next_prompt",
-             "cmd+shift+a=copy_last_output", "cmd+k=clear", "cmd+home=scroll_top", "cmd+end=scroll_bottom",
-             "cmd+pageup=scroll_page_up", "cmd+pagedown=scroll_page_down", "cmd+ctrl+f=toggle_fullscreen",
-             "cmd+shift+e=next_look", "cmd+shift+i=rename_tab", "cmd+shift+t=reopen_tab", "cmd+shift+c=copy_mode", "cmd+shift+h=paste_history",
-             "cmd+semicolon=autocomplete", "cmd+shift+m=set_mark", "cmd+shift+period=composer", "cmd+shift+backslash=tab_overview",
-             "cmd+alt+f=search_all", "cmd+alt+shift+i=inspector", "cmd+y=ai_ask", "cmd+shift+l=agents", "cmd+shift+j=next_agent",
-             "cmd+alt+shift+left=move_tab_left", "cmd+alt+shift+right=move_tab_right",
-             "cmd+ctrl+left=resize_split:left", "cmd+ctrl+right=resize_split:right",
-             "cmd+ctrl+up=resize_split:up", "cmd+ctrl+down=resize_split:down"};
+             "cmd+ctrl+left=resize_split:left", "cmd+ctrl+right=resize_split:right", "cmd+ctrl+up=resize_split:up", "cmd+ctrl+down=resize_split:down",
+             "cmd+shift+enter=toggle_zoom", "cmd+ctrl+equal=equalize_panes",
+             "cmd+alt+i=toggle_broadcast", "cmd+shift+i=toggle_broadcast_all", "cmd+alt+shift+i=broadcast_off", "cmd+ctrl+alt+shift+i=toggle_hears",
+             "cmd+ctrl+shift+d=tmux_detach", "cmd+ctrl+shift+t=tmux_window", "cmd+ctrl+shift+enter=tmux_sessions",
+             "cmd+c=copy", "cmd+v=paste", "cmd+a=select_all", "cmd+z=edit:undo", "cmd+shift+z=edit:redo", "cmd+x=edit:cut",
+             "cmd+alt+c=copy_as:styled", "cmd+shift+c=copy_mode", "cmd+shift+v=paste_selection", "cmd+alt+v=paste_edited", "cmd+shift+h=paste_history",
+             "cmd+shift+a=select_output", "cmd+ctrl+c=copy_last_output", "cmd+j=show_selection", "cmd+alt+o=open_selection", "cmd+alt+e=read", "cmd+s=save_selection",
+             "cmd+f=search", "cmd+g=next_match", "cmd+shift+g=previous_match", "cmd+e=search_selection", "cmd+alt+shift+e=clear_search", "cmd+shift+f=search_all",
+             "cmd+alt+shift+f=filter", "cmd+alt+u=links",
+             "cmd+shift+m=set_mark", "cmd+shift+j=jump_to_mark", "cmd+shift+down=next_mark:any", "cmd+shift+up=previous_mark:any", "cmd+alt+m=annotate",
+             "cmd+alt+shift+down=next_note", "cmd+alt+shift+up=previous_note", "cmd+alt+a=alert_when_done", "cmd+shift+l=fold", "cmd+alt+shift+l=fold:all",
+             "cmd+k=clear", "cmd+shift+k=clear_scrollback", "cmd+alt+k=clear_replay", "cmd+l=clear_above:selection", "cmd+alt+l=clear_above:prompt", "cmd+r=reset",
+             "cmd+up=previous_prompt", "cmd+down=next_prompt", "cmd+home=scroll_top", "cmd+end=scroll_bottom", "cmd+pageup=scroll_page_up", "cmd+pagedown=scroll_page_down",
+             "cmd+ctrl+f=toggle_fullscreen", "cmd+shift+b=toggle_toolbelt", "cmd+u=toggle_opacity", "cmd+slash=find_cursor", "cmd+alt+semicolon=toggle:cursor-guide",
+             "cmd+shift+e=toggle_line_times", "cmd+alt+shift+y=toggle:suggest-commands", "cmd+shift+o=open_quickly", "cmd+alt+b=instant_replay",
+             "cmd+plus=increase_font", "cmd+equal=increase_font", "cmd+minus=decrease_font", "cmd+0=reset_font", "cmd+alt+0=reset_size",
+             "cmd+comma=settings", "cmd+i=settings", "cmd+o=settings:terminal", "cmd+shift+comma=reload_config", "cmd+shift+p=command_palette",
+             "cmd+semicolon=autocomplete", "cmd+shift+semicolon=command_history", "cmd+alt+slash=recent_folders", "cmd+shift+period=composer",
+             "cmd+alt+r=coprocess", "cmd+alt+shift+r=stop_coprocess", "cmd+alt+shift+b=bury_tab", "cmd+alt+f=password",
+             "cmd+shift+s=save_arrangement", "cmd+alt+shift+s=save_window", "cmd+p=print:screen", "cmd+alt+p=print:selection", "cmd+alt+shift+p=print:all",
+             "cmd+y=ai_ask", "cmd+alt+y=ai_explain", "cmd+shift+y=agents", "cmd+alt+shift+c=agents", "cmd+ctrl+j=next_agent",
+             "cmd+shift+slash=help", "cmd+shift+backslash=tab_overview", "cmd+shift+minus=toggle:drop-down-autohide", "cmd+ctrl+e=next_look", "cmd+ctrl+r=rename_tab", "cmd+ctrl+i=inspector"};
         for (int i = 1; i <= 8; ++i) b << QStringLiteral("cmd+%1=goto_tab:%1").arg(i);
         b << "cmd+9=last_tab";
     } else {
@@ -895,6 +908,17 @@ QString Config::shortcutFor(const QString &action) const
         return l.join(' ');
     }
     return {};
+}
+
+// The key that a menu shows for it, as QKeySequence writes them down. Those with cmd go before others there. Nothing if the key only begins a longer one.
+QString Config::menuKey(const QString &action) const
+{
+    std::optional<QKeyCombination> best;
+    const auto cmd = [](QKeyCombination c) { return kMac && (c.keyboardModifiers() & Qt::ControlModifier); };
+    for (const auto &b : m_bindings) if (sameAction(b.second, action) && (!best || (cmd(b.first) && !cmd(*best)))) best = b.first;
+    if (!best) return {};
+    for (const Sequence &s : m_sequences) if (!s.keys.isEmpty() && s.keys[0] == *best) return {};
+    return QKeySequence(*best).toString(QKeySequence::PortableText);
 }
 
 QString Config::actionForChord(int key, int modifiers) const

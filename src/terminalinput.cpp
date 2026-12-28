@@ -772,14 +772,14 @@ void TerminalView::setMark()
     damage(true);
 }
 
-bool TerminalView::jumpMark(int step, bool notes)
+bool TerminalView::jumpMark(int step, bool notes, bool any)
 {
     GhosttyTerminalScrollbar bar{};
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
     qint64 best = -1;
     for (const Mark &m : m_marks) {
         GhosttyPointCoordinate at{};
-        if (!m.manual || !m.fold.isEmpty() || (notes && m.note.isEmpty()) || ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
+        if ((!m.manual && !any) || !m.fold.isEmpty() || (notes && m.note.isEmpty()) || ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
         const qint64 y = at.y;
         if (step < 0 ? y < qint64(bar.offset) && y > best : y > qint64(bar.offset) && (best < 0 || y < best)) best = y;
     }
@@ -976,6 +976,58 @@ QVariantList TerminalView::runs(bool selected) const
         l.prepend(QVariantMap{{"command", it->command}, {"output", outputOf(*it, s, next) ? selectionText(&s) : QString()}, {"exit_code", it->exit}});
     }
     return l;
+}
+
+bool TerminalView::selectOutput()
+{
+    GhosttySelection s{};
+    if (!lastOutput(s)) return false;
+    setSelection(&s);
+    return true;
+}
+
+// What was typed at a prompt. The cells know which they are.
+bool TerminalView::commandOf(const Mark &m, GhosttySelection &out) const
+{
+    GhosttyPointCoordinate at{};
+    if (ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return false;
+    bool found = false;
+    for (uint32_t y = at.y; y < at.y + 500; ++y) {
+        bool typed = false, printed = false;
+        for (int x = 0; x < m_cols; ++x) {
+            GhosttyPoint pt{};
+            pt.tag = GHOSTTY_POINT_TAG_SCREEN;
+            pt.value.coordinate = {uint16_t(x), y};
+            GhosttyGridRef r{};
+            GhosttyCell c = 0;
+            GhosttyCellSemanticContent kind = GHOSTTY_CELL_SEMANTIC_OUTPUT;
+            uint32_t cp = 0;
+            if (ghostty_terminal_grid_ref(m_term, pt, &r) != GHOSTTY_SUCCESS || ghostty_grid_ref_cell(&r, &c) != GHOSTTY_SUCCESS) return found;
+            ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+            if (cp <= 0x20) continue;
+            ghostty_cell_get(c, GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &kind);
+            if (kind != GHOSTTY_CELL_SEMANTIC_INPUT) { printed |= kind == GHOSTTY_CELL_SEMANTIC_OUTPUT; continue; }
+            if (!found) out.start = r;
+            out.end = r;
+            found = typed = true;
+        }
+        if ((found && !typed) || printed) break; // a prompt may have lines before it, but nothing that a program has said
+    }
+    return found;
+}
+
+bool TerminalView::selectCommand()
+{
+    int looked = 0;
+    for (auto it = m_marks.rbegin(); it != m_marks.rend() && looked < 2; ++it) {
+        if (it->manual) continue;
+        ++looked;
+        GhosttySelection s{};
+        if (!commandOf(*it, s)) continue;
+        setSelection(&s);
+        return true;
+    }
+    return false;
 }
 
 bool TerminalView::copyLastOutput()

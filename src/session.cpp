@@ -570,6 +570,7 @@ QVariantMap Session::sane(const QVariantMap &w)
     if (const double used = numberIn(w["used"], 0, 1e15, 0); used > 0) out["used"] = used;
     if (const int rung = int(numberIn(w["rung"], 1, 99, 0)); rung > 0) out["rung"] = rung;
     if (const QString s = textIn(w["shown"]); !s.isEmpty()) out["shown"] = s;
+    if (const QString s = textIn(w["name"]); !s.isEmpty()) out["name"] = s.left(300);
     auto pair = [&](const char *k, double least, double most) {
         const QVariantList l = w[k].typeId() == QMetaType::QVariantList ? w[k].toList() : QVariantList();
         const double a = numberIn(l.value(0), least, most, 1e9), b = numberIn(l.value(1), least, most, 1e9);

@@ -2,6 +2,9 @@
 #include "ai.h"
 #include "api.h"
 #include "app.h"
+#ifdef Q_OS_MACOS
+#include "macmenu.h"
+#endif
 #include "blur.h"
 #include "config.h"
 #include "fonts.h"
@@ -96,6 +99,10 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
 
     qApp->installEventFilter(this);
     serve(&m_server);
+#ifdef Q_OS_MACOS
+    // After the first window, which nobody should wait for
+    if (QGuiApplication::platformName() == "cocoa") QTimer::singleShot(0, this, [this, engine] { new MacMenu(engine, this); });
+#endif
 }
 
 void App::serve(QLocalServer *server)
@@ -766,14 +773,12 @@ static QString oldFileFor(QString name)
 
 QString App::stateDir() { return QFileInfo(sessionFile()).absolutePath() + "/arrangements"; }
 
-void App::saveArrangement(const QString &name, const QJSValue &then)
+void App::saveArrangement(const QString &name, const QJSValue &then, QQuickWindow *only)
 {
     const auto done = [then](const QString &wrong, qsizetype windows = 0) { if (then.isCallable()) then.call({wrong, int(windows)}); };
     if (name.trimmed().isEmpty()) { done(tr("It needs a name")); return; }
     if (!QDir().mkpath(stateDir())) { done(tr("Could not make the folder %1").arg(stateDir())); return; }
-    Api::instance()->askAll("arrangement", {{"config", Config::instance()->path()}}, 2000, [this, name, done](const QList<Api::Answer> &all) {
-        QJsonArray windows = windowStates();
-        for (const Api::Answer &a : all) for (const QJsonValue &w : a.result.value("windows").toArray()) windows.append(w);
+    const auto save = [name, done](const QJsonArray &windows) {
         const QString file = stateDir() + '/' + fileFor(name) + ".json";
         const QByteArray text = QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windows}}).toJson();
         Writer::disk().start([file, text, done, count = windows.size()]() -> Writer::Then {
@@ -782,6 +787,12 @@ void App::saveArrangement(const QString &name, const QJSValue &then)
             const QString wrong = f.commit() ? QString() : tr("Could not save the windows: %1").arg(f.errorString());
             return [done, wrong, count] { done(wrong, count); };
         });
+    };
+    if (only) { save(QJsonArray{m_session->look(only, false)}); return; }
+    Api::instance()->askAll("arrangement", {{"config", Config::instance()->path()}}, 2000, [this, save](const QList<Api::Answer> &all) {
+        QJsonArray windows = windowStates();
+        for (const Api::Answer &a : all) for (const QJsonValue &w : a.result.value("windows").toArray()) windows.append(w);
+        save(windows);
     });
 }
 
@@ -1022,7 +1033,74 @@ QString App::sshCommand(const QString &host) const
 }
 
 QString App::clipboardText() const { return QGuiApplication::clipboard()->text(); }
-void App::copyText(const QString &text) { QGuiApplication::clipboard()->setText(text); }
+void App::copyText(const QString &text, const QString &html)
+{
+    if (html.isEmpty()) { QGuiApplication::clipboard()->setText(text); return; }
+    auto *m = new QMimeData;
+    m->setText(text);
+    m->setHtml(html);
+    QGuiApplication::clipboard()->setMimeData(m);
+}
+
+QString App::writeText(const QString &file, const QString &text)
+{
+    QSaveFile f(file);
+    const QByteArray data = text.toUtf8();
+    if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) return {};
+    return tr("Could not save %1: %2").arg(file, f.errorString());
+}
+
+// All of a window, with its frame. That of one whose title bar has just come or gone may only be known once it is there.
+static void put(QQuickWindow *w, const QRect &outside)
+{
+    for (int i = 0; i < 2; ++i) {
+        const QMargins frame = w->frameMargins();
+        w->setGeometry(outside.marginsRemoved(frame));
+        if (w->frameMargins() == frame) break;
+    }
+}
+
+bool App::place(QQuickWindow *w, const QString &where)
+{
+    if (!w || !w->screen() || QGuiApplication::platformName().startsWith("wayland")) return false;
+    if (w->visibility() != QWindow::Windowed) w->showNormal();
+    const QRect all = w->screen()->availableGeometry();
+    const bool along = where.startsWith("full-");
+    const QString edge = along ? where.mid(5) : where;
+    QRect r = w->frameGeometry();
+    r.setSize(r.size().boundedTo(all.size()));
+    if (along) (edge == "top" || edge == "bottom") ? r.setWidth(all.width()) : r.setHeight(all.height());
+    if (edge == "centered") r.moveCenter(all.center());
+    else {
+        r.moveLeft(edge == "right" ? all.right() - r.width() + 1 : edge == "left" || along ? all.left() : qBound(all.left(), r.left(), all.right() - r.width() + 1));
+        r.moveTop(edge == "bottom" ? all.bottom() - r.height() + 1 : edge == "top" || along ? all.top() : qBound(all.top(), r.top(), all.bottom() - r.height() + 1));
+    }
+    put(w, r);
+    return true;
+}
+
+bool App::arrangeWindows(const QString &how)
+{
+    if (QGuiApplication::platformName().startsWith("wayland")) return false;
+    QList<QQuickWindow *> l;
+    const QQuickWindow *at = front();
+    for (const auto &w : std::as_const(m_windows)) if (w && w != m_dropDown && w->isVisible() && at && w->screen() == at->screen()) l << w;
+    if (l.isEmpty()) return true;
+    const QRect all = l[0]->screen()->availableGeometry();
+    for (qsizetype i = 0; i < l.size(); ++i) {
+        QQuickWindow *w = l[i];
+        if (w->visibility() != QWindow::Windowed) w->showNormal();
+        QRect r = w->frameGeometry();
+        if (how == "row") r = QRect(all.left() + int(all.width() * i / l.size()), all.top(), int(all.width() / l.size()), all.height());
+        else { // each a title bar further down and to the right; from the corner again when there is no more room
+            const int step = qMax(22, w->frameMargins().top()), room = qMax(1, (all.height() - qMin(r.height(), all.height())) / step + 1);
+            r.moveTo(all.topLeft() + QPoint(step * int(i), step * int(i % room)));
+        }
+        put(w, r);
+        if (how != "row") w->raise();
+    }
+    return true;
+}
 
 void App::countBells()
 {

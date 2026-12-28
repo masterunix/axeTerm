@@ -1,0 +1,349 @@
+iTerm2
+iTerm2 > About iTerm2
+iTerm2 > Show Tip of the Day
+iTerm2 > Companion Device Settings
+iTerm2 > Suppressed Alerts…
+iTerm2 > Check for Updates…
+iTerm2 > Toggle Debug Logging
+iTerm2 > Save Retrospective Debug Logs
+iTerm2 > Copy Performance Stats
+iTerm2 > Capture GPU Frame
+iTerm2 > Check Settings Control Truncation
+iTerm2 > Preferences…
+iTerm2 > Services
+iTerm2 > Hide iTerm2
+iTerm2 > Hide Others
+iTerm2 > Show All
+iTerm2 > Secure Keyboard Entry
+iTerm2 > Make iTerm2 Default Term
+iTerm2 > Make Terminal Default Term
+iTerm2 > Install Shell Integration
+iTerm2 > Install Claude Code Integration
+iTerm2 > Reinstall Claude Code Integration
+iTerm2 > Uninstall Claude Code Integration
+iTerm2 > Remove Recent Profiles from Dock Menu
+iTerm2 > Quit iTerm2
+Shell
+Shell > New Window
+Shell > New Window with Current Profile
+Shell > New Tab
+Shell > New Tab Next to Current Tab
+Shell > New Tab with Current Profile
+Shell > New Floating Pane with Current Profile
+Shell > Duplicate Window
+Shell > Duplicate Tab
+Shell > Split Horizontally with Current Profile
+Shell > Split Vertically with Current Profile
+Shell > Split Horizontally…
+Shell > Split Vertically…
+Shell > Save Contents…
+Shell > Save Selected Text…
+Shell > Close
+Shell > Close Terminal Window
+Shell > Close All Panes in Tab
+Shell > Undo Close
+Shell > Archives
+Shell > Archives > Save Archive of Current Session…
+Shell > Archives > Restore Archive…
+Shell > Workgroups
+Shell > Workgroups > Exit Workgroup
+Shell > Broadcast Input
+Shell > Broadcast Input > Send Input to Current Session Only
+Shell > Broadcast Input > Broadcast Input to All Panes in All Tabs
+Shell > Broadcast Input > Broadcast Input to All Panes in Current Tab
+Shell > Broadcast Input > Toggle Broadcast Input to Current Session
+Shell > Broadcast Input > Show Background Pattern Indicator
+Shell > Broadcast Input > Current Session is Broadcast Source
+Shell > Toggle Buffer Input
+Shell > tmux
+Shell > tmux > Detach
+Shell > tmux > Force Detach
+Shell > tmux > New Tmux Window
+Shell > tmux > New Tmux Tab
+Shell > tmux > Pause Pane
+Shell > tmux > Dashboard
+Shell > ssh
+Shell > ssh > Disconnect
+Shell > ssh > Download Files…
+Shell > ssh > Remote host can control iTerm2
+Shell > Page Setup…
+Shell > Print
+Shell > Print > Screen
+Shell > Print > Selection
+Shell > Print > Buffer
+Edit
+Edit > Undo
+Edit > Redo
+Edit > Cut
+Edit > Copy
+Edit > Copy Mode
+Edit > Copy Special
+Edit > Copy Special > Copy with Minimal Prompts
+Edit > Copy Special > Copy with Minimal Prompts in Markdown Wrapper
+Edit > Copy Special > Copy with Minimal Prompts in HTML
+Edit > Copy Special > Copy with Styles
+Edit > Copy Special > Copy as HTML
+Edit > Copy Special > Copy with Control Sequences
+Edit > Copy Special > Copy Commands Only
+Edit > Copy Special > Copy Output Only
+Edit > Paste
+Edit > Paste Special
+Edit > Paste Special > Advanced Paste…
+Edit > Paste Special > Paste Selection
+Edit > Paste Special > Paste File Base64-Encoded
+Edit > Paste Special > Paste Slowly
+Edit > Paste Special > Paste Faster
+Edit > Paste Special > Paste Slowly Faster
+Edit > Paste Special > Paste Slower
+Edit > Paste Special > Paste Slowly Slower
+Edit > Paste Special > Warn Before Multi-Line Paste
+Edit > Paste Special > Limit Multi-Line Paste Warning to Shell Prompt
+Edit > Paste Special > Prompt to Convert Tabs to Spaces when Pasting
+Edit > Paste Special > Warn Before Pasting One Line Ending in a Newline at Shell Prompt
+Edit > Replace Selection
+Edit > Replace Selection > Render Selection Natively
+Edit > Replace Selection > Replace with Pretty-Printed JSON
+Edit > Replace Selection > Replace with Base 64-Encoded Value
+Edit > Replace Selection > Replace with Base 64-Decoded Value
+Edit > Engage Artificial Intelligence
+Edit > Explain Output with AI
+Edit > Snippets
+Edit > Actions
+Edit > Open Selection
+Edit > Jump to Selection
+Edit > Select All
+Edit > Selection Respects Soft Boundaries
+Edit > Select Output of Last Command
+Edit > Select Current Command
+Edit > Find
+Edit > Find > Find…
+Edit > Find > Find Next
+Edit > Find > Find Previous
+Edit > Find > Use Selection for Find
+Edit > Find > Clear Find
+Edit > Find > Find Globally…
+Edit > Find > Select Matches
+Edit > Find > Find URLs
+Edit > Find > Find All Smart Selection Matches
+Edit > Find > Pick Result to Open
+Edit > Find > Filter
+Edit > Marks and Annotations
+Edit > Marks and Annotations > Set Mark
+Edit > Marks and Annotations > Jump to Mark
+Edit > Marks and Annotations > Next Mark
+Edit > Marks and Annotations > Previous Mark
+Edit > Marks and Annotations > Add Annotation at Cursor
+Edit > Marks and Annotations > Annotate Selection
+Edit > Marks and Annotations > Next Annotation
+Edit > Marks and Annotations > Previous Annotation
+Edit > Marks and Annotations > Alerts
+Edit > Marks and Annotations > Alerts > Alert on Next Mark
+Edit > Marks and Annotations > Alerts > Alert on Marks in Offscreen Sessions
+Edit > Marks and Annotations > Alerts > Show Modal Alert Box
+Edit > Marks and Annotations > Alerts > Post Notification
+Edit > Marks and Annotations > Alerts > Play a Sound
+Edit > Set Named Mark
+Edit > Named Marks
+Edit > Fold Selected Lines
+Edit > Fold All
+Edit > Clear Buffer
+Edit > Clear Instant Replay
+Edit > Clear Scrollback Buffer
+Edit > Clear to Start of Selection
+Edit > Clear to Last Mark
+View
+View > Show Tabs in Fullscreen
+View > Toggle Full Screen
+View > Toolbelt
+View > Toolbelt > Show Toolbelt
+View > Toolbelt > Set Default Width
+View > Use Transparency
+View > Disable Transparency for Active Window
+View > Zoom In on Selection
+View > Zoom Out
+View > Find Cursor
+View > Show Annotations
+View > Show Clippings
+View > Show Inline Chat
+View > Show Composer
+View > Show Cursor Guide
+View > Show Session Note
+View > Show Timestamps
+View > Auto Command Completion
+View > Auto Composer
+View > Open Quickly
+View > Maximize Active Pane
+View > Make Text Bigger
+View > Make Text Normal Size
+View > Restore Text and Session Size
+View > Make Text Smaller
+View > Size Changes Update Profile
+View > Start Instant Replay
+Session
+Session > Edit Session…
+Session > Run Coprocess…
+Session > Stop Coprocess
+Session > Restart Session
+Session > Duplicate Session
+Session > Clone Session
+Session > Clone Session > In New Tab
+Session > Clone Session > In New Window
+Session > Clone Session > Split Vertically
+Session > Clone Session > Split Horizontally
+Session > Clone Session > In Floating Pane
+Session > Open Autocomplete…
+Session > Open Command History…
+Session > Open Recent Directories…
+Session > Open Paste History…
+Session > Open AI Chat…
+Session > Triggers
+Session > Triggers > Add Trigger…
+Session > Triggers > Edit Triggers
+Session > Triggers > Enable Triggers in Interactive Apps
+Session > Triggers > Enable All
+Session > Triggers > Disable All
+Session > Reset
+Session > Reset Character Set
+Session > Move Session
+Session > Move Session > Move Session to Window
+Session > Move Session > Move Session to Tab
+Session > Move Session > Move Session to Split Pane
+Session > Move Session > Move Session to Floating Pane
+Session > Log
+Session > Log > Log to File
+Session > Log > Import Recording
+Session > Log > Export Recording
+Session > Make Screenshot…
+Session > Terminal State
+Session > Terminal State > Alternate Screen
+Session > Terminal State > Focus Reporting
+Session > Terminal State > Mouse Reporting
+Session > Terminal State > Paste Bracketing
+Session > Terminal State > Application Cursor
+Session > Terminal State > Application Keypad
+Session > Terminal State > Standard Key Reporting Mode
+Session > Terminal State > modifyOtherKeys Mode 1
+Session > Terminal State > modifyOtherKeys Mode 2
+Session > Terminal State > CSI u Mode
+Session > Terminal State > Raw Key Reporting Mode
+Session > Terminal State > Disambiguate Escape
+Session > Terminal State > Report All Event Types
+Session > Terminal State > Report Alternate Keys
+Session > Terminal State > Report All Keys as Escape Codes
+Session > Terminal State > Report Associated Text
+Session > Terminal State > Literal Controls
+Session > Terminal State > Emulation Level
+Session > Terminal State > Emulation Level > VT100
+Session > Terminal State > Emulation Level > VT200
+Session > Terminal State > Emulation Level > VT300
+Session > Terminal State > Emulation Level > VT400
+Session > Terminal State > Emulation Level > VT500
+Session > Terminal State > Reset
+Session > Bury Session
+Session > Buried Sessions
+Scripts
+Scripts > Manage
+Scripts > Manage > New Python Script
+Scripts > Manage > Open Python REPL
+Scripts > Manage > Manage Dependencies…
+Scripts > Manage > Install Python Runtime
+Scripts > Manage > Install Already-Downloaded Python Runtime
+Scripts > Manage > Reveal Scripts in Finder
+Scripts > Manage > Import…
+Scripts > Manage > Export…
+Scripts > Manage > Console
+Profiles
+Profiles > Open Profiles…
+Profiles > Press Option for New Window
+Profiles > Open In New Window
+Window
+Window > Minimize
+Window > Zoom
+Window > Arrangements
+Window > Arrangements > Save Window Arrangement
+Window > Arrangements > Save Current Window as Arrangement
+Window > Arrangements > Load Arrangement from File…
+Window > Arrangements > Restore Window Arrangement
+Window > Arrangements > Restore Window Arrangement as Tabs
+Window > Arrangements > Change Profile in Arrangement…
+Window > Edit Window Title
+Window > Tab
+Window > Tab > Edit Tab Title
+Window > Tab > Select Tab
+Window > Tab > Select Tab > Select Next Tab
+Window > Tab > Select Tab > Select Previous Tab
+Window > Tab > Select Tab > Select Next Tab Group
+Window > Tab > Select Tab > Select Previous Tab Group
+Window > Tab > Move Tab
+Window > Tab > Move Tab > Move Tab to New Window
+Window > Tab > Move Tab > Move Selected Tabs to New Window
+Window > Tab > Move Tab > Move Tab Left
+Window > Tab > Move Tab > Move Tab Right
+Window > Tab > Add Tab to New Group…
+Window > Tab > Move Tab to New Sub-group…
+Window > Tab > Remove Tab from Group
+Window > Split Pane
+Window > Split Pane > Select Split Pane
+Window > Split Pane > Select Split Pane > Select Pane Above
+Window > Split Pane > Select Split Pane > Select Pane Below
+Window > Split Pane > Select Split Pane > Select Pane Left
+Window > Split Pane > Select Split Pane > Select Pane Right
+Window > Split Pane > Select Split Pane > Next Pane
+Window > Split Pane > Select Split Pane > Previous Pane
+Window > Split Pane > Select Split Pane > Previous Peer
+Window > Split Pane > Select Split Pane > Next Peer
+Window > Split Pane > Resize Split Pane
+Window > Split Pane > Resize Split Pane > Move Divider Up
+Window > Split Pane > Resize Split Pane > Move Divider Down
+Window > Split Pane > Resize Split Pane > Move Divider Left
+Window > Split Pane > Resize Split Pane > Move Divider Right
+Window > Split Pane > Floating Panes
+Window > Split Pane > Floating Panes > Bring to Front
+Window > Split Pane > Floating Panes > Send to Back
+Window > Split Pane > Floating Panes > Select Next Floating Pane
+Window > Split Pane > Floating Panes > Dock Floating Pane
+Window > Split Pane > Floating Panes > Hide Floating Panes
+Window > Split Pane > Floating Panes > Move Floating Pane Up
+Window > Split Pane > Floating Panes > Move Floating Pane Down
+Window > Split Pane > Floating Panes > Move Floating Pane Left
+Window > Split Pane > Floating Panes > Move Floating Pane Right
+Window > Split Pane > Lock Split Pane Width
+Window > Window Style
+Window > Window Style > Normal
+Window > Window Style > Full Screen
+Window > Window Style > Maximized
+Window > Window Style > No Title Bar
+Window > Window Style > Centered
+Window > Window Style > Centered, No Title Bar
+Window > Window Style > Full-Width Bottom of Screen
+Window > Window Style > Full-Width Top of Screen
+Window > Window Style > Full-Height Left of Screen
+Window > Window Style > Full-Height Right of Screen
+Window > Window Style > Bottom of Screen
+Window > Window Style > Top of Screen
+Window > Window Style > Left of Screen
+Window > Window Style > Right of Screen
+Window > Lock Size
+Window > Lock Layout
+Window > Lock Location
+Window > Notify on Status Change
+Window > Arrange Windows
+Window > Arrange Windows > Merge All Windows
+Window > Arrange Windows > Arrange Windows Horizontally
+Window > Arrange Windows > Cascade Windows
+Window > Arrange Windows > Arrange Split Panes Evenly
+Window > Resize Window
+Window > Resize Window > Decrease Height
+Window > Resize Window > Increase Height
+Window > Resize Window > Decrease Width
+Window > Resize Window > Increase Width
+Window > Password Manager
+Window > AI Chats
+Window > Cockpit
+Window > Pin Hotkey Window
+Window > Bring All To Front
+Help
+Help > iTerm2 Help
+Help > Copy Mode Shortcuts
+Help > Open Source Licenses
+Help > GPU Renderer Availability

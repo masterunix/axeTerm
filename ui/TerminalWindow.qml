@@ -8,6 +8,8 @@ Window {
     property string command: ""
     property var restoreState: null
     property string fixedTitle: ""
+    onFixedTitleChanged: App.touch()
+    property bool plainFrame: false // without a title bar, whatever the settings say
     property bool hold: false
     property int current: 0
     property bool closing: false
@@ -46,7 +48,7 @@ Window {
     color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
     readonly property bool blurs: cfg.opts.backgroundBlur && cfg.opts.backgroundOpacity < 1
     onBlursChanged: App.blurBehind(win, blurs)
-    flags: dropDown ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint : Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
+    flags: dropDown ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint : Config.opts.windowDecoration && !plainFrame ? Qt.Window : Qt.Window | Qt.FramelessWindowHint
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
@@ -92,6 +94,14 @@ Window {
         ["Toggle effects", "toggle_effects"], ["Toggle status bar", "toggle_status_bar"], ["Toggle tab bar", "toggle_tab_bar"], ["Toolbelt: notes, folders, jobs", "toggle_toolbelt"], ["Open a web page beside this…", "browser"], ["Time of every line", "toggle_line_times"],
         ["Toggle title bar", "toggle_decoration"], ["Toggle see-through background", "toggle_opacity"],
         ["Read-only pane", "toggle_read_only"], ["Mouse for programs", "toggle_mouse_reporting"], ["Maximize", "toggle_maximize"], ["Inspector", "inspector"], ["Fullscreen", "toggle_fullscreen"], ["Command palette", "command_palette"],
+        ["New window with this profile", "new_window_same"], ["New tab beside this one", "new_tab_beside"], ["Duplicate window", "duplicate_window"], ["Split right with a profile…", "split_with:right"], ["Split down with a profile…", "split_with:down"],
+        ["Save the selection…", "save_selection"], ["Open the selection", "open_selection"], ["Select the output of the last command", "select_output"], ["Select the last command", "select_command"],
+        ["Copy the selected commands without their output", "copy_runs:commands"], ["Copy what the selected commands printed", "copy_runs:output"], ["Copy the selected commands as HTML", "copy_runs:html"],
+        ["Next match", "next_match"], ["Previous match", "previous_match"], ["End the search", "clear_search"], ["Go to the mark set last", "jump_to_mark"], ["Clear only what has scrolled away", "clear_scrollback"], ["Reset the character set", "reset_charset"],
+        ["Type in one pane only", "broadcast_off"], ["Previous tab group", "previous_group"], ["New window in tmux", "tmux_window"], ["Log out of the server", "ssh_disconnect"],
+        ["Title of the window…", "rename_window"], ["Minimize", "minimize"], ["All windows to the front", "bring_all_to_front"], ["Windows side by side", "arrange_windows:row"], ["Cascade windows", "arrange_windows:cascade"], ["Window in the middle", "window_style:centered"],
+        ["Text and window in their usual size", "reset_size"], ["Save this window as…", "save_window"], ["Open saved windows from a file…", "load_arrangement"], ["Line at the cursor", "toggle:cursor-guide"], ["Suggestions while typing", "toggle:suggest-commands"],
+        ["Connect Claude Code, or end that", "connect_claude"], ["About axeTerm", "about"], ["Help", "help"],
         ["Settings", "settings"], ["Keyboard shortcuts…", "settings:keys"], ["Edit configuration file", "open_config"], ["Reload configuration", "reload_config"]]
 
     ListModel { id: tabs; dynamicRoles: true }
@@ -274,6 +284,7 @@ Window {
             folded = restoreState.folded || []
             wasInTmux = restoreState.inTmux === true
             rung = restoreState.rung || 0
+            if (restoreState.name) fixedTitle = restoreState.name
             selectTab(Math.max(0, indexOf(came.front)))
         }
         if (!tabs.count) { newTab(startDirectory, command); if (hold) term.hold = true }
@@ -317,7 +328,7 @@ Window {
         let at = 0
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
         if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
-        return full ? { tabs: l, undo: allClosed(), current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung } : { tabs: l, current: at, folded: folded, size: [width, height] }
+        return full ? { tabs: l, undo: allClosed(), current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung, name: fixedTitle } : { tabs: l, current: at, folded: folded, size: [width, height] }
     }
     // show() also means "not maximized any more". Hyprland tells every tiled window that it is maximized, and does make it so when it hears that.
     function comeForward() {
@@ -451,9 +462,10 @@ Window {
         if (g) { p.group = g; ++groupStamp }
         return p
     }
-    function newTab(dir, cmd, profile) {
+    function newTab(dir, cmd, profile) { openTab(dir, cmd, profile, Config.opts.tabNewPosition === "current") } // App calls it as well, with just these
+    function openTab(dir, cmd, profile, beside) {
         const from = dir || (term && Config.opts.tabInheritDirectory ? term.currentDirectory() : "")
-        const at = Config.opts.tabNewPosition === "current" && tabs.count ? current + 1 : tabs.count
+        const at = beside && tabs.count ? current + 1 : tabs.count
         const size = term && Config.opts.inheritFontSize ? term.zoomedTo : 0 // what a profile says is no zoom
         const same = profile ?? (term ? term.profile : undefined)
         const p = addNear(at)
@@ -739,6 +751,17 @@ Window {
         while (text.includes(fence)) fence += "`"
         return markdown ? fence + "console\n" + text.replace(/\n$/, "") + "\n" + fence + "\n" : text
     }
+    // A line of text that somebody is writing in, if it is one
+    function field() { const f = activeFocusItem; return f && f !== term && typeof f.selectAll === "function" && typeof f.cursorPosition === "number" ? f : null }
+    // The menus at the top of a Mac's screen are for whatever has the keyboard, and that may be a panel or a field.
+    function fromMenu(spec) {
+        if (dialog.open) return // it wants an answer first
+        const f = field(), edits = { copy: "copy", paste: "paste", select_all: "selectAll" }
+        if (f && spec in edits) { f[edits[spec]](); return }
+        if (spec === "close_pane" && elsewhere())
+            for (const o of [palette, colors, search, composer, reader, replay, overview, agentList, settings, aiPanel]) if (o.open) { o === colors ? o.close(false) : o.hide(); return }
+        perform(spec)
+    }
     function perform(spec) {
         const cut = spec.indexOf(":")
         const name = cut < 0 ? spec : spec.slice(0, cut), arg = cut < 0 ? "" : spec.slice(cut + 1)
@@ -766,6 +789,45 @@ Window {
         case "set_profile": t.profile = arg; toast.show(arg ? "This pane uses the profile " + arg : "This pane uses the main settings"); break
         case "profiles": palette.choose("Open a tab with a profile", [["Main settings", ""]].concat(Config.profiles().map(n => [n, n])).map(([title, n]) => ({ title: title, hint: "", run: () => newTab("", "", n) }))); break
         case "new_local_tab": newTab("", ""); break
+        case "new_tab_beside": openTab("", t && Config.opts.sshSplits ? t.sshCommand() : "", undefined, true); break
+        case "new_tab_same": newTab(t ? t.currentDirectory() : "", t && Config.opts.sshSplits ? t.sshCommand() : ""); break
+        case "new_window_same": App.newWindow("", "", { tabs: [{ tree: { cwd: t.currentDirectory(), profile: t.profile, ssh: t.sshCommand() } }], current: 0, size: [width, height] }); break
+        case "duplicate_window": App.newWindow("", "", state()); break
+        case "split_with": palette.choose("Split with a profile", [["Main settings", ""]].concat(Config.profiles().map(n => [n, n])).map(([title, n]) => ({ title: title, hint: "", run: () => page.split(arg === "right", "", false, n) }))); break
+        case "tmux_window": { const tm = page.tmux || gates[0]; if (tm) tm.run("new-window"); else toast.show("tmux is not attached"); break }
+        case "ssh_disconnect": if (t.sshHost) t.sendEscaped("\\r~."); else toast.show("This pane is not on a server"); break
+        case "edit": { const f = field(); if (f && ["undo", "redo", "cut"].includes(arg)) f[arg](); break }
+        case "toggle": if (typeof Config.value(arg) !== "boolean") toast.show("Not a switch: " + arg); else Config.set(arg, !Config.value(arg)); break
+        case "mode": { const m = t.modes().find(m => m.name === arg); if (m) t.setMode(arg, !m.on); else toast.show("There is no mode called " + arg); break }
+        case "toggle_tool": {
+            const l = Config.opts.toolbeltItems.split(/[\s,]+/).filter(n => n)
+            Config.set("toolbelt-items", (l.includes(arg) ? l.filter(n => n !== arg) : l.concat([arg])).join(" "))
+            if (!Config.opts.toolbelt) Config.set("toolbelt", true)
+            break
+        }
+        case "minimize": showMinimized(); break
+        case "bring_all_to_front": for (const w of App.windows()) if (w !== win) w.comeForward(); comeForward(); break
+        case "rename_window": if (arg) fixedTitle = arg; else palette.type("Title of the window", q => fixedTitle = q); break
+        case "arrange_windows": if (!App.arrangeWindows(arg || "row")) toast.show("Here the desktop decides where windows are"); break
+        case "window_style": {
+            const plain = arg.endsWith("-plain"), where = arg.replace(/-plain$/, "")
+            plainFrame = plain || where === "plain"
+            if (where === "fullscreen") showFullScreen()
+            else if (where === "maximized") showMaximized()
+            else if (visibility !== Window.Windowed) showNormal()
+            if (!["", "normal", "plain", "fullscreen", "maximized"].includes(where) && !App.place(win, where)) toast.show("Here the desktop decides where windows are")
+            break
+        }
+        case "resize_window": {
+            const c = t.cellSize, by = 4
+            width = Math.max(minimumWidth, width + (arg === "wider" ? by * c.width : arg === "narrower" ? -by * c.width : 0))
+            height = Math.max(minimumHeight, height + (arg === "taller" ? c.height : arg === "shorter" ? -c.height : 0))
+            break
+        }
+        case "reset_size": t.resetFont(); if (visibility === Window.Windowed && !locked.width) { width = Config.opts.windowWidth; height = Config.opts.windowHeight } break
+        case "about": ask("axeTerm " + Qt.application.version, "A fast, modern terminal with the glow of a CRT.\nFree software under the GPL, version 3 or later.", "Web page", () => App.openOutside("https://github.com/masterunix/axeTerm")); break
+        case "help": App.openOutside("https://github.com/masterunix/axeTerm/" + (arg === "licenses" ? "#license" : "blob/master/docs/configuration.md" + (arg ? "#" + arg : ""))); break
+        case "connect_claude": Api.connectClaude(!Api.claudeConnected); break
         case "ssh": if (arg) newTab("", App.sshCommand(arg)); else palette.choose("Which server? A name, or user@server", [], q => (q.trim() && !App.sshHosts().includes(q.trim()) ? [q.trim()] : []).concat(App.sshHosts().filter(h => h.includes(q.trim()))).map(h => ({ title: h, hint: "", run: () => perform("ssh:" + h) }))); break
         case "new_window": App.newWindow(t && Config.opts.windowInheritDirectory ? t.currentDirectory() : ""); break
         case "close_pane": closePane(); break
@@ -850,10 +912,11 @@ Window {
             App.gather(win, !others.length) // those of other axeTerms
             break
         }
+        case "previous_group":
         case "next_group": {
             const l = groups().filter(g => inBar().some(p => p.group === g))
             if (!l.length) { toast.show("There are no groups"); break }
-            const g = l[(l.indexOf(page.group) + 1) % l.length]
+            const from = l.indexOf(page.group), g = name === "next_group" ? l[(from + 1) % l.length] : l[((from < 0 ? 0 : from) + l.length - 1) % l.length]
             for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.group === g) { selectTab(i); break }
             break
         }
@@ -885,7 +948,8 @@ Window {
         case "copy_runs": {
             const l = t.runs(t.hasSelection)
             if (!l.length) { toast.show("No finished command" + (t.hasSelection ? " in the selection" : "")); break }
-            App.copyText(l.map(r => runText(r, arg === "markdown")).join("\n"))
+            const text = l.map(r => arg === "commands" ? r.command : arg === "output" ? (r.output || "").replace(/\s+$/, "") : runText(r, arg === "markdown")).join("\n")
+            App.copyText(text, arg === "html" ? "<pre>" + text.replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</pre>" : "")
             toast.show("Copied " + l.length + (l.length > 1 ? " commands" : " command"))
             break
         }
@@ -913,6 +977,7 @@ Window {
         case "nest_group": if (arg) nest(arg); else palette.choose("Into which group", [], q => (q.trim() && !groups().includes(q.trim()) ? [q.trim()] : []).concat(groups().filter(g => !outer(g) && g !== page.group && g.toLowerCase().includes(q.trim().toLowerCase()))).map(g => ({ title: g, hint: groups().includes(g) ? "" : "new", run: () => nest(g) }))); break
         case "unnest_group": { const g = page.group; if (outer(g)) renameGroup(g, labelOf(g)); else say("This group is not inside another one"); break }
         case "fold_group": { const g = arg || page.group; if (g) fold(g, !folded.includes(g)); else toast.show("This tab is in no group"); break }
+        case "broadcast_off": broadcastAll = false; for (const p of allPages()) { p.broadcast = false; for (const q of p.panes) q.hears = false } toast.show("Typing goes to one pane"); break
         case "toggle_broadcast_all": broadcastAll = !broadcastAll; toast.show(broadcastAll ? "Typing goes to every pane of every tab" : "Typing goes to one pane"); break
         case "pane_to_new_tab": movePane(null); break
         case "pane_to_new_window": {
@@ -987,8 +1052,22 @@ Window {
         case "set_mark": t.setMark(); toast.show("Marked this line"); break
         case "previous_note": if (!t.jumpMark(-1, true)) toast.show("No note above"); break
         case "next_note": if (!t.jumpMark(1, true)) toast.show("No note below"); break
-        case "previous_mark": if (!t.jumpMark(-1)) toast.show("No mark above"); break
-        case "next_mark": if (!t.jumpMark(1)) toast.show("No mark below"); break
+        case "previous_mark": if (!t.jumpMark(-1, false, arg === "any")) toast.show("No mark above"); break
+        case "next_mark": if (!t.jumpMark(1, false, arg === "any")) toast.show("No mark below"); break
+        case "jump_to_mark": { const m = t.marks()[0]; if (m) t.scrollToRow(m.row); else toast.show("No mark yet"); break }
+        case "select_output": if (!t.selectOutput()) toast.show("No finished command found (needs shell integration)"); break
+        case "select_command": if (!t.selectCommand()) toast.show("No command yet (needs shell integration)"); break
+        case "open_selection": { const s = t.selectedText().trim(); if (s) t.follow(s); else toast.show("Select something first"); break }
+        case "save_selection": {
+            const s = t.selectedText(), go = f => { const wrong = App.writeText(f, s); toast.show(wrong || "Saved " + f) }
+            if (!s) toast.show("Select something first"); else if (arg) go(arg); else pickFile("Save the selection as", ["Text (*.txt)", "All files (*)"], go, true)
+            break
+        }
+        case "next_match": if (search.open) t.searchNext(true); else search.show(t); break
+        case "previous_match": if (search.open) t.searchNext(false); else search.show(t); break
+        case "clear_search": search.show(t); search.look(""); search.hide(); break
+        case "clear_scrollback": t.clearScrollback(); break
+        case "reset_charset": t.resetCharset(); break
         case "paste_slowly": t.pasteSlowly(); break
         case "paste_history": palette.choose("Paste something copied earlier", clips.map(c => ({ title: c.replace(/\s+/g, " ").slice(0, 200), hint: "", run: () => t.pasteText(c) }))); break
         case "command_history": palette.choose("Type a command again", commands.map(c => ({ title: c.replace(/\s+/g, " "), hint: "", run: () => t.pasteText(c) }))); break
@@ -1009,6 +1088,12 @@ Window {
             if (arg) save(arg); else palette.type("Name these windows, then press Enter", save)
             break
         }
+        case "save_window": {
+            const save = n => App.saveArrangement(n, wrong => toast.show(wrong || "Saved the window as " + n), win)
+            if (arg) save(arg); else palette.type("Name this window, then press Enter", save)
+            break
+        }
+        case "load_arrangement": pickFile("Saved windows to open", ["Saved windows (*.json)"], f => { if (!App.restoreArrangement(f)) toast.show("There are no windows in " + f) }); break
         case "restore_arrangement":
             if (arg) { if (!App.restoreArrangement(arg)) toast.show("There is no arrangement called " + arg) }
             else if (!App.arrangements().length) toast.show("No arrangement saved yet")
@@ -1210,7 +1295,7 @@ Window {
         }
         Rectangle { anchors.fill: parent; visible: tabDrop.containsDrag; color: Qt.alpha(win.cfg.accent, 0.06); border { width: 2; color: win.cfg.accent } }
     }
-    function pickFile(title, filters, then) { Qt.createComponent("AskForFile.qml").createObject(win, { title: title, nameFilters: filters, then: then }).open() }
+    function pickFile(title, filters, then, saves) { Qt.createComponent("AskForFile.qml").createObject(win, { title: title, nameFilters: filters, then: then, saves: saves === true }).open() }
     ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }
 
     Rectangle {

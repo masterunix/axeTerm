@@ -142,7 +142,7 @@ Item {
         const c = current ? current.term.cellSize : Qt.size(9, 18)
         return Qt.size(Math.floor((w - 8 * wide(tree)) / c.width), Math.floor((h - 8 * tall(tree)) / c.height))
     }
-    function split(across, dir, before) {
+    function split(across, dir, before, profile) { // profile: another one than that of the pane it is split from
         if (!current) return
         anchor()
         if (tmux) { tmux.run("split-window " + (across ? "-h" : "-v") + (before ? " -b" : "") + " -c '#{pane_current_path}' -t " + current.tmuxPane); return }
@@ -150,7 +150,7 @@ Item {
         zoomed = null
         const size = Config.opts.inheritFontSize ? current.term.zoomedTo : 0
         const there = Config.opts.sshSplits ? current.term.sshCommand() : ""
-        const p = makePane(dir || (Config.opts.splitInheritDirectory ? current.term.currentDirectory() : ""), there, current.term.profile)
+        const p = makePane(dir || (Config.opts.splitInheritDirectory ? current.term.currentDirectory() : ""), there, profile ?? current.term.profile)
         const at = find(tree, current, null).node
         const old = at.pane
         delete at.pane

@@ -4,6 +4,7 @@
 #include "app.h"
 #include "config.h"
 #include "glyphs.h"
+#include "session.h"
 #include "terminalview.h"
 #include "writer.h"
 #include <QClipboard>
@@ -186,6 +187,247 @@ private slots:
         QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join('\n')));
     }
 
+    // What the menus of a Mac would show now: path, and the entry. macmenu.mm only draws it.
+    QList<std::pair<QString, QVariantMap>> menusNow(QObject *menus)
+    {
+        QVariant v;
+        QMetaObject::invokeMethod(menus, "tree", Q_RETURN_ARG(QVariant, v), Q_ARG(QVariant, -1));
+        if (v.userType() == qMetaTypeId<QJSValue>()) v = v.value<QJSValue>().toVariant();
+        QList<std::pair<QString, QVariantMap>> l;
+        const std::function<void(const QVariantList &, const QString &)> walk = [&](const QVariantList &items, const QString &in) {
+            for (const QVariant &i : items) {
+                const QVariantMap e = i.toMap();
+                if (e.isEmpty()) continue;
+                const QString path = in.isEmpty() ? e["title"].toString() : in + " > " + e["title"].toString();
+                l.append({path, e});
+                walk(e["items"].toList(), path);
+            }
+        };
+        walk(v.toList(), {});
+        return l;
+    }
+    void theMenusOfAMac()
+    {
+        QQmlComponent c(m_engine.get(), QUrl("qrc:/axeterm/ui/MacMenu.qml"));
+        const std::unique_ptr<QObject> menus(c.create());
+        QVERIFY2(menus, qPrintable(c.errorString()));
+        const auto now = menusNow(menus.get());
+        // Every entry of iTerm2's is there, at the same place. These are left out, because axeTerm does not have it, or does it by itself.
+        const QStringList without = {
+            "axeTerm > Show Tip of the Day", "axeTerm > Companion Device Settings", "axeTerm > Suppressed Alerts…", "axeTerm > Check for Updates…", "axeTerm > Toggle Debug Logging", "axeTerm > Save Retrospective Debug Logs",
+            "axeTerm > Copy Performance Stats", "axeTerm > Capture GPU Frame", "axeTerm > Check Settings Control Truncation", "axeTerm > Make axeTerm Default Term", "axeTerm > Make Terminal Default Term", "axeTerm > Install Shell Integration",
+            "axeTerm > Reinstall Claude Code Integration", "axeTerm > Uninstall Claude Code Integration", "axeTerm > Remove Recent Profiles from Dock Menu", "axeTerm > Install Claude Code Integration",
+            "Shell > Archives", "Shell > Workgroups", "Shell > Broadcast Input > Show Background Pattern Indicator", "Shell > Broadcast Input > Current Session is Broadcast Source", "Shell > Toggle Buffer Input",
+            "Shell > tmux > Force Detach", "Shell > tmux > New Tmux Window", "Shell > tmux > Pause Pane", "Shell > ssh > Remote host can control axeTerm", "Shell > Page Setup…",
+            "Edit > Paste Special > Paste Faster", "Edit > Paste Special > Paste Slowly Faster", "Edit > Paste Special > Paste Slower", "Edit > Paste Special > Paste Slowly Slower", "Edit > Paste Special > Limit Multi-Line Paste Warning to Shell Prompt",
+            "Edit > Paste Special > Prompt to Convert Tabs to Spaces when Pasting", "Edit > Paste Special > Warn Before Pasting One Line Ending in a Newline at Shell Prompt",
+            "Edit > Replace Selection > Replace with Pretty-Printed JSON", "Edit > Replace Selection > Replace with Base 64-Encoded Value", "Edit > Replace Selection > Replace with Base 64-Decoded Value", // shown, not replaced
+            "Edit > Selection Respects Soft Boundaries", "Edit > Find > Select Matches", "Edit > Find > Find All Smart Selection Matches", "Edit > Find > Pick Result to Open", "Edit > Marks and Annotations > Annotate Selection",
+            "Edit > Marks and Annotations > Alerts > Alert on Marks in Offscreen Sessions", "Edit > Marks and Annotations > Alerts > Show Modal Alert Box", "Edit > Marks and Annotations > Alerts > Post Notification",
+            "Edit > Marks and Annotations > Alerts > Play a Sound", "Edit > Set Named Mark", // a note is its name
+            "View > Show Tabs in Fullscreen", "View > Toolbelt > Set Default Width", "View > Disable Transparency for Active Window", "View > Zoom In on Selection", "View > Zoom Out", "View > Show Clippings", "View > Show Inline Chat",
+            "View > Show Session Note", "View > Auto Composer", "View > Size Changes Update Profile", "Session > Open AI Chat…", "Session > Triggers > Enable Triggers in Interactive Apps", "Session > Terminal State",
+            "Scripts > Manage > Open Python REPL", "Scripts > Manage > Manage Dependencies…", "Scripts > Manage > Install Python Runtime", "Scripts > Manage > Install Already-Downloaded Python Runtime", "Scripts > Manage > Import…",
+            "Scripts > Manage > Export…", "Scripts > Manage > Console", "Window > Arrangements > Restore Window Arrangement as Tabs", "Window > Arrangements > Change Profile in Arrangement…",
+            "Window > Tab > Move Tab > Move Selected Tabs to New Window", "Window > Split Pane > Select Split Pane > Previous Peer", "Window > Split Pane > Select Split Pane > Next Peer", "Window > Split Pane > Floating Panes > Bring to Front",
+            "Window > Split Pane > Floating Panes > Send to Back", "Window > Split Pane > Floating Panes > Select Next Floating Pane", "Window > Split Pane > Lock Split Pane Width", "Window > Lock Layout", "Window > Lock Location",
+            "Window > Notify on Status Change", "Window > AI Chats", "Window > Cockpit", "Help > GPU Renderer Availability"};
+        QFile file(QFINDTESTDATA("iterm2-menus.txt"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QStringList missing, unneeded = without, ours;
+        for (const auto &[path, e] : now) ours << path;
+        qsizetype last = -1;
+        for (QString path : QString::fromUtf8(file.readAll()).split('\n', Qt::SkipEmptyParts)) {
+            path.replace("iTerm2", "axeTerm").replace("Preferences…", "Settings…").replace("Open In New Window", "Open in New Window").replace("Bring All To Front", "Bring All to Front");
+            if (std::any_of(without.cbegin(), without.cend(), [&](const QString &w) { return path == w || path.startsWith(w + " > "); })) { unneeded.removeAll(path); continue; }
+            const qsizetype at = ours.indexOf(path);
+            if (at < 0) missing << path;
+            else { QVERIFY2(at > last, qPrintable(path + " is not where iTerm2 has it")); last = at; }
+        }
+        QVERIFY2(missing.isEmpty(), qPrintable(missing.join('\n')));
+        QVERIFY2(unneeded.isEmpty(), qPrintable("is there after all, or never was: " + unneeded.join(", ")));
+        // What they do is something that axeTerm knows.
+        QFile source(":/axeterm/ui/TerminalWindow.qml");
+        QVERIFY(source.open(QIODevice::ReadOnly));
+        const QString all = QString::fromUtf8(source.readAll());
+        for (const auto &[path, e] : now) {
+            const QString name = e["action"].toString().section(':', 0, 0);
+            if (e.contains("items") || !e["native"].toString().isEmpty() || name.isEmpty() || name == "call") continue;
+            QVERIFY2(all.contains("case \"" + name + "\":"), qPrintable(path + ": " + name));
+        }
+        // And they tell how things are.
+        const auto entry = [&](const QString &path) { for (const auto &[p, e] : menusNow(menus.get())) if (p == path) return e; return QVariantMap(); };
+        const auto on = [&](const QString &path) { return entry(path)["on"].toBool(); };
+        const auto can = [&](const QString &path) { return entry(path)["can"].toBool(); };
+        const auto choose = [&](const QString &path) { const QString a = entry(path)["action"].toString(); QMetaObject::invokeMethod(menus.get(), "run", Q_ARG(QVariant, a)); QCoreApplication::processEvents(); };
+        QVERIFY(!can("Edit > Copy"));
+        term()->selectAll();
+        type("words");
+        QTRY_VERIFY(term()->screenText().contains("words"));
+        choose("Edit > Select All");
+        QVERIFY(can("Edit > Copy") && can("Edit > Open Selection"));
+        choose("Edit > Copy");
+        QVERIFY(QGuiApplication::clipboard()->text().contains("words"));
+        QVERIFY(!on("View > Show Cursor Guide"));
+        choose("View > Show Cursor Guide");
+        QVERIFY(on("View > Show Cursor Guide"));
+        choose("View > Show Cursor Guide");
+        choose("Shell > New Tab");
+        QCOMPARE(tabs(), 2);
+        const auto titled = [&](const QString &in) { int n = 0; for (const auto &[p, e] : menusNow(menus.get())) if (p.startsWith(in + " > ") && e["action"].toString().startsWith("goto_tab:")) ++n; return n; };
+        QCOMPARE(titled("Window > Tab > Select Tab"), 2);
+        choose("Session > Bury Session");
+        QCOMPARE(tabs(), 1);
+        for (const auto &[p, e] : menusNow(menus.get())) if (p.startsWith("Session > Buried Sessions > ")) { QVERIFY(e["can"].toBool()); QMetaObject::invokeMethod(menus.get(), "run", Q_ARG(QVariant, e["action"])); break; }
+        QCOMPARE(tabs(), 2);
+        // What has the keyboard is meant: a field, a panel, or a question that waits for its answer.
+        act("search");
+        type("find me");
+        choose("Edit > Select All");
+        choose("Edit > Cut");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("find me"));
+        choose("Edit > Paste");
+        QCOMPARE(js("activeFocusItem.text").toString(), QString("find me"));
+        choose("Shell > Close");
+        QCOMPARE(tabs(), 2);
+        QTRY_VERIFY(term()->hasActiveFocus());
+        js("ask('Sure?', '', 'Yes', () => {})");
+        choose("Shell > Close");
+        QCOMPARE(tabs(), 2);
+        key(Qt::Key_Escape);
+        choose("Shell > Close");
+        QTRY_COMPARE(tabs(), 1);
+    }
+    void whatCameWithTheMenus()
+    {
+        act("new_tab");
+        act("goto_tab:1");
+        act("new_tab_beside"); // not at the end
+        QCOMPARE(tabs(), 3);
+        QCOMPARE(current(), 1);
+        act("close_other_tabs");
+        QTRY_COMPARE(tabs(), 1);
+        // What was typed, and what came of it
+        print("\x1b[2J\x1b[Habove\r\n\x1b]133;A\x07$ \x1b]133;B\x07" "make all\r\n\x1b]133;C\x07one\r\ntwo\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07");
+        act("select_output");
+        QCOMPARE(term()->selectedText().trimmed(), QString("one\ntwo"));
+        act("select_command");
+        QCOMPARE(term()->selectedText().trimmed(), QString("make all"));
+        const QString saved = m_dir.filePath("saved.txt");
+        act("save_selection:" + saved);
+        QFile f(saved);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(f.readAll()).trimmed(), QString("make all"));
+        term()->clearSelection();
+        const auto copied = [] { return QGuiApplication::clipboard()->text(); };
+        act("copy_runs:commands");
+        QCOMPARE(copied(), QString("make all"));
+        act("copy_runs:output");
+        QCOMPARE(copied(), QString("one\ntwo"));
+        act("copy_runs:html");
+        QCOMPARE(QGuiApplication::clipboard()->mimeData()->html(), QString("<pre>$ make all\none\ntwo</pre>"));
+        // Prompts are marks for whoever wants all of them
+        print(QByteArray("line\r\n").repeated(200));
+        term()->scrollToEdge(false);
+        QTRY_VERIFY(term()->scrollPosition() > 0); // known when it is drawn
+        QVERIFY(!term()->jumpMark(-1));
+        const double bottom = term()->scrollPosition();
+        act("previous_mark:any");
+        QTRY_VERIFY(term()->scrollPosition() < bottom);
+        act("clear_scrollback");
+        QTRY_VERIFY(!term()->screenText().contains("make all"));
+        QVERIFY(term()->screenText().contains("line")); // what is on the screen stays
+        // Searching
+        act("search:line");
+        QTRY_VERIFY(term()->searchTotal() > 3);
+        const int at = term()->searchIndex();
+        act("next_match");
+        QTRY_VERIFY(term()->searchIndex() != at);
+        act("previous_match");
+        QTRY_COMPARE(term()->searchIndex(), at);
+        act("clear_search");
+        QVERIFY(!js("search.open").toBool());
+        // Typing in several at once, and that it ends
+        act("split_right");
+        act("toggle_broadcast");
+        act("toggle_broadcast_all");
+        act("broadcast_off");
+        QVERIFY(!js("page.broadcast").toBool() && !js("broadcastAll").toBool());
+        // Switches
+        QVERIFY(!m_cfg->value("cursor-guide").toBool());
+        act("toggle:cursor-guide");
+        QVERIFY(m_cfg->value("cursor-guide").toBool());
+        m_cfg->unset("cursor-guide");
+        act("toggle:font-size");
+        QCOMPARE(js("toast.said").toString(), QString("Not a switch: font-size"));
+        const auto mode = [&](const QString &name) { for (const QVariant &m : term()->modes()) if (m.toMap()["name"] == name) return m.toMap()["on"].toBool(); return false; };
+        QVERIFY(!mode("Bracketed paste"));
+        act("mode:Bracketed paste");
+        QVERIFY(mode("Bracketed paste"));
+        act("mode:Bracketed paste");
+        const QVariant tools = m_cfg->value("toolbelt-items");
+        act("toggle_tool:snippets");
+        QVERIFY(m_cfg->value("toolbelt-items").toString().contains("snippets") && m_cfg->value("toolbelt").toBool());
+        act("toggle_tool:snippets");
+        QCOMPARE(m_cfg->value("toolbelt-items"), tools);
+        m_cfg->unset("toolbelt");
+        m_cfg->unset("toolbelt-items");
+        // Another window like this one, with a title of its own that is kept
+        act("rename_window:Mine");
+        QCOMPARE(m_win->title(), QString("Mine"));
+        QCOMPARE(js("state(true).name").toString(), QString("Mine"));
+        QCOMPARE(Session::sane(js("JSON.parse(JSON.stringify(state(true)))").value<QJSValue>().toVariant().toMap())["name"].toString(), QString("Mine"));
+        QQuickWindow *first = m_win;
+        act("duplicate_window");
+        m_win = qobject_cast<QQuickWindow *>(QGuiApplication::topLevelWindows().last());
+        QVERIFY(m_win != first);
+        QCOMPARE(panes(), 2);
+        // Where windows are
+        const QRect all = m_win->screen()->availableGeometry();
+        act("window_style:full-bottom");
+        QCOMPARE(m_win->frameGeometry().bottom(), all.bottom());
+        QCOMPARE(m_win->frameGeometry().width(), all.width());
+        act("window_style:centered-plain");
+        QVERIFY(m_win->flags() & Qt::FramelessWindowHint);
+        QTRY_VERIFY(m_win->frameMargins().isNull() && (m_win->frameGeometry().center() - all.center()).manhattanLength() <= 2);
+        act("window_style:bottom"); // with its frame again, and all of that within the screen
+        QVERIFY(!(m_win->flags() & Qt::FramelessWindowHint));
+        QTRY_VERIFY(!m_win->frameMargins().isNull() && m_win->frameGeometry().bottom() == all.bottom());
+        act("window_style:normal");
+        act("arrange_windows:row");
+        QVERIFY(!m_win->frameGeometry().intersects(first->frameGeometry()));
+        act("arrange_windows:cascade");
+        QVERIFY(m_win->position() != first->position());
+        const int tall = m_win->height();
+        act("resize_window:taller");
+        QCOMPARE(m_win->height(), tall + qRound(term()->cellSize().height()));
+        m_win->setProperty("closing", true);
+        m_win->close();
+        m_win = first;
+        act("save_window:just this one");
+        QTRY_VERIFY(m_app->arrangements().contains("just this one"));
+        m_win->setProperty("fixedTitle", QString());
+    }
+#ifdef Q_OS_MACOS
+    void keysOfAMac()
+    {
+        // As in iTerm2, and every key has one meaning.
+        for (const auto &[action, key] : std::initializer_list<std::pair<const char *, const char *>>{{"new_tab", "Ctrl+T"}, {"split_right", "Ctrl+D"}, {"split_down", "Ctrl+Shift+D"}, {"next_tab", "Ctrl+Shift+]"},
+                 {"increase_font", "Ctrl++"}, {"fold", "Ctrl+Shift+L"}, {"search_all", "Ctrl+Shift+F"}, {"password", "Ctrl+Alt+F"}, {"toggle_zoom", "Ctrl+Shift+Return"}, {"focus_left", "Ctrl+Alt+Left"}, {"resize_split:up", "Meta+Ctrl+Up"}})
+            QCOMPARE(m_cfg->menuKey(action), QString(key));
+        QHash<QString, QString> taken;
+        QQmlComponent q(m_engine.get(), QUrl("qrc:/axeterm/ui/MacMenu.qml"));
+        const std::unique_ptr<QObject> menus(q.create());
+        QVERIFY(menus);
+        for (const auto &[path, e] : menusNow(menus.get())) {
+            const QString key = e["key"].toString(), does = e["action"].toString() + e["native"].toString();
+            if (key.isEmpty() || (path.startsWith("Session > Clone") || path.startsWith("Session > Duplicate"))) continue;
+            QVERIFY2(!taken.contains(key) || taken[key] == does, qPrintable(key + ": " + does + " and " + taken[key]));
+            taken[key] = does;
+        }
+        QVERIFY(taken.size() > 100);
+    }
+#endif
     void nothingOfWhoeverRunsThis()
     {
         // Settings, logs, downloads and pictures that come from testing never land in the folders of a person. On a Mac setting HOME moves none of them (29 December 2026).
@@ -4648,7 +4890,7 @@ for line in sys.stdin:
     void everyActionInTheListWorks()
     {
         // The rest open programs, write files, or close what we test with.
-        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "close_chosen_tabs", "ai_explain", "ai_fix", "tmux"};
+        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "close_chosen_tabs", "ai_explain", "ai_fix", "tmux", "new_window_same", "duplicate_window", "minimize", "connect_claude", "load_arrangement"};
         for (const QVariant &a : js("actions.map(a => a[1])").toList()) {
             if (skip.contains(a.toString())) continue;
             act(a.toString());

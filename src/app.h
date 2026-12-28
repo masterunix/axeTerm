@@ -95,14 +95,17 @@ public:
     Q_INVOKABLE QStringList sshHosts() const; // from ~/.ssh/config
     Q_INVOKABLE QString sshCommand(const QString &host) const;
     Q_INVOKABLE QString clipboardText() const;
-    Q_INVOKABLE void copyText(const QString &text);
+    Q_INVOKABLE void copyText(const QString &text, const QString &html = {});
+    Q_INVOKABLE QString writeText(const QString &file, const QString &text); // what went wrong
+    Q_INVOKABLE bool place(QQuickWindow *w, const QString &where); // centered; top, bottom, left, right: at that edge, with full- before it all along it. False where the desktop decides that
+    Q_INVOKABLE bool arrangeWindows(const QString &how);           // row, cascade
     Q_INVOKABLE void playBell(const QString &sound); // "system" or a file
     Q_INVOKABLE void countBells();                   // on the icon: those of all windows that nobody has seen yet
     // Shadertoy-style GLSL to something the GPU takes. The path, or "" with the reason in shaderError().
     Q_INVOKABLE QString compileShader(const QString &file);
     Q_INVOKABLE QString shaderError() const { return m_shaderError; }
     // Window arrangements, by name
-    Q_INVOKABLE void saveArrangement(const QString &name, const QJSValue &then = {}); // those of other axeTerms as well. then(what went wrong, how many)
+    Q_INVOKABLE void saveArrangement(const QString &name, const QJSValue &then = {}, QQuickWindow *only = nullptr); // those of other axeTerms as well. then(what went wrong, how many)
     Q_INVOKABLE bool restoreArrangement(const QString &name);
     Q_INVOKABLE QStringList arrangements() const;
     // A pane that belongs to no tab, so that it can move to another one, or another window.

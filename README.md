@@ -63,7 +63,7 @@ when you update.
 | Command palette | Ctrl+Shift+P | ⇧⌘P |
 | New tab, split right, split down | Ctrl+Shift+T, D, E | ⌘T, ⌘D, ⇧⌘D |
 | Ask AI | Ctrl+Shift+Y | ⌘Y |
-| Go to the agent that needs you | Ctrl+Shift+J | ⇧⌘J |
+| Go to the agent that needs you | Ctrl+Shift+J | ⌃⌘J |
 
 Every option and shortcut is in [docs/configuration.md](docs/configuration.md).
 

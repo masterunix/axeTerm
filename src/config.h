@@ -132,6 +132,7 @@ public:
     Q_INVOKABLE QStringList themes() const;
     Q_INVOKABLE QStringList monospaceFonts() const;
     Q_INVOKABLE QString shortcutFor(const QString &action) const;
+    Q_INVOKABLE QString menuKey(const QString &action) const;
     // The shortcut editor. An action it changes has that one shortcut; key 0 is none.
     Q_INVOKABLE bool setShortcut(const QString &action, int key, int modifiers);
     Q_INVOKABLE void resetShortcut(const QString &action);
