@@ -331,6 +331,39 @@ def quietChanges(w):
     assert not lost, lost
 
 
+def zoomedAway(w):
+    """Panes that are out of sight because another one is zoomed come back as well: what runs in them goes on, and their folder is known."""
+    a = w.start()
+    one = a.first()
+    a.act("split_right")
+    two = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] != one], "a second pane")[0]
+    a.shows("box$", two)
+    a.send(f"cd {w.work}; i=0; while sleep .1; do echo n-$((i+=1)); done\r", two)
+    a.shows("n-3\n", two)
+    a.act("goto_pane:1")
+    a.act("toggle_zoom")
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    b = Term(w, None, w.run_ + "/axeterm.sock")
+    w.wait(lambda: len(b.panes()) == 2, "both panes")
+    def last():
+        n = [int(l[2:]) for l in b.text(two).split() if l.startswith("n-") and l[2:].isdigit()]
+        return n[-1] if n else 0
+    before = w.wait(last, "what it prints")
+    w.wait(lambda: last() > before + 5, "it going on")
+    b.stop(two)
+    b.saved()
+    pid = next(int(p) for p in os.listdir("/proc") if p.isdigit() and cat(f"/proc/{p}/comm").strip() == "axeterm" and w.dir in cat(f"/proc/{p}/environ"))
+    for _ in range(2):
+        os.kill(pid, signal.SIGKILL)
+        time.sleep(0.5)
+        c = w.start()
+        w.wait(lambda: any(p["pane"] == two and p["folder"] == w.work for p in c.panes()), "its folder")
+        c.saved()
+        pid = c.p.pid
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1052,7 +1085,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

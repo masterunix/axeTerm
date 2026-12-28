@@ -377,6 +377,7 @@ Item {
         const grid = soft ? 1 : ratio
         const px = v => Math.round(v * grid) / grid // text needs whole pixels
         const place = (n, x, y, w, h) => {
+            if (n.pane && n.pane === zoomed) return
             if (n.pane) { n.pane.x = x; n.pane.y = y; n.pane.width = w; n.pane.height = h; return }
             if (n.across) {
                 const cut = px((w - gap) * n.ratio)
@@ -390,7 +391,7 @@ Item {
         }
         if (!tree || width < 40 || height < 40) return
         if (zoomed) { zoomed.x = 0; zoomed.y = 0; zoomed.width = width; zoomed.height = height }
-        else place(tree, 0, 0, width, height)
+        place(tree, 0, 0, width, height) // also those behind a zoomed one: without a size no program starts, and none that runs is listened to
         for (const p of panes) p.visible = !zoomed || p === zoomed
         for (const f of floats) {
             f.pane.visible = f.pane === zoomed || (floatsShown && !zoomed)
