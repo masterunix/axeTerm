@@ -80,6 +80,7 @@ public:
     void setTmux(Tmux *t) { m_tmux = t; emit tmuxChanged(); }
     QSize fixedGrid() const { return m_fixedGrid; }
     void setFixedGrid(QSize s) { if (s == m_fixedGrid) return; m_fixedGrid = s; if (isComponentComplete()) updateGrid(); }
+    Q_INVOKABLE void leaveTmux() { if (m_gate) m_gate->abandon(); } // before this pane goes: tabs of tmux hang on it, maybe in another window
     void tmuxSays(const Tmux::Said &what);  // about this pane; without a process if that is on another computer
     pid_t foreground() const;               // what is in front here, as a group; 0 or less if that is not known
     pid_t mainPid() const;                  // what this pane is about: its shell, or its only program

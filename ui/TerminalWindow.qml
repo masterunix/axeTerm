@@ -280,6 +280,9 @@ Window {
             return
         }
         App.windowClosed(win, ended, killed)
+        // tmux goes on without us. Both ends of a connection hear of it, wherever the other one is.
+        for (const p of allPages()) for (const q of p.panes) q.term.leaveTmux()
+        for (const tm of gates.slice()) { releaseTmux(tm); tm.detach() }
     }
 
     function state(full) {
@@ -313,11 +316,14 @@ Window {
     }
     // ---- tmux
     function pageOf(tm, id) { for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p.tmux === tm && p.tmuxWindow === id) return i } return -1 }
-    property var gates: []
+    property var gates: []         // connections to tmux whose windows are tabs here; the tab with the connection may be in another window
+    property var holds: []         // how to let go of them
     function fitTmux() { for (const tm of gates) { for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; if (p.tmux === tm && (p.visible || !page || page.tmux !== tm)) { const c = p.cells(area.width, area.height); tm.resize(c.width, c.height); break } } } }
     function attachTmux(tm) {
+        const held = [], on = (signal, f) => { signal.connect(f); held.push([signal, f]) }
         gates = gates.concat([tm])
-        tm.windowAdded.connect((id, name, layout, active, pane) => {
+        holds = holds.concat([{ tm: tm, off: () => { for (const [signal, f] of held) signal.disconnect(f) } }])
+        on(tm.windowAdded, (id, name, layout, active, pane) => {
             const before = current
             const p = addPage()
             p.tmux = tm; p.tmuxWindow = id; p.tmuxName = name; p.tmuxChosen = pane
@@ -325,18 +331,24 @@ Window {
             selectTab(active || before < 0 ? tabs.count - 1 : before)
             Qt.callLater(fitTmux)
         })
-        tm.windowChanged.connect((id, layout) => { const i = pageOf(tm, id); if (i >= 0) { tabs.get(i).page.follow(layout); Qt.callLater(fitTmux) } })
-        tm.windowRenamed.connect((id, name) => { const i = pageOf(tm, id); if (i >= 0) tabs.get(i).page.tmuxName = name })
-        tm.windowChosen.connect(id => { const i = pageOf(tm, id); if (i >= 0 && i !== current && page && page.tmux === tm) selectTab(i) })
-        tm.paneChosen.connect((id, pane) => { const i = pageOf(tm, id); if (i < 0) return; const p = tabs.get(i).page, q = p.panes.find(q => q.tmuxPane === pane); p.tmuxChosen = pane; if (q && p.current !== q) { p.current = q; if (p.visible) q.forceActiveFocus() } })
+        on(tm.windowChanged, (id, layout) => { const i = pageOf(tm, id); if (i >= 0) { tabs.get(i).page.follow(layout); Qt.callLater(fitTmux) } })
+        on(tm.windowRenamed, (id, name) => { const i = pageOf(tm, id); if (i >= 0) tabs.get(i).page.tmuxName = name })
+        on(tm.windowChosen, id => { const i = pageOf(tm, id); if (i >= 0 && i !== current && page && page.tmux === tm) selectTab(i) })
+        on(tm.paneChosen, (id, pane) => { const i = pageOf(tm, id); if (i < 0) return; const p = tabs.get(i).page, q = p.panes.find(q => q.tmuxPane === pane); p.tmuxChosen = pane; if (q && p.current !== q) { p.current = q; if (p.visible) q.forceActiveFocus() } })
         const drop = i => { const p = tabs.get(i).page; p.tmux = null; removePage(p) }
-        tm.windowClosed.connect(id => { const i = pageOf(tm, id); if (i >= 0) drop(i) })
-        tm.copied.connect(text => { if (!Config.opts.tmuxClipboard || !text) return; App.copyText(text); App.addRecent("clips", text) })
-        tm.finished.connect(reason => {
-            gates = gates.filter(g => g !== tm)
+        on(tm.windowClosed, id => { const i = pageOf(tm, id); if (i >= 0) drop(i) })
+        on(tm.copied, text => { if (!Config.opts.tmuxClipboard || !text) return; App.copyText(text); App.addRecent("clips", text) })
+        on(tm.finished, reason => {
+            releaseTmux(tm)
             for (let i = tabs.count - 1; i >= 0; --i) if (tabs.get(i).page.tmux === tm) drop(i)
             say(reason ? "tmux: " + reason : "Detached from tmux")
         })
+    }
+    // Its tabs are shown elsewhere from now on, or nowhere.
+    function releaseTmux(tm) {
+        for (const h of holds) if (h.tm === tm) h.off()
+        holds = holds.filter(h => h.tm !== tm)
+        gates = gates.filter(g => g !== tm)
     }
     function wire(p, pane) {
         const t = pane.term, held = []
@@ -726,7 +738,8 @@ Window {
             for (const w of App.windows()) {
                 if (w === win) continue
                 const under = w.buried, shut = w.folded, top = w.page
-                for (const p of w.allPages()) if (!p.tmux) {
+                for (const tm of w.gates.slice()) { w.releaseTmux(tm); attachTmux(tm) }
+                for (const p of w.allPages()) {
                     const q = addPage()
                     q.receive(p.hand())
                     if (p === top) front = q
@@ -739,6 +752,7 @@ Window {
                 w.close()
             }
             if (front) selectTab(indexOf(front))
+            fitTmux()
             break
         }
         case "next_group": {

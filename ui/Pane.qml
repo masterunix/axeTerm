@@ -6,6 +6,7 @@ import AxeTerm
 
 FocusScope {
     id: pane
+    Component.onDestruction: term.leaveTmux()
     property alias term: term
     property alias startDirectory: term.startDirectory
     property alias command: term.command

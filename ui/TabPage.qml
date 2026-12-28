@@ -276,11 +276,13 @@ Item {
     }
     // Everything in it, for another window.
     function hand() {
-        const s = { title: customTitle, tint: ownTint, group: group, pinned: pinned, tree: tree, floats: floats, panes: panes, current: current, zoomed: zoomed, floatsShown: floatsShown, broadcast: broadcast }
-        tree = null; panes = []; floats = []; current = null; zoomed = null; broadcast = false; dividers = []
+        const s = { title: customTitle, tint: ownTint, group: group, pinned: pinned, tree: tree, floats: floats, panes: panes, current: current, zoomed: zoomed, floatsShown: floatsShown, broadcast: broadcast,
+            tmux: tmux, tmuxWindow: tmuxWindow, tmuxName: tmuxName, tmuxChosen: tmuxChosen }
+        tree = null; panes = []; floats = []; current = null; zoomed = null; broadcast = false; tmux = null; dividers = []
         return s
     }
     function receive(s) {
+        tmuxWindow = s.tmuxWindow; tmuxName = s.tmuxName; tmuxChosen = s.tmuxChosen; tmux = s.tmux
         for (const p of s.panes) { p.page = page; App.movePane(p, page) }
         customTitle = s.title; ownTint = s.tint; group = s.group; pinned = s.pinned === true
         panes = s.panes.slice(); tree = s.tree; floats = s.floats; current = s.current; zoomed = s.zoomed; floatsShown = s.floatsShown; broadcast = s.broadcast

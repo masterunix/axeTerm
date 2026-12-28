@@ -505,6 +505,96 @@ for line in sys.stdin:
         emit gate->finished(0); // killed, so that nothing more came
         QTRY_COMPARE(js("gates.length").toInt(), 0);
     }
+    // A connection to tmux is in one tab, what tmux has in others. They need not be in the same window.
+    void tmuxAndItsConnection()
+    {
+        if (QStandardPaths::findExecutable("tmux").isEmpty()) QSKIP("tmux is not installed");
+        const QString name = QString("axegate%1").arg(QCoreApplication::applicationPid());
+        const auto tmux = [&](QStringList args) { QProcess p; p.start("tmux", QStringList{"-L", name, "-f", "/dev/null"} + args); p.waitForFinished(3000); return QString::fromUtf8(p.readAllStandardOutput()).trimmed(); };
+        const auto quit = qScopeGuard([&] { tmux({"kill-server"}); });
+        const auto run = [&](const QByteArray &line) { type(line.constData()); key(Qt::Key_Return); };
+        const auto theirs = [&] { return js("inBar().filter(p => p.tmuxWindow && p.tmux).length").toInt(); };
+        const auto gone = [&] { return js("gates.length").toInt() == 0 && js("inBar().filter(p => p.tmuxWindow).length").toInt() == 0; };
+        // In a shell, which is there again afterwards
+        QString gateId;
+        const auto attach = [&] {
+            js("newTab('', 'bash --norc --noprofile')");
+            QTRY_VERIFY(term()->screenText().contains("$"));
+            gateId = term()->paneId();
+            const int before = tabs();
+            term()->sendBytes(("tmux -L " + name + " -f /dev/null -CC new-session -A -s moves bash\r").toUtf8());
+            QTRY_COMPARE_WITH_TIMEOUT(tabs(), before + 1, 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(!term()->screenText().trimmed().isEmpty(), 5000);
+        };
+        const auto shutWindow = [&](QQuickWindow *w) { w->setProperty("closing", true); w->close(); };
+        QQuickWindow *first = m_win;
+        const auto last = [&] { return m_app->windows().last().value<QQuickWindow *>(); };
+        // Windows are brought together: all of it comes along as it is
+        m_app->newWindow();
+        m_win = last();
+        QVERIFY(m_win != first && QTest::qWaitForWindowExposed(m_win));
+        attach();
+        if (QTest::currentTestFailed()) return;
+        QTest::qWait(300);
+        run("echo moved-$((40+2))");
+        QTRY_VERIFY(term()->screenText().contains("moved-42"));
+        js("setGroup(current, 'g')");
+        const QString id = term()->paneId();
+        m_win = first;
+        act("merge_windows");
+        QTRY_COMPARE(m_app->windows().size(), 1);
+        QCOMPARE(tabs(), 4);
+        QCOMPARE(theirs(), 1);
+        QCOMPARE(js("gates.length").toInt(), 1);
+        QCOMPARE(term()->paneId(), id); // it was in front
+        QCOMPARE(js("page.group").toString(), QString("g"));
+        QVERIFY(term()->screenText().contains("moved-42"));
+        m_win->requestActivate();
+        QTRY_VERIFY(term()->hasActiveFocus());
+        run("echo again-$((40+2))");
+        QTRY_VERIFY(term()->screenText().contains("again-42"));
+        QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_width}"}).toInt(), term()->gridSize().width());
+        tmux({"new-window"}); // heard here, and once
+        QTRY_COMPARE(theirs(), 2);
+        QTest::qWait(200);
+        QCOMPARE(tabs(), 5);
+        tmux({"kill-window"});
+        QTRY_COMPARE(tabs(), 4);
+        // The connected tab gets a window of its own, and that is closed: what hangs on it goes
+        const auto toGate = [&] { js("selectTab(inBar().findIndex(p => p.panes.some(q => q.term.paneId === '" + gateId + "')))"); QCOMPARE(term()->paneId(), gateId); };
+        toGate();
+        act("tab_to_new_window");
+        QCOMPARE(m_app->windows().size(), 2);
+        QCOMPARE(theirs(), 1);
+        shutWindow(last());
+        QTRY_VERIFY(gone());
+        QTRY_COMPARE(tmux({"list-clients", "-F", "x"}), QString());
+        // The other way round: the connected one is a shell again
+        attach();
+        if (QTest::currentTestFailed()) return;
+        QCOMPARE(theirs(), 1);
+        toGate();
+        TerminalView *gate = term();
+        act("tab_to_new_window");
+        m_win = last();
+        QCOMPARE(term(), gate);
+        shutWindow(first);
+        QTRY_COMPARE(m_app->windows().size(), 1);
+        QTRY_COMPARE(tmux({"list-clients", "-F", "x"}), QString());
+        QTRY_VERIFY(gate->sendBytes("echo back-$((40+2))\r"));
+        QTRY_VERIFY(gate->screenText().contains("back-42"));
+        // And the connected tab itself is closed
+        attach();
+        if (QTest::currentTestFailed()) return;
+        QCOMPARE(theirs(), 1);
+        toGate();
+        set("undo-timeout", 0);
+        act("close_tab");
+        QTRY_VERIFY(gone());
+        m_cfg->unset("undo-timeout");
+        QTRY_COMPARE(tmux({"list-clients", "-F", "x"}), QString());
+        QCOMPARE(tmux({"list-windows", "-F", "x"}), QString("x")); // it goes on
+    }
     void tmuxTellsWhatRuns()
     {
         if (QStandardPaths::findExecutable("tmux").isEmpty()) QSKIP("tmux is not installed");
