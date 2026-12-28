@@ -29,7 +29,7 @@ jobs:
           path: deps/ghostty-vt
           key: core-${{ matrix.os }}-${{ hashFiles('scripts/build-core.sh') }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zsh fish libgl1-mesa-dev libgl1-mesa-dri libxkbcommon-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y gdb zsh fish libgl1-mesa-dev libgl1-mesa-dri libxkbcommon-dev xvfb
       - run: test -f deps/ghostty-vt/lib/libghostty-vt.a || AXETERM_CPU=baseline scripts/build-core.sh
       - run: cmake -S . -B out -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build out --parallel
