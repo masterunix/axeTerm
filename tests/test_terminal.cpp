@@ -537,6 +537,21 @@ private slots:
         on(R"({"hook_event_name":"PostToolUse","agent_id":"helper","tool_name":"Read"})");
         QCOMPARE(a.state, QString("working"));
     }
+    void whatRunsInAPipe()
+    {
+        auto *t = open("bash --norc --noprofile -i");
+        QTRY_VERIFY(t->screenText().contains("$"));
+        QCOMPARE(t->busyProcess(), QString());
+        t->sendBytes("true | sleep 60\r"); // the first of the two is gone at once
+        QTRY_COMPARE(t->busyProcess(), QString("sleep"));
+        QTRY_COMPARE(t->process(), QString("sleep"));
+        t->sendBytes("\x03");
+        QTRY_COMPARE(t->busyProcess(), QString());
+        t->sendBytes("true | cat | (sleep 60; true)\r"); // and a group in which none has the name of the group
+        QTRY_VERIFY(!t->busyProcess().isEmpty());
+        t->sendBytes("\x03");
+        QTRY_COMPARE(t->busyProcess(), QString());
+    }
     void silentProgramsHaveAName()
     {
         auto *t = open("sleep 60");

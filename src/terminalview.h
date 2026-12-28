@@ -80,6 +80,8 @@ public:
     void setTmux(Tmux *t) { m_tmux = t; emit tmuxChanged(); }
     QSize fixedGrid() const { return m_fixedGrid; }
     void setFixedGrid(QSize s) { if (s == m_fixedGrid) return; m_fixedGrid = s; if (isComponentComplete()) updateGrid(); }
+    void tmuxSays(const Tmux::Said &what);  // about this pane; without a process if that is on another computer
+    pid_t foreground() const;               // what is in front here, as a group; 0 or less if that is not known
     void printed(const QByteArray &bytes);   // by the program in the pane, wherever that runs
     void toGateway(const QByteArray &bytes) { writePty(bytes); }
     QString profile() const { return m_profile; }
@@ -476,6 +478,8 @@ private:
     QString m_lastKey, m_lastCommand, m_sshHost, m_remoteDir;
     QStringList m_sshArgs;
     bool m_pwdFresh = false, m_direct = false, m_hold = false;
+    pid_t m_first = 0; // of a pane of tmux on this computer: the process it began with,
+    QString m_tty;     // and its terminal
     QString m_profile, m_ruleProfile;
     QPointer<Config> m_config;
     void followProfile();

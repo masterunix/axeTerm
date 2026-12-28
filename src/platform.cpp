@@ -9,6 +9,12 @@
 #include <pwd.h>
 #include <unistd.h>
 
+bool Platform::isShell(const QString &program)
+{
+    static const QStringList shells = {"sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "mksh", "nu", "elvish", "tcsh", "csh", "xonsh", "pwsh"};
+    return !program.isEmpty() && (shells.contains(program) || program == QFileInfo(loginShell()).fileName()); // whatever that is
+}
+
 QString Platform::loginShell()
 {
     const QString s = qEnvironmentVariable("SHELL");

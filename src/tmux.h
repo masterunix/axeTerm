@@ -29,6 +29,7 @@ public:
     Q_INVOKABLE void run(const QString &command) { send(command.toUtf8(), {}); }
     Q_INVOKABLE void resize(int columns, int rows);
     Q_INVOKABLE void rename(const QString &window, const QString &name);
+    Q_INVOKABLE void restart(const QString &pane); // what it began with, once more
     Q_INVOKABLE void askStatus();
     Q_INVOKABLE void listAll();                  // answers with listed
     Q_INVOKABLE void go(const QString &session, const QString &window);
@@ -38,6 +39,7 @@ public:
     // { pane, columns, rows } or { across, ratio, a, b }
     static QVariantMap parseLayout(const QByteArray &layout);
     static QByteArray unescape(const QByteArray &text);
+    struct Said { int first = 0; QString tty, program, folder; }; // of a pane: the process it began with, its terminal, what is in front, and where
 
 signals:
     void sessionChanged();
@@ -70,5 +72,7 @@ private:
     QSize m_size;
     struct Pane { QPointer<TerminalView> view; bool filled = false; };
     QHash<QString, Pane> m_panes;
+    QHash<QString, Said> m_said; // often before there is a view for it, and only once
+    void tell(const QString &pane);
     QHash<QString, QByteArray> m_windows; // id -> layout
 };

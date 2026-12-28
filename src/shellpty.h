@@ -32,6 +32,8 @@ public:
     void resize(int cols, int rows, int widthPx, int heightPx);
     pid_t foregroundPid() const;
     static std::string processName(pid_t pid);
+    static pid_t foregroundOf(pid_t pid);      // what is in front of the terminal that this one belongs to: a group, called by its first process
+    static std::string jobName(pid_t group);   // in "a | b" the first has often ended while the other goes on
     static std::string processCwd(pid_t pid);
 
 private:

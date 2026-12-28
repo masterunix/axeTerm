@@ -274,6 +274,9 @@ times and agents on the server show up as if they were here. Nothing stays insta
 scrolling, selecting and shortcuts work as usual, and what you open or close happens in tmux too. `tmux -CC` does the same from any
 shell, also on a server. "Detach from tmux" leaves everything running.
 
+With tmux 3.2 or later axeTerm knows what runs in each of its panes: closing one asks first, as everywhere, and rules, `bell-ignore`,
+agents, folders and the list of jobs work there too. Closing the window only detaches.
+
 ## AI
 
 | Option | Default | |

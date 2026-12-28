@@ -208,8 +208,7 @@ void TerminalView::start()
 
     const QString shell = QFileInfo(args.value(0)).fileName();
     // Without a shell the program of this pane is all there will ever be in it.
-    static const QStringList shells = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "elvish", "tcsh", "csh", "xonsh"};
-    m_direct = custom && (!shells.contains(shell) || args.contains("-c"));
+    m_direct = custom && (!Platform::isShell(shell) || args.contains("-c"));
     env["AXETERM_SSH_WRAP"] = cfg->value("ssh-integration").toBool() ? "1" : "0";
     if (cfg->value("shell-integration").toBool()) Platform::injectShellIntegration(shell, args, env);
 
@@ -596,7 +595,7 @@ QVariantMap TerminalView::inspect() const
             {"screen", screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE ? "alternate" : "primary"},
             {"scrollback", num(GHOSTTY_TERMINAL_DATA_SCROLLBACK_ROWS, size_t(0)).toString() + " lines"}, {"modes", modes.isEmpty() ? "none" : modes.join(", ")},
             {"kitty keyboard", num(GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, uint8_t(0)).toString()},
-            {"process", QString("%1 (%2)").arg(m_process).arg(m_pty ? m_pty->foregroundPid() : 0)}, {"folder", currentDirectory()}, {"title", m_title},
+            {"process", QString("%1 (%2)").arg(m_process).arg(std::max(0, int(foreground())))}, {"folder", currentDirectory()}, {"title", m_title},
             {"marks", QString::number(m_marks.size())}, {"last key", m_lastKey}};
 }
 
@@ -752,8 +751,8 @@ void TerminalView::updateMeta()
     GhosttyString s{};
     const QString oldTitle = title();
     if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_TITLE, &s) == GHOSTTY_SUCCESS) m_title = QString::fromUtf8(bytes(s)).trimmed();
-    if (m_pty)
-        if (const QString p = QString::fromStdString(Pty::processName(m_pty->foregroundPid())); p != m_process) {
+    if (m_pty || m_first > 0)
+        if (const QString p = QString::fromStdString(Pty::jobName(foreground())); p != m_process && (m_pty || !p.isEmpty())) {
             m_process = p;
             emit processChanged();
         }
@@ -1106,17 +1105,39 @@ QString TerminalView::title() const
 
 QString TerminalView::shellJob() const
 {
-    if (!m_pty || m_exited) return {};
-    const pid_t fg = m_pty->foregroundPid();
-    if (fg <= 0 || fg == m_pty->pid()) return {};
-    return QString::fromStdString(Pty::processName(fg));
+    if (m_exited) return {};
+    if (const pid_t first = m_pty ? m_pty->pid() : m_first; first > 0) {
+        const pid_t fg = foreground();
+        return fg <= 0 || fg == first ? QString() : QString::fromStdString(Pty::jobName(fg));
+    }
+    return Platform::isShell(m_process) ? QString() : m_process; // of a tmux on another computer only the name is known
+}
+
+pid_t TerminalView::foreground() const { return m_pty ? m_pty->foregroundPid() : Pty::foregroundOf(m_first); }
+
+void TerminalView::tmuxSays(const Tmux::Said &what)
+{
+    const QString was = title();
+    m_first = what.first;
+    m_tty = what.tty;
+    QString program = QString::fromStdString(Pty::jobName(foreground())); // as everywhere, if it is here: a script has its own name
+    if (program.isEmpty()) program = what.program;
+    if (program != m_process) { m_process = program; emit processChanged(); }
+    std::string dir = Pty::processCwd(m_first);
+    if (dir.empty()) dir = what.folder.toStdString();
+    const GhosttyString s{reinterpret_cast<const uint8_t *>(dir.data()), dir.size()};
+    ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_PWD, &s);
+    updateMeta();
+    if (title() != was) emit titleChanged();
 }
 
 QString TerminalView::busyProcess() const
 {
     const QString job = shellJob();
-    if (!job.isEmpty() || !m_direct || !m_pty || m_exited) return job;
+    if (!job.isEmpty() || m_exited) return job;
     // Without a shell the program itself is what would be lost.
+    if (const QString name = QString::fromStdString(Pty::processName(m_first)); !m_pty) return Platform::isShell(name) ? QString() : name;
+    if (!m_direct) return {};
     const QString name = QString::fromStdString(Pty::processName(m_pty->pid()));
     return name.isEmpty() ? QFileInfo(Platform::splitWords(m_command).value(0)).fileName() : name;
 }
@@ -1124,8 +1145,8 @@ QString TerminalView::busyProcess() const
 QString TerminalView::currentDirectory() const
 {
     // The process knows best; the escape code covers everything else.
-    if (m_pty && !m_exited) {
-        const QString d = QString::fromStdString(Pty::processCwd(m_pty->pid()));
+    if (const pid_t first = m_pty ? m_pty->pid() : m_first; first > 0 && !m_exited) {
+        const QString d = QString::fromStdString(Pty::processCwd(first));
         if (!d.isEmpty()) return d;
     }
     return m_cwd;

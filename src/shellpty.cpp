@@ -19,8 +19,13 @@
 #include <sys/event.h>
 #include <util.h>
 #else
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <pty.h>
+#include <unordered_map>
 #include <sys/syscall.h>
 #endif
 
@@ -221,6 +226,60 @@ std::string Pty::processName(pid_t pid)
     std::string s;
     std::getline(f, s);
     return s;
+#endif
+}
+
+#ifndef __APPLE__
+struct Seen { char state = 0; int group = -1, front = -1; };
+static Seen look(pid_t pid)
+{
+    std::ifstream f("/proc/" + std::to_string(pid) + "/stat");
+    const std::string s{std::istreambuf_iterator<char>(f), {}};
+    const size_t at = s.rfind(')'); // the name before it may hold anything
+    Seen r;
+    if (at == std::string::npos || sscanf(s.c_str() + at + 1, " %c %*d %d %*d %*d %d", &r.state, &r.group, &r.front) != 3) return {};
+    return r;
+}
+#endif
+
+pid_t Pty::foregroundOf(pid_t pid)
+{
+    if (pid <= 0) return -1;
+#ifdef __APPLE__
+    proc_bsdinfo info{};
+    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info) > 0 ? pid_t(info.e_tpgid) : -1;
+#else
+    return look(pid).front;
+#endif
+}
+
+std::string Pty::jobName(pid_t group)
+{
+    if (group <= 0) return {};
+#ifdef __APPLE__
+    if (std::string s = processName(group); !s.empty()) return s;
+    pid_t all[256];
+    const int n = proc_listpids(PROC_PGRP_ONLY, uint32_t(group), all, sizeof all) / int(sizeof(pid_t));
+    pid_t last = 0;
+    for (int i = 0; i < n; ++i) last = std::max(last, all[i]);
+    return processName(last);
+#else
+    if (std::string s = processName(group); !s.empty() && look(group).state != 'Z') return s;
+    static std::unordered_map<pid_t, pid_t> found; // from last time, or this would go through all processes again and again
+    if (const auto it = found.find(group); it != found.end()) {
+        if (const Seen s = look(it->second); s.group == group && s.state != 'Z') return processName(it->second);
+        found.erase(it);
+    }
+    pid_t last = 0; // the end of the pipe is what one sees
+    std::error_code failed;
+    for (const auto &e : std::filesystem::directory_iterator("/proc", failed)) {
+        const pid_t pid = atoi(e.path().filename().c_str());
+        if (pid > last) if (const Seen s = look(pid); s.group == group && s.state != 'Z') last = pid;
+    }
+    if (!last) return {};
+    if (found.size() > 50) found.clear();
+    found[group] = last;
+    return processName(last);
 #endif
 }
 

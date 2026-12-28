@@ -234,13 +234,13 @@ void TerminalView::tellCoprocess(const char *data, size_t len)
 
 void TerminalView::listJobs()
 {
-    if (!m_pty || m_listing) { if (!m_pty) emit jobsListed({}); return; }
-    QString tty = QString::fromLocal8Bit(ptsname(m_pty->fd()));
+    if (m_listing) return;
+    QString tty = m_pty ? QString::fromLocal8Bit(ptsname(m_pty->fd())) : m_tty;
+    if (tty.isEmpty()) { emit jobsListed({}); return; }
     if (tty.startsWith("/dev/")) tty.remove(0, 5);
-    if (tty.isEmpty()) return;
     m_listing = true;
     auto *p = new QProcess(this);
-    const int shell = int(m_pty->pid());
+    const int shell = int(m_pty ? m_pty->pid() : m_first);
     connect(p, &QProcess::finished, this, [this, p, shell] {
         m_listing = false;
         p->deleteLater();

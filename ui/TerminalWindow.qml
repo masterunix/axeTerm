@@ -294,7 +294,7 @@ Window {
         const l = []
         for (const g of allPages())
             for (const p of g.panes)
-                if ((!only || only.includes(p)) && p.term.busyProcess()) {
+                if ((only ? only.includes(p) : !g.tmux) && p.term.busyProcess()) { // what tmux has goes on without this window
                     // A window opened for one program is closed to end it. An agent at work is another matter.
                     if (!only && command && p.term.command === command && !["working", "waiting"].includes(p.term.agent.state)) continue
                     l.push(p.term.busyProcess())
@@ -482,9 +482,8 @@ Window {
         }
     }
     function closeTab(i) {
-        const tm = tabs.get(i).page.tmux
-        if (tm) { tm.run("kill-window -t " + tabs.get(i).page.tmuxWindow); return }
-        const p = tabs.get(i).page, go = () => { if (indexOf(p) >= 0 && !part(p)) shut(p) } // it may have ended while we asked
+        const p = tabs.get(i).page
+        const go = () => { if (indexOf(p) < 0) return; if (p.tmux) p.tmux.run("kill-window -t " + p.tmuxWindow); else if (!part(p)) shut(p) } // it may have ended while we asked
         const busy = busyList(p.panes)
         if (Config.opts.confirmClose && busy.length) ask("Close this tab?", "Still running: " + busy.join(", "), "Close", go)
         else go()
@@ -822,7 +821,7 @@ Window {
         case "swap_pane": page.swap(arg === "left" ? -1 : arg === "right" ? 1 : 0, arg === "up" ? -1 : arg === "down" ? 1 : 0); break
         case "bury_tab": bury(); break
         case "buried_tabs": if (buried.length) palette.choose("Bring back", buried.map(p => ({ title: p.title, hint: p.running ? "running" : "", run: () => unbury(p) }))); else toast.show("No tab is hidden"); break
-        case "restart": { const go = () => t.restart(), busy = Config.opts.confirmClose ? t.busyProcess() : ""; if (busy) ask("Restart this pane?", "Still running: " + busy, "Restart", go); else go(); break }
+        case "restart": { const tm = page.tmux, pane = page.current.tmuxPane, go = () => { if (!tm) t.restart(); else if (gates.includes(tm)) tm.restart(pane) }, busy = Config.opts.confirmClose ? t.busyProcess() : ""; if (busy) ask("Restart this pane?", "Still running: " + busy, "Restart", go); else go(); break }
         case "instant_replay": replay.open ? replay.hide() : replay.show(); break
         case "recent_folders": palette.choose("Go to a folder", App.folders().map(d => ({ title: d, hint: "", run: () => enter(d) }))); break
         case "open_quickly": {

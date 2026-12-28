@@ -505,6 +505,101 @@ for line in sys.stdin:
         emit gate->finished(0); // killed, so that nothing more came
         QTRY_COMPARE(js("gates.length").toInt(), 0);
     }
+    void tmuxTellsWhatRuns()
+    {
+        if (QStandardPaths::findExecutable("tmux").isEmpty()) QSKIP("tmux is not installed");
+        const QString name = QString("axeruns%1").arg(QCoreApplication::applicationPid());
+        const auto tmux = [&](QStringList args) { QProcess p; p.start("tmux", QStringList{"-L", name, "-f", "/dev/null"} + args); p.waitForFinished(3000); return QString::fromUtf8(p.readAllStandardOutput()).trimmed(); };
+        const auto quit = qScopeGuard([&] { tmux({"kill-server"}); });
+        const auto windows = [&] { return tmux({"list-windows", "-F", "x"}).count('x'); };
+        // A folder whose name goes on with a line that would mean something to us
+        const QString plain = m_dir.filePath("plain"), odd = m_dir.filePath("odd\n%exit now");
+        QVERIFY(QDir().mkpath(plain) && QDir().mkpath(odd));
+        js(QString("newTab('', \"tmux -L %1 -f /dev/null -CC new-session -A -s runs 'bash --norc --noprofile'\")").arg(name).replace("'bash --norc --noprofile'", "bash"));
+        QTRY_COMPARE_WITH_TIMEOUT(tabs(), 3, 5000);
+        QTRY_VERIFY(!js("page.tmuxWindow").toString().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(!term()->screenText().trimmed().isEmpty(), 5000);
+        QTRY_COMPARE(term()->process(), QString("bash"));
+        QCOMPARE(term()->busyProcess(), QString()); // at its prompt
+        const auto run = [&](const QByteArray &line) { type(line.constData()); key(Qt::Key_Return); };
+        run("cd " + plain.toUtf8());
+        QTRY_COMPARE(term()->cwd(), plain);
+        QCOMPARE(term()->currentDirectory(), plain);
+        run("cd ../odd*");
+        QTRY_VERIFY(term()->currentDirectory().contains("odd"));
+        QTest::qWait(1300); // tmux tells once a second
+        QCOMPARE(js("gates.length").toInt(), 1); // and still we are attached
+        set("ai-agents", "sleep");
+        run("sleep 60");
+        QTRY_COMPARE(term()->process(), QString("sleep"));
+        QCOMPARE(term()->busyProcess(), QString("sleep"));
+        QTRY_COMPARE(term()->agent()["name"].toString(), QString("sleep")); // agents are noticed as well
+        m_cfg->unset("ai-agents");
+        // Nothing is ended without a question
+        act("new_tab");
+        QTRY_COMPARE(windows(), 2);
+        QTRY_COMPARE(tabs(), 4);
+        act("goto_tab:3");
+        set("confirm-close", true);
+        for (const char *what : {"close_tab", "close_pane", "close_other_tabs"}) {
+            if (what == QByteArray("close_other_tabs")) act("goto_tab:4");
+            act(what);
+            QVERIFY2(js("dialog.open").toBool(), what);
+            key(Qt::Key_Escape);
+            QTest::qWait(150);
+            QCOMPARE(windows(), 2);
+        }
+        act("goto_tab:3");
+        // Closing the window ends nothing in there
+        QVERIFY(!js("busyList(null).join()").toString().contains("sleep"));
+        act("close_tab");
+        key(Qt::Key_Return);
+        QTRY_COMPARE(windows(), 1);
+        QTRY_COMPARE(tabs(), 3);
+        // A script is the shell's name, but not the shell
+        act("goto_tab:3");
+        QTRY_COMPARE(term()->process(), QString("sh")); // what tmux starts by itself
+        QCOMPARE(term()->busyProcess(), QString());
+        run("sh -c 'sleep 60; true'");
+        QTRY_VERIFY(!term()->busyProcess().isEmpty());
+        QSignalSpy jobs(term(), &TerminalView::jobsListed);
+        term()->listJobs();
+        QTRY_COMPARE(jobs.size(), 1);
+        QVERIFY(QString::fromUtf8(QJsonDocument::fromVariant(jobs[0][0]).toJson()).contains("sleep 60"));
+        // A new shell in the same place, and the text stays
+        term()->sendBytes("\x03");
+        QTRY_COMPARE(term()->busyProcess(), QString());
+        run("MINE=yes; echo it-is-$MINE-");
+        QTRY_VERIFY(term()->screenText().contains("it-is-yes-"));
+        act("restart");
+        QTest::qWait(300);
+        run("echo now-$MINE-");
+        QTRY_VERIFY(term()->screenText().contains("now--"));
+        // One that tmux started without a shell
+        tmux({"new-window", "sleep 61"});
+        QTRY_COMPARE(tabs(), 4);
+        QTRY_COMPARE(js("tabModel.get(3).page.current.term.busyProcess()").toString(), QString("sleep"));
+        set("confirm-close", false);
+        tmux({"kill-server"});
+        QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);
+        // Behind something else, as ssh would be, it may be on another computer: only what tmux says counts
+        while (tabs() > 1) { act("goto_tab:2"); act("close_tab"); }
+        const QString ssh = script("ssh-like", ("#!/bin/sh\ntmux -L " + name + " -f /dev/null -CC new-session -s far bash\ntrue\n").toUtf8());
+        js("newTab('', '" + ssh + "')");
+        QTRY_COMPARE_WITH_TIMEOUT(tabs(), 3, 5000);
+        QTRY_VERIFY(!js("page.tmuxWindow").toString().isEmpty());
+        QTRY_COMPARE(term()->process(), QString("bash"));
+        QCOMPARE(term()->busyProcess(), QString());
+        run("cd " + plain.toUtf8() + "/../odd*");
+        QTRY_COMPARE(term()->cwd(), QString(odd).replace('\n', '?')); // no new line gets through
+        QCOMPARE(js("gates.length").toInt(), 1);
+        run("sleep 60");
+        QTRY_COMPARE(term()->busyProcess(), QString("sleep"));
+        term()->listJobs(); // those of this computer are no business of it
+        tmux({"kill-server"});
+        QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);
+        QTest::qWait(50);
+    }
     // The real tmux, with a server of its own
     void tmuxWindowsAreTabs()
     {

@@ -1,5 +1,6 @@
 // axeTerm - tmux's control mode: its windows are our tabs, its panes our panes. GPL-3.0-or-later.
 #include "tmux.h"
+#include "shellpty.h"
 #include "terminalview.h"
 #include <QRegularExpression>
 
@@ -107,6 +108,9 @@ void Tmux::line(const QByteArray &l)
         if (!m_started) { // the answer to attaching itself
             m_started = true;
             send("refresh-client -f pause-after=3", {}); // rather a gap than an ever longer delay; older ones do not know it
+            // What runs in each pane, and where; since tmux 3.2. The name of a folder may hold a new line, and what comes behind that
+            // would be a notice to us: everything of that kind becomes a question mark. A tab is between them, none has one.
+            send("refresh-client -B 'axeterm:%*:#{pane_pid}\t#{pane_tty}\t#{pane_current_command}\t#{s/[\x01-\x1f\x7f]/?/:pane_current_path}'", {});
             listWindows();
         }
         return;
@@ -138,6 +142,12 @@ void Tmux::notice(const QByteArray &l)
         if (m_windows[first] == layout) return;
         m_windows[first] = layout;
         emit windowChanged(first, parseLayout(layout));
+    } else if (what == "%subscription-changed") {
+        const QString pane = QString::fromUtf8(rest.split(' ').value(4));
+        const QList<QByteArray> v = rest.mid(rest.indexOf(" : ") + 3).split('\t');
+        if (first != "axeterm" || v.size() != 4) return;
+        m_said[pane] = {v[0].toInt(), QString::fromUtf8(v[1]), QString::fromUtf8(v[2]), QString::fromUtf8(v[3])};
+        tell(pane);
     } else if (what == "%window-add") {
         listWindows(first);
     } else if (what == "%window-close" || what == "%unlinked-window-close") {
@@ -249,6 +259,28 @@ void Tmux::adopt(const QString &pane, TerminalView *view)
 {
     m_panes[pane] = {view, false};
     fill(pane);
+    tell(pane);
+}
+
+void Tmux::tell(const QString &pane)
+{
+    const auto it = m_panes.constFind(pane);
+    const auto said = m_said.constFind(pane);
+    if (it == m_panes.cend() || !it->view || said == m_said.cend()) return;
+    // Its processes are ours to look at only if tmux itself runs in the gateway, and not something that leads to another computer.
+    Said now = *said;
+    if (!QByteArray::fromStdString(Pty::jobName(m_gateway->foreground())).startsWith("tmux")) { now.first = 0; now.tty.clear(); }
+    it->view->tmuxSays(now);
+}
+
+void Tmux::restart(const QString &pane)
+{
+    send("respawn-pane -k -c '#{pane_current_path}' -t " + pane.toUtf8(), [this, pane](const QList<QByteArray> &, bool ok) {
+        const auto it = m_panes.find(pane);
+        if (!ok || it == m_panes.end()) return;
+        it->filled = false;
+        fill(pane);
+    });
 }
 
 // A new pane first gets what tmux has of it, history included.
