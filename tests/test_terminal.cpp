@@ -28,11 +28,11 @@
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #include <QtTest>
 #ifdef Q_OS_LINUX
 #include <pty.h>
 #include <sys/syscall.h>
-#include <unistd.h>
 
 // These two stand in front of those of the system, which may be told here that a signal came in between.
 static int g_interruptions = 0;
