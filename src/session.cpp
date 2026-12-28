@@ -28,6 +28,54 @@
 
 Session *Session::s_self = nullptr;
 
+Session::Writer::~Writer()
+{
+    {
+        const std::lock_guard<std::mutex> l(m_lock);
+        m_ends = true;
+    }
+    m_more.notify_one();
+    if (m_thread.joinable()) m_thread.join();
+}
+
+void Session::Writer::start(std::function<void()> what)
+{
+    if (!m_thread.joinable()) {
+        try { m_thread = std::thread(&Writer::run, this); }
+        catch (const std::system_error &) { what(); return; }
+    }
+    {
+        const std::lock_guard<std::mutex> l(m_lock);
+        m_all.push_back(std::move(what));
+    }
+    m_more.notify_one();
+}
+
+void Session::Writer::waitForDone()
+{
+    std::unique_lock<std::mutex> l(m_lock);
+    m_done.wait(l, [&] { return m_all.empty() && !m_busy; });
+}
+
+void Session::Writer::run()
+{
+    std::unique_lock<std::mutex> l(m_lock);
+    for (;;) {
+        m_more.wait(l, [&] { return m_ends || !m_all.empty(); });
+        if (m_all.empty()) return;
+        {
+            const auto what = std::move(m_all.front());
+            m_all.pop_front();
+            m_busy = true;
+            l.unlock();
+            what();
+        }
+        l.lock();
+        m_busy = false;
+        if (m_all.empty()) m_done.notify_all();
+    }
+}
+
 static constexpr int kGoneTogether = 200;
 
 static constexpr qint64 kTogether = 10'000;               // closed within these ms: one goodbye, not several
@@ -100,7 +148,6 @@ bool Session::await(const QString &id)
 Session::Session(App *app) : QObject(app), m_app(app)
 {
     s_self = this;
-    m_writer.setMaxThreadCount(1); // in the order they were asked for
     m_tick.setInterval(500);
     connect(&m_tick, &QTimer::timeout, this, &Session::tick);
     connect(Config::instance(), &Config::changed, this, [this] {

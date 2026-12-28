@@ -309,6 +309,31 @@ def signsStay(w):
         assert not cat(w.dir + "/told"), cat(w.dir + "/told")
 
 
+def noRoomForThreads(w):
+    """When the system has no room for another process or thread, as when a program runs wild, axeTerm still answers, and goes on as usual once there is."""
+    a = w.start()
+    one = a.first()
+    a.saved()
+    was = resource.prlimit(a.p.pid, resource.RLIMIT_NPROC)
+    for n in range(2):
+        resource.prlimit(a.p.pid, resource.RLIMIT_NPROC, (1, was[1]))
+        a.send(f"echo tight-{n}-$((40+2))\r", one)
+        a.shows(f"tight-{n}-42", one)
+        time.sleep(3)  # it is time to write that down
+        a.answer("action", action="new_tab")
+        w.wait(lambda: a.answer("list") is not None, "an answer", 8)
+        resource.prlimit(a.p.pid, resource.RLIMIT_NPROC, was)
+        a.answer("action", action="new_tab")
+        w.wait(lambda: any("box$" in a.text(p["pane"]) for p in a.panes() if p["pane"] != one), "a new shell")
+    a.send("echo afterwards-$((40+2))\r", one)
+    a.shows("afterwards-42", one)
+    a.saved()
+    a.ends(signal.SIGKILL)
+    b = w.start()
+    for text in ("tight-0-42", "tight-1-42", "afterwards-42"):
+        b.shows(text, one)
+
+
 def crashing(w, how=signal.SIGKILL):
     """The programs go on, and the next axeTerm shows them."""
     a = w.start()
@@ -1722,7 +1747,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

@@ -55,7 +55,9 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
     int begun[2] = {-1, -1};
     if (pipe(begun) == 0) for (int f : begun) fcntl(f, F_SETFD, FD_CLOEXEC);
     int master = -1;
-    const pid_t pid = forkpty(&master, nullptr, nullptr, &ws);
+    // On a Mac neither this nor execve() begins again by itself when a signal has come in between, as when another program ends.
+    pid_t pid = -1;
+    for (int tries = 0; tries < 100 && (pid = forkpty(&master, nullptr, nullptr, &ws)) < 0 && errno == EINTR; ++tries) {}
     if (pid < 0) {
         error = std::string("could not open a pty: ") + std::strerror(errno);
         for (int f : begun) if (f >= 0) close(f);
@@ -71,7 +73,7 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
         if (!o.cwd.empty() && chdir(o.cwd.c_str()) != 0) {
             // Fall through: starting in the wrong folder beats not starting.
         }
-        execve(o.program.c_str(), argv.data(), envp.data());
+        for (int tries = 0; tries < 100 && execve(o.program.c_str(), argv.data(), envp.data()) < 0 && errno == EINTR; ++tries) {}
         // Said through the pipe: what is printed right before the end may get lost, as on macOS.
         const int why = errno;
         signal(SIGPIPE, SIG_IGN);

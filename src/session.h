@@ -8,10 +8,14 @@
 #include <QQuickWindow>
 #include <QSet>
 #include <QSocketNotifier>
-#include <QThreadPool>
 #include <QTimer>
 #include <QVariant>
 #include <sys/types.h>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
 
 class App;
 class TerminalView;
@@ -25,6 +29,21 @@ class TerminalView;
 // or a restart with the help of "axectl keep", see keep.h.
 class Session : public QObject {
     Q_OBJECT
+    // Does what takes a while, one after the other, in a thread of its own. QThreadPool begins one whenever there is something
+    // to do, and if there is no room for it, its waitForDone() never returns. Here it stays, or else the work is done at once.
+    class Writer {
+    public:
+        ~Writer();
+        void start(std::function<void()> what);
+        void waitForDone();
+    private:
+        void run();
+        std::mutex m_lock;
+        std::condition_variable m_more, m_done;
+        std::deque<std::function<void()>> m_all;
+        bool m_busy = false, m_ends = false;
+        std::thread m_thread;
+    };
 public:
     enum Kind { Plain, Own, Drop }; // the user's windows, one opened for some program, the drop-down
     struct Found {
@@ -107,5 +126,5 @@ private:
     QElapsedTimer m_lastSave, m_lastPlaces;
     QHash<QQuickWindow *, QJsonObject> m_places;
     bool m_changed = false;
-    QThreadPool m_writer;
+    Writer m_writer;
 };

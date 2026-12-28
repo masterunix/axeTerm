@@ -22,11 +22,31 @@
 #include <QTemporaryDir>
 #include <atomic>
 #include <csignal>
+#include <dlfcn.h>
 #include <thread>
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <QtTest>
+#ifdef Q_OS_LINUX
+#include <pty.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+// These two stand in front of those of the system, which may be told here that a signal came in between.
+static int g_interruptions = 0;
+extern "C" int forkpty(int *master, char *name, const termios *t, const winsize *size) noexcept
+{
+    if (g_interruptions % 100 > 0) { --g_interruptions; errno = EINTR; return -1; }
+    static const auto real = reinterpret_cast<int (*)(int *, char *, const termios *, const winsize *)>(dlsym(RTLD_NEXT, "forkpty"));
+    return real(master, name, t, size);
+}
+extern "C" int execve(const char *path, char *const argv[], char *const env[]) noexcept
+{
+    if (g_interruptions >= 100) { g_interruptions -= 100; errno = EINTR; return -1; }
+    return int(syscall(SYS_execve, path, argv, env));
+}
+#endif
 
 // Qt swaps the two on a Mac: there its Control is the command key.
 #ifdef Q_OS_MACOS
@@ -631,6 +651,33 @@ private slots:
             QCOMPARE(QString::fromStdString(Pty::processName(p->pid())), QString("sleep"));
         }
         QVERIFY2(failed.isEmpty(), qPrintable(failed.join(", ")));
+    }
+    void startsAlthoughSignalsCome()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("nothing can stand in front of the system's functions there");
+#else
+        // A Mac gives up when a signal comes while it opens the terminal, or while the program starts. Neither is a reason not to start.
+        const auto start = [](std::string *error) {
+            PtyOptions o;
+            o.program = "/bin/sleep";
+            o.argv = {"sleep", "5"};
+            return Pty::spawn(o, [](int) {}, *error);
+        };
+        for (const int interruptions : {3, 300, 303, 0}) {
+            g_interruptions = interruptions;
+            std::string error;
+            const auto p = start(&error);
+            g_interruptions = 0;
+            QVERIFY2(p, error.c_str());
+            QCOMPARE(QString::fromStdString(Pty::processName(p->pid())), QString("sleep"));
+        }
+        g_interruptions = 2'000'000'000 / 100 * 100; // but if there is no end to it, it says so
+        std::string error;
+        QVERIFY(!start(&error));
+        g_interruptions = 0;
+        QVERIFY2(error.find("Interrupted") != std::string::npos, error.c_str());
+#endif
     }
     void endsWhileSomebodyLooks()
     {
