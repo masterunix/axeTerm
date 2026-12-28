@@ -54,6 +54,7 @@ class App : public QObject {
     Q_PROPERTY(bool quiet READ quiet NOTIFY quietChanged)
 public:
     App(QQmlEngine *engine, class Config *config);
+    ~App() override;
     QVariantMap firstWindow; // what the command line says about it
     static QString socketName();
     static QString ownSocket(); // the one this process answers on; what runs in a pane is told
@@ -163,14 +164,19 @@ private:
     QQmlComponent m_component, m_pane;
     QObject *m_webProfile = nullptr;
     class QProcess *m_awake = nullptr;
+    // These files are written in the background, and other axeTerms write them as well
     QStringList m_visited; // folders, since the list was last written
     static QString foldersFile();
     void writeFolders();
     QTimer m_foldersTimer;
     QHash<QString, QStringList> m_recent;
+    struct Fresh { QStringList entries; qint64 written = 0; }; // the oldest first, and how many went before them
+    QHash<QString, Fresh> m_fresh;           // of m_recent, not on the disk yet
     QString m_notes, m_notesOnDisk;
+    bool m_notesOnWay = false;
     QTimer m_notesTimer;
     void writeNotes();
+    void writeAll();                         // and wait for it
     struct Changes { QVariantMap seen; QElapsedTimer age; bool busy = false; };
     QHash<QString, Changes> m_changes;
     mutable struct { qint64 busy = 0, all = 0, in = 0, out = 0; QElapsedTimer since; QVariantMap last; } m_load;

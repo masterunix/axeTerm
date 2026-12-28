@@ -2,6 +2,7 @@
 #include "config.h"
 #include "platform.h"
 #include "fonts.h"
+#include "writer.h"
 #include <QCoreApplication>
 #include <QFontMetrics>
 #include <QGuiApplication>
@@ -11,6 +12,7 @@
 #include <QGuiApplication>
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -20,6 +22,7 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QRegularExpression>
+#include <QBuffer>
 #include <QSaveFile>
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -634,7 +637,7 @@ Config::Config(const QString &path, Config *base)
     : QObject(base), m_path(path), m_name(QFileInfo(path).completeBaseName()), m_base(base), m_opts(newOptions(this))
 {
     init();
-    connect(base, &Config::changed, this, [this] { flush(); load(); });
+    connect(base, &Config::changed, this, [this] { save(); load(); });
 }
 
 void Config::init()
@@ -648,7 +651,7 @@ void Config::init()
     });
     m_flushTimer.setSingleShot(true);
     m_flushTimer.setInterval(400);
-    connect(&m_flushTimer, &QTimer::timeout, this, &Config::flush);
+    connect(&m_flushTimer, &QTimer::timeout, this, &Config::save);
     connect(qApp, &QCoreApplication::aboutToQuit, this, &Config::flush);
     // Editors usually replace the file, so watch the folder as well.
     auto poke = [this] {
@@ -707,6 +710,7 @@ QString Config::createProfile(const QString &title)
 bool Config::deleteProfile(const QString &name)
 {
     const QString file = profileFile(name);
+    Writer::disk().waitFor("config " + file); // or it would be there again
     if (file.isEmpty() || !QFile::moveToTrash(file)) return false;
     if (Config *c = g_instance->m_profiles.take(name)) {
         c->disconnect();
@@ -930,7 +934,7 @@ bool Config::shortcutChanged(const QString &action) const
 // that putting this action back gives the others their keys back too.
 bool Config::replaceBindings(const QString &action, const QStringList &added)
 {
-    flush();
+    save();
     QByteArray all;
     if (!readOwn(&all)) { emit changed(); return false; }
     QStringList lines = QString::fromUtf8(all).split('\n');
@@ -964,18 +968,15 @@ bool Config::replaceBindings(const QString &action, const QStringList &added)
 void Config::setListed(const QString &key, const QString &value, bool on)
 {
     if (value.contains('\n') || list(key).contains(value) == on) return;
-    flush();
-    QFile in(m_path);
-    if (!in.open(QIODevice::ReadOnly)) return;
-    QStringList lines = QString::fromUtf8(in.readAll()).split('\n');
-    in.close();
-    if (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+    save();
+    QByteArray all;
+    if (!readOwn(&all)) { emit changed(); return; }
+    QStringList lines = QString::fromUtf8(all).split('\n');
+    if (lines.last().isEmpty()) lines.removeLast();
     if (on) lines << key + " = " + value;
     else lines.removeIf([&](const QString &l) { return l.section('=', 0, 0).trimmed() == key && unquote(l.section('=', 1)) == value; });
-    QSaveFile out(m_path);
-    if (!out.open(QIODevice::WriteOnly)) return;
-    out.write((lines.join('\n') + '\n').toUtf8());
-    if (out.commit()) load();
+    if (writeOwn((lines.join('\n') + '\n').toUtf8())) load();
+    else emit changed();
 }
 
 // A color of the palette as it appears on the screen.
@@ -985,7 +986,7 @@ QColor Config::ink(int index) const
     return m_tint.on && !literal(index) ? m_tint.map(c) : c;
 }
 
-void Config::reload() { flush(); load(); }
+void Config::reload() { save(); load(); }
 
 // "?": no matter if it is missing
 static QString included(const QString &from, QString other)
@@ -997,11 +998,13 @@ static QString included(const QString &from, QString other)
 
 void Config::readFile(const QString &path, int depth, const QHash<QString, QVariant> &kinds, QHash<QString, QVariant> &user)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
+    QByteArray all;
+    if (!readText(path, &all)) {
         if (depth) m_errors << tr("could not read %1").arg(path);
         return;
     }
+    QBuffer f(&all);
+    f.open(QIODevice::ReadOnly);
     const QString in = depth ? QFileInfo(path).fileName() + ' ' : QString();
     if (depth && !m_watcher.files().contains(path)) m_watcher.addPath(path);
     int n = 0;
@@ -1183,25 +1186,69 @@ bool Config::set(const QString &key, const QVariant &wanted)
     return true;
 }
 
+// What these files will say in a moment: they are written in the background, see Writer. Only until it is there: then the disk
+// has the word again, because somebody else may write as well.
+struct OnWay { QByteArray text; int count = 0; };
+static QHash<QString, OnWay> g_onWay;
+static std::mutex g_onWayLock;
+
+bool Config::readText(const QString &path, QByteArray *all)
+{
+    {
+        const std::lock_guard<std::mutex> l(g_onWayLock);
+        if (const auto it = g_onWay.constFind(path); it != g_onWay.cend()) { *all = it->text; return true; }
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    *all = f.readAll();
+    return f.error() == QFileDevice::NoError;
+}
+
 // Never write over what we could not read.
 bool Config::readOwn(QByteArray *all)
 {
-    QFile in(m_path);
-    if (!in.exists()) { all->clear(); return true; }
-    if (in.open(QIODevice::ReadOnly)) {
-        *all = in.readAll();
-        if (in.error() == QFileDevice::NoError) return true;
-    }
+    all->clear();
+    if (readText(m_path, all) || !QFile::exists(m_path)) return true;
     m_unsaved = tr("Not saved: %1 cannot be read").arg(m_path);
     return false;
 }
 
-bool Config::writeOwn(const QByteArray &all)
+bool Config::writeOwn(const QByteArray &all, const Lines &what)
 {
-    QSaveFile out(m_path);
-    const bool ok = out.open(QIODevice::WriteOnly) && out.write(all) == all.size() && out.commit();
-    m_unsaved = ok ? QString() : tr("Not saved: %1 cannot be written (%2)").arg(m_path, out.errorString());
-    return ok;
+    static const auto say = [](const QString &path, const QString &why) { return why.isNull() ? QString() : tr("Not saved: %1 cannot be written (%2)").arg(path, why); };
+    static const auto wrong = [](const QSaveFile &f) { return f.errorString().isEmpty() ? QString("") : f.errorString(); };
+    { // whether it may be written at all can be said at once
+        QSaveFile out(m_path);
+        m_unsaved = say(m_path, out.open(QIODevice::WriteOnly) ? QString() : wrong(out));
+        out.cancelWriting();
+        if (!m_unsaved.isEmpty()) return false;
+    }
+    static int count = 0;
+    m_lastSent = ++count;
+    m_sent += what;
+    {
+        const std::lock_guard<std::mutex> l(g_onWayLock);
+        g_onWay[m_path] = {all, count};
+    }
+    Writer::disk().start([me = QPointer<Config>(this), path = m_path, all, mine = count]() -> Writer::Then {
+        QSaveFile out(path);
+        const bool ok = out.open(QIODevice::WriteOnly) && out.write(all) == all.size() && out.commit();
+        {
+            const std::lock_guard<std::mutex> l(g_onWayLock);
+            if (g_onWay.value(path).count == mine) g_onWay.remove(path);
+        }
+        return [me, path, mine, why = ok ? QString() : wrong(out)] {
+            if (!me || me->m_lastSent != mine) return; // there is a newer one, with all of this in it
+            const Lines sent = std::exchange(me->m_sent, {});
+            if (why.isNull()) return;
+            for (auto p = sent.crbegin(); p != sent.crend(); ++p)
+                if (std::none_of(me->m_pending.cbegin(), me->m_pending.cend(), [&](const auto &l) { return l.first == p->first; })) me->m_pending.prepend(*p);
+            me->load(); // what the file says, and that on top of it
+            me->m_unsaved = say(path, why);
+            emit me->changed();
+        };
+    }, "config " + m_path, Writer::Same);
+    return true;
 }
 
 // Which color a line "palette = 3=#ff0000" is about, however it is written; -1 for none
@@ -1215,9 +1262,9 @@ static int paletteIndex(const QString &value)
 // Does this file, or one that it includes, say something about the option? index: only about this color of the palette
 bool Config::setsLater(const QString &file, const QString &key, int index, int depth)
 {
-    QFile f(file);
-    if (depth > 8 || !f.open(QIODevice::ReadOnly)) return false;
-    for (const QString &raw : QString::fromUtf8(f.readAll()).split('\n')) {
+    QByteArray all;
+    if (depth > 8 || !readText(file, &all)) return false;
+    for (const QString &raw : QString::fromUtf8(all).split('\n')) {
         const QString line = raw.trimmed();
         const qsizetype eq = line.indexOf('=');
         if (eq <= 0 || line.startsWith('#')) continue;
@@ -1231,9 +1278,9 @@ bool Config::setsLater(const QString &file, const QString &key, int index, int d
 // What an included file says stays as it is, because others may include it as well. But whoever changes that here has to know.
 void Config::tellIncluded(const QStringList &keys, int index)
 {
-    QFile f(m_path);
-    if (!f.open(QIODevice::ReadOnly)) return;
-    for (const QString &raw : QString::fromUtf8(f.readAll()).split('\n')) {
+    QByteArray all;
+    if (!readText(m_path, &all)) return;
+    for (const QString &raw : QString::fromUtf8(all).split('\n')) {
         if (raw.section('=', 0, 0).trimmed() != "config-file") continue;
         const QString file = included(m_path, unquote(raw.section('=', 1).trimmed()));
         QStringList held;
@@ -1246,6 +1293,12 @@ void Config::tellIncluded(const QStringList &keys, int index)
 }
 
 void Config::flush()
+{
+    save();
+    Writer::disk().waitForDone();
+}
+
+void Config::save()
 {
     if (m_pending.isEmpty()) return;
     QByteArray all;
@@ -1278,20 +1331,18 @@ void Config::flush()
         else lines << line;
     }
     // What was not saved stays with us, for the next try.
-    if (writeOwn((lines.join('\n') + '\n').toUtf8())) m_pending.clear();
+    if (writeOwn((lines.join('\n') + '\n').toUtf8(), m_pending)) m_pending.clear();
     else emit changed();
 }
 
 void Config::applyLook(const QString &name)
 {
-    flush();
+    save();
     // Explicit effect lines would mask the look. Comment them out, so that
     // hand-tuned values can still be found and brought back.
     const QStringList &masked = lookKeys();
-    QFile in(m_path);
-    if (in.open(QIODevice::ReadOnly)) {
-        QStringList lines = QString::fromUtf8(in.readAll()).split('\n');
-        in.close();
+    if (QByteArray all; readOwn(&all)) {
+        QStringList lines = QString::fromUtf8(all).split('\n');
         bool touched = false;
         for (QString &l : lines) {
             const QString key = l.section('=', 0, 0).trimmed();
@@ -1299,15 +1350,10 @@ void Config::applyLook(const QString &name)
             l.prepend("# ");
             touched = true;
         }
-        if (touched) {
-            QSaveFile out(m_path);
-            if (!out.open(QIODevice::WriteOnly)) return;
-            out.write(lines.join('\n').toUtf8());
-            out.commit();
-        }
+        if (touched && !writeOwn(lines.join('\n').toUtf8())) { emit changed(); return; }
     }
     set("look", name);
-    flush();
+    save();
     load();
     tellIncluded(masked + kThemeKeys);
 }
@@ -1551,7 +1597,7 @@ QString Config::importCrt(bool *ok)
     }
     look["scanline-size"] = qMax(2.0, zoom);
     look["glow-line-size"] = 120 * zoom;
-    flush();
+    save();
     if (!writeLook(looksDir() + "/my-crt.look", lookText("My CRT", look))) return tr("Could not write %1").arg(looksDir());
     load();
     applyLook("my-crt");
@@ -1571,7 +1617,7 @@ QString Config::importCrt(bool *ok)
     set("background-opacity", 0.7 + 0.3 * profile["windowOpacity"].toDouble(1));
     if (settings["useCustomCommand"].toBool() && !settings["customCommand"].toString().isEmpty())
         set("command", settings["customCommand"].toString());
-    flush();
+    save();
     load();
     if (ok) *ok = true;
     return tr("Copied your cool-retro-term settings as the look \"My CRT\"");
@@ -1623,7 +1669,7 @@ void Config::unset(const QString &key)
 {
     m_pending.removeIf([&](const auto &p) { return p.first == key; });
     m_pending.append({key, QString()});
-    flush();
+    save();
     load();
     const QString index = key.section('#', 1);
     if (isSet(key)) tellIncluded({key.section('#', 0, 0)}, index.isEmpty() ? -1 : index.toInt());
@@ -1755,7 +1801,7 @@ Qt::KeyboardModifiers Config::remapped(Qt::KeyboardModifiers held) const
 QString Config::addLine(const QString &key, const QString &value)
 {
     if (value.trimmed().isEmpty() || value.contains('\n')) return tr("needs a value");
-    flush();
+    save();
     QByteArray before;
     if (!readOwn(&before)) return m_unsaved;
     const qsizetype wrong = m_errors.size();

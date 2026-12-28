@@ -28,7 +28,7 @@ qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/fonts.cpp src/fonts.h src/bidi.cpp src/bidi.h src/blur.cpp src/blur.h src/glyphs.cpp src/glyphs.h
     src/extras.cpp src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
-    src/tmux.cpp src/tmux.h
+    src/tmux.cpp src/tmux.h src/writer.cpp src/writer.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
 target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
 target_compile_definitions(axetermcore PUBLIC AXETERM_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
@@ -175,7 +175,9 @@ if(AXETERM_TESTS)
         set_tests_properties(client PROPERTIES TIMEOUT 60)
     endif()
     if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux") # reads /proc
-        foreach(how quitting quietChanges zoomedAway jobsAreKnown tmuxGoesOn tmuxEndedMeanwhile agreementsHold fullScreenIsOver wildNumbers commandGoesOn picturesComeBack inTheMiddle signsStay noRoomForThreads crashing crashingAtOnce backAtOnce terminating restarting renewing nextOneFails noGapBetween onHyprland addresses agentsEverywhere listedEverywhere foundEverywhere allInOne gatheredHalfway addressesGo killedInBetween tabsChangeHands sameNumbers several leaving dropDownFirst dropDownLast rightOneAnswers withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths keeperGone keeperIsSlow fewerLines programTwice programAgain staysAsSet folded arranged arrangedAll switchedOff programs scripts atOnce fullDisk elevenWindows writeRetry damaged wrongDoor nowhere reconnecting)
+        add_library(slowdisk SHARED tests/slowdisk.c)
+        target_link_libraries(slowdisk PRIVATE ${CMAKE_DL_LIBS})
+        foreach(how quitting quietChanges zoomedAway jobsAreKnown tmuxGoesOn tmuxEndedMeanwhile agreementsHold fullScreenIsOver wildNumbers commandGoesOn picturesComeBack inTheMiddle signsStay noRoomForThreads crashing crashingAtOnce backAtOnce terminating restarting renewing nextOneFails noGapBetween onHyprland addresses agentsEverywhere listedEverywhere foundEverywhere allInOne gatheredHalfway addressesGo killedInBetween tabsChangeHands sameNumbers several leaving dropDownFirst dropDownLast rightOneAnswers withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths keeperGone keeperIsSlow fewerLines programTwice programAgain staysAsSet folded arranged arrangedAll switchedOff programs scripts atOnce fullDisk slowDisk elevenWindows writeRetry damaged wrongDoor nowhere reconnecting)
             add_test(NAME restore-${how} COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/restore.py ${CMAKE_BINARY_DIR} ${how})
             set_tests_properties(restore-${how} PROPERTIES TIMEOUT 90)
         endforeach()

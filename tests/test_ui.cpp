@@ -5,6 +5,7 @@
 #include "config.h"
 #include "glyphs.h"
 #include "terminalview.h"
+#include "writer.h"
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -231,6 +232,7 @@ private slots:
         const auto file = [&] { for (QDirIterator it(m_dir.path(), {"folders"}, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) return it.next(); return QString(); };
         const auto kept = [&] { QFile f(file()); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList(); };
         QTRY_COMPARE(kept().value(0), QString("/usr/lib"));
+        Writer::disk().waitForDone();
         QFile f(file());
         QVERIFY(f.open(QIODevice::WriteOnly)); // another one, meanwhile
         f.write("/from/another\n/usr/lib\n");
@@ -514,6 +516,7 @@ for line in sys.stdin:
         QVERIFY(QJsonDocument::fromVariant(state).toJson().contains("prod-server"));
 
         // By rule, and only while it holds
+        m_cfg->flush();
         QFile c(m_cfg->path());
         QVERIFY(c.open(QIODevice::ReadOnly));
         const QByteArray old = c.readAll();
@@ -529,6 +532,7 @@ for line in sys.stdin:
         QTRY_COMPARE(plain->config(), prod);
         ghosttyFolder("/tmp");
         QTRY_COMPARE(plain->config(), m_cfg.get());
+        m_cfg->flush();
         QVERIFY(c.open(QIODevice::WriteOnly | QIODevice::Truncate));
         c.write(old);
         c.close();
@@ -1400,11 +1404,12 @@ for line in sys.stdin:
     void triggersAct()
     {
         const QString made = m_dir.filePath("made");
+        m_cfg->flush();
         QFile f(m_cfg->path());
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray before = f.readAll();
         f.close();
-        auto write = [&](const QByteArray &b) { QVERIFY(f.open(QIODevice::WriteOnly)); f.write(b); f.close(); m_cfg->reload(); };
+        auto write = [&](const QByteArray &b) { m_cfg->flush(); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(b); f.close(); m_cfg->reload(); };
         write(before + "\ntrigger = title:\"Building \\1\" ^build (\\w+)\ntrigger = capture ^error:\ntrigger = stop ^error: ignore"
               "\ntrigger = send:yes-\\1 ^Continue with (\\S+)\\?\ntrigger = run:\"printf %s \\\"$1\\\" > " + made.toUtf8() + "\" ^name (.*)$\ntrigger = mark:\"it broke\" ^error\ntrigger = nonsense x\n");
         QCOMPARE(m_cfg->errors().size(), 1);
@@ -1466,7 +1471,7 @@ for line in sys.stdin:
         QVERIFY(!js("dialog.open").toBool());
         QVERIFY(!term()->screenText().contains("s3cret"));
         m_app->forgetPassword("server");
-        QVERIFY(m_app->passwords().isEmpty());
+        QTRY_VERIFY(m_app->passwords().isEmpty());
         qputenv("PATH", path);
     }
     void panelsFitEveryWindow_data()
@@ -2318,6 +2323,7 @@ for line in sys.stdin:
         term()->clearSelection();
         QVERIFY(!term()->showSelection());
 
+        m_cfg->flush();
         QFile f(m_cfg->path());
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray before = f.readAll();
@@ -2330,6 +2336,7 @@ for line in sys.stdin:
         QVERIFY(m_cfg->triggers().isEmpty());
         act("toggle_triggers");
         QCOMPARE(m_cfg->triggers().size(), 1);
+        m_cfg->flush();
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(before);
         f.close();
@@ -2368,6 +2375,7 @@ for line in sys.stdin:
         QCOMPARE(at("file.txt"), QString("~/dir/file.txt:12"));
         QCOMPARE(at("words"), QString("two words"));
         QCOMPARE(at("go "), QString("nothing"));
+        m_cfg->flush();
         QFile f(m_cfg->path());
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray before = f.readAll();
@@ -2380,6 +2388,7 @@ for line in sys.stdin:
         type("Say hello");
         QCOMPARE(offered().value(0), QString("Say hello"));
         js("palette.hide()");
+        m_cfg->flush();
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(before);
         f.close();
@@ -2852,6 +2861,7 @@ for line in sys.stdin:
     }
     void asksBeforeWhatCannotBeUndone()
     {
+        m_cfg->flush();
         QFile f(m_cfg->path());
         QVERIFY(f.open(QIODevice::ReadWrite));
         const QByteArray before = f.readAll();
@@ -2880,6 +2890,7 @@ for line in sys.stdin:
         key(Qt::Key_Y);
         QCOMPARE(js("dialog.open").toBool(), false);
         QVERIFY(term()->hasActiveFocus());
+        m_cfg->flush();
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(before);
         f.close();
@@ -4179,6 +4190,7 @@ for line in sys.stdin:
         act("new_tab"); QTest::qWait(3);
         act("new_tab"); QTest::qWait(3);
         act("goto_tab:1"); QTest::qWait(3); // used: 1, 3, 2
+        m_cfg->flush();
         QFile f(m_cfg->path());
         QVERIFY(f.open(QIODevice::ReadWrite));
         const QByteArray before = f.readAll();
@@ -4202,6 +4214,7 @@ for line in sys.stdin:
         QCOMPARE(js("overview.at").toInt(), 0);
         key(Qt::Key_Escape);
         QCOMPARE(current(), 2);
+        m_cfg->flush();
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.write(before);
         f.close();
@@ -4263,7 +4276,7 @@ for line in sys.stdin:
         qputenv("XDG_STATE_HOME", m_dir.path().toUtf8());
         act("split_right");
         act("save_arrangement:My ../work");
-        QCOMPARE(m_app->arrangements(), QStringList("My ../work"));
+        QTRY_COMPARE(m_app->arrangements(), QStringList("My ../work"));
         const auto before = QGuiApplication::topLevelWindows().size();
         act("restore_arrangement:My ../work");
         QCOMPARE(QGuiApplication::topLevelWindows().size(), before + 1);
@@ -4279,7 +4292,7 @@ for line in sys.stdin:
         for (const QString &n : {QString("a+b"), QString("a=b"), QString("..."), longName + "1", longName + "2", QString("50% \"x\""), QString("/no/such-file"), QString("no/such-file")}) {
             js("page.customTitle = " + QString::fromUtf8(QJsonDocument(QJsonArray{n}).toJson(QJsonDocument::Compact)) + "[0]");
             act("save_arrangement:" + n);
-            QCOMPARE(js("toast.said").toString(), "Saved the window as " + n);
+            QTRY_COMPARE(js("toast.said").toString(), "Saved the window as " + n);
             QVERIFY(m_app->arrangements().contains(n));
         }
         for (const QString &n : {QString("a+b"), longName + "1", QString("/no/such-file"), QString("no/such-file")}) {
@@ -4320,6 +4333,7 @@ for line in sys.stdin:
         m_win->resize(900, 520);
         const double font = term()->property("fontSize").toDouble();
         act("save_arrangement:look");
+        QTRY_VERIFY(m_app->arrangements().contains("look"));
         QQuickWindow *first = m_win;
         act("restore_arrangement:look");
         m_win = m_app->windows().last().value<QQuickWindow *>();
@@ -4519,6 +4533,7 @@ for line in sys.stdin:
     }
     void keySequencesAndPerformable()
     {
+        m_cfg->flush();
         QFile f(m_cfg->path());
         QVERIFY(f.open(QIODevice::ReadOnly));
         const QByteArray old = f.readAll();
@@ -4544,6 +4559,7 @@ for line in sys.stdin:
         key(Qt::Key_C, kCtrl); // nothing selected now: goes to the program
         QCOMPARE(sent.size(), 1);
         QCOMPARE(sent[0][0].toByteArray(), QByteArray("\x03"));
+        m_cfg->flush();
         QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
         f.write(old);
         f.close();

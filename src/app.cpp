@@ -8,6 +8,7 @@
 #include "platform.h"
 #include "session.h"
 #include "terminalview.h"
+#include "writer.h"
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QDrag>
@@ -52,10 +53,9 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     m_notesTimer.setInterval(500);
     connect(&m_notesTimer, &QTimer::timeout, this, &App::writeNotes);
     connect(Config::instance(), &Config::changed, this, [this] { countBells(); });
-    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_notesTimer.isActive()) writeNotes(); if (m_badge) qGuiApp->setBadgeNumber(0); });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { writeAll(); if (m_badge) qGuiApp->setBadgeNumber(0); });
     m_foldersTimer.setSingleShot(true);
     connect(&m_foldersTimer, &QTimer::timeout, this, &App::writeFolders);
-    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_foldersTimer.isActive()) writeFolders(); });
     qmlRegisterType<PixelRatio>("AxeTerm", 1, 0, "PixelRatio");
     qmlRegisterType<TerminalView>("AxeTerm", 1, 0, "TerminalView");
     qmlRegisterSingletonInstance("AxeTerm", 1, 0, "Config", config);
@@ -329,15 +329,25 @@ QQuickItem *App::createPane(QQuickItem *page, const QVariantMap &properties)
     return o;
 }
 
+App::~App() { Writer::disk().waitForDone(); }
+
+void App::writeAll()
+{
+    Writer::disk().waitForDone(); // of the notes one after the other
+    if (m_notesTimer.isActive()) writeNotes();
+    if (m_foldersTimer.isActive()) writeFolders();
+    Writer::disk().waitForDone();
+}
+
 // Other axeTerms write there as well, see addRecent(). What this one has seen since it last wrote comes first.
 QString App::foldersFile() { return QFileInfo(sessionFile()).absolutePath() + "/folders"; }
-QStringList App::folders()
+static QStringList withFolders(QStringList l, const QString &file)
 {
-    QStringList l = m_visited;
-    if (QFile f(foldersFile()); f.open(QIODevice::ReadOnly)) l << QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+    if (QFile f(file); f.open(QIODevice::ReadOnly)) l << QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
     l.removeDuplicates();
     return l.mid(0, 200);
 }
+QStringList App::folders() { return withFolders(m_visited, foldersFile()); }
 
 void App::visited(const QString &dir)
 {
@@ -349,15 +359,13 @@ void App::visited(const QString &dir)
 
 void App::writeFolders()
 {
-    QDir().mkpath(QFileInfo(foldersFile()).absolutePath());
-    QLockFile lock(foldersFile() + ".lock");
-    if (!lock.tryLock(1000)) return;
-    const QStringList all = folders();
-    QSaveFile f(foldersFile());
-    if (!f.open(QIODevice::WriteOnly)) return;
-    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    f.write(all.join('\n').toUtf8() + '\n');
-    if (f.commit()) m_visited.clear();
+    m_foldersTimer.stop();
+    Writer::disk().start([this, mine = m_visited, file = foldersFile()]() -> Writer::Then {
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QLockFile lock(file + ".lock");
+        if (!lock.tryLock(5000) || !Writer::write(file, withFolders(mine, file).join('\n').toUtf8() + '\n')) return {};
+        return [this, mine] { if (m_visited == mine) m_visited.clear(); };
+    }, "folders", Writer::Same);
 }
 
 // A window that comes out of an edge of the screen, over everything else.
@@ -443,8 +451,8 @@ bool App::reopenWindow()
 bool App::putAway()
 {
     if (!m_session->leave()) return false;
-    if (m_notesTimer.isActive()) writeNotes();
-    if (m_foldersTimer.isActive()) writeFolders();
+    writeAll();
+    Writer::disk().hurry = false;
     Config::instance()->flush(); // what was changed a moment ago
     for (Config *c : Config::instance()->findChildren<Config *>()) c->flush();
     return true;
@@ -765,10 +773,14 @@ void App::saveArrangement(const QString &name, const QJSValue &then)
     Api::instance()->askAll("arrangement", {{"config", Config::instance()->path()}}, 2000, [this, name, done](const QList<Api::Answer> &all) {
         QJsonArray windows = windowStates();
         for (const Api::Answer &a : all) for (const QJsonValue &w : a.result.value("windows").toArray()) windows.append(w);
-        QSaveFile f(stateDir() + '/' + fileFor(name) + ".json");
-        if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windows}}).toJson());
-        const bool saved = f.commit();
-        done(saved ? QString() : tr("Could not save the windows: %1").arg(f.errorString()), windows.size());
+        const QString file = stateDir() + '/' + fileFor(name) + ".json";
+        const QByteArray text = QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windows}}).toJson();
+        Writer::disk().start([file, text, done, count = windows.size()]() -> Writer::Then {
+            QSaveFile f(file);
+            if (f.open(QIODevice::WriteOnly)) f.write(text);
+            const QString wrong = f.commit() ? QString() : tr("Could not save the windows: %1").arg(f.errorString());
+            return [done, wrong, count] { done(wrong, count); };
+        });
     });
 }
 

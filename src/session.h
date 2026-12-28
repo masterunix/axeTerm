@@ -11,11 +11,8 @@
 #include <QTimer>
 #include <QVariant>
 #include <sys/types.h>
-#include <condition_variable>
-#include <deque>
 #include <functional>
 #include <mutex>
-#include <thread>
 
 class App;
 class TerminalView;
@@ -29,21 +26,6 @@ class TerminalView;
 // or a restart with the help of "axectl keep", see keep.h.
 class Session : public QObject {
     Q_OBJECT
-    // Does what takes a while, one after the other, in a thread of its own. QThreadPool begins one whenever there is something
-    // to do, and if there is no room for it, its waitForDone() never returns. Here it stays, or else the work is done at once.
-    class Writer {
-    public:
-        ~Writer();
-        void start(std::function<void()> what);
-        void waitForDone();
-    private:
-        void run();
-        std::mutex m_lock;
-        std::condition_variable m_more, m_done;
-        std::deque<std::function<void()>> m_all;
-        bool m_busy = false, m_ends = false;
-        std::thread m_thread;
-    };
 public:
     enum Kind { Plain, Own, Drop }; // the user's windows, one opened for some program, the drop-down
     struct Found {
@@ -100,9 +82,12 @@ private:
     struct Alive { int fd; pid_t pid; };
     void tick();                            // text goes to the disk when a pane falls quiet, and now and then while it does not
     void save();
+    QJsonObject state() const;              // as it is written down
+    bool put(QJsonObject state, quint64 number, bool sure); // from any thread, see session.cpp
+    void store(const QJsonObject &state);   // without waiting for it
     QHash<QQuickWindow *, QJsonObject> places() const;
-    void takeOver(const QString &dir, int lock); // it is empty and gone afterwards
-    void takeOverAll();
+    void takeOver(const QString &dir, bool texts) const; // it is empty and gone afterwards
+    void write(const QString &name, const std::function<QByteArray()> &what, const std::function<void(bool)> &then = {}); // a file of a pane. Empty: it is to go
     QJsonArray took() const;                // see session.cpp
     QHash<QString, QString> taken() const;
     void trimGone();
@@ -123,9 +108,14 @@ private:
     Kind m_kind = Plain;
     QJsonObject m_start;
     bool m_trouble = false; // something could not be written: try again, but not all the time
-    QList<QPair<QString, int>> m_heritage;  // records of others, and their locks, until ours is on the disk
+    QList<QPair<QString, int>> m_heritage;  // records of others, and their locks, until ours is on the disk and theirs are gone
     QList<QJsonObject> m_open, m_gone;      // windows as last seen; the closed ones, the latest last
-    QByteArray m_written;
+    QByteArray m_written;                   // or on its way to the disk
+    quint64 m_number = 0, m_put = 0;        // of the last one that was to be written, and of the last one that was
+    std::mutex m_putting;
+    struct Soon { int number = 0; std::function<QByteArray()> what; };
+    QHash<QString, Soon> m_soon;            // files of panes that are on their way, for whoever asks for them before they are there
+    int m_soonCount = 0;
     QHash<QString, Alive> m_alive;
     QSet<QString> m_held;                   // the keeper has these
     QTimer m_tick;
@@ -135,7 +125,6 @@ private:
     int m_lines = 0;                        // restore-lines, as the saved texts have it
     QElapsedTimer m_lastSave, m_lastPlaces;
     QHash<QQuickWindow *, QJsonObject> m_places;
-    bool m_changed = false, m_fetching = false, m_placesOld = false;
+    bool m_changed = false, m_placesOld = false;
     bool placesDue() const;
-    Writer m_writer;
 };

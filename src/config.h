@@ -65,7 +65,7 @@ class Config : public QObject {
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
 public:
-    void flush(); // writes down what was changed, now
+    void flush(); // writes down what was changed, and waits until it is there
     int sequencesAsOf() const { return m_sequencesAsOf; } // another number when they have changed, or belong to somebody else
     static Config *instance();
     explicit Config(const QString &path, QObject *parent = nullptr);
@@ -171,8 +171,11 @@ private:
     QHash<QString, QStringList> m_lists;
     QStringList m_errors;
     QString m_unsaved;             // why the file could not be written; what was changed is still in m_pending
+    using Lines = QList<QPair<QString, QString>>;
+    void save();                   // the same as flush(), in the background
+    static bool readText(const QString &path, QByteArray *all); // as it is, or will be in a moment
     bool readOwn(QByteArray *all); // false if the file is there and cannot be read
-    bool writeOwn(const QByteArray &all);
+    bool writeOwn(const QByteArray &all, const Lines &what = {}); // in the background. what: to be saved once more if that goes wrong
     static bool setsLater(const QString &file, const QString &key, int index, int depth = 0);
     void tellIncluded(const QStringList &keys, int index = -1);
     Theme m_theme;
@@ -187,5 +190,6 @@ private:
     QList<Rule> m_rules;
     QFileSystemWatcher m_watcher;
     QTimer m_reloadTimer, m_flushTimer;
-    QList<QPair<QString, QString>> m_pending;
+    Lines m_pending, m_sent;       // to be saved, and on the way to the disk
+    int m_lastSent = 0;
 };

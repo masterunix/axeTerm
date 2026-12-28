@@ -6,6 +6,7 @@
 #include "keep.h"
 #include "shellpty.h"
 #include "terminalview.h"
+#include "writer.h"
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -15,7 +16,6 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QUuid>
@@ -28,54 +28,6 @@
 #include <sys/wait.h>
 
 Session *Session::s_self = nullptr;
-
-Session::Writer::~Writer()
-{
-    {
-        const std::lock_guard<std::mutex> l(m_lock);
-        m_ends = true;
-    }
-    m_more.notify_one();
-    if (m_thread.joinable()) m_thread.join();
-}
-
-void Session::Writer::start(std::function<void()> what)
-{
-    if (!m_thread.joinable()) {
-        try { m_thread = std::thread(&Writer::run, this); }
-        catch (const std::system_error &) { what(); return; }
-    }
-    {
-        const std::lock_guard<std::mutex> l(m_lock);
-        m_all.push_back(std::move(what));
-    }
-    m_more.notify_one();
-}
-
-void Session::Writer::waitForDone()
-{
-    std::unique_lock<std::mutex> l(m_lock);
-    m_done.wait(l, [&] { return m_all.empty() && !m_busy; });
-}
-
-void Session::Writer::run()
-{
-    std::unique_lock<std::mutex> l(m_lock);
-    for (;;) {
-        m_more.wait(l, [&] { return m_ends || !m_all.empty(); });
-        if (m_all.empty()) return;
-        {
-            const auto what = std::move(m_all.front());
-            m_all.pop_front();
-            m_busy = true;
-            l.unlock();
-            what();
-        }
-        l.lock();
-        m_busy = false;
-        if (m_all.empty()) m_done.notify_all();
-    }
-}
 
 static constexpr int kGoneTogether = 200;
 
@@ -113,13 +65,9 @@ static QJsonObject readState(const QString &dir)
     return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
 }
 
-static bool writeState(const QString &dir, const QJsonObject &o)
+static bool writeState(const QString &dir, const QJsonObject &o, bool sure = false, const std::function<bool()> &still = {})
 {
-    QSaveFile f(dir + "/state.json");
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
-    return f.commit();
+    return Writer::write(dir + "/state.json", QJsonDocument(o).toJson(QJsonDocument::Compact), sure, still);
 }
 
 // Every pane of a window that shows a terminal
@@ -187,6 +135,7 @@ Session::Session(App *app) : QObject(app), m_app(app)
 Session::~Session()
 {
     end(false);
+    Writer::disk().waitForDone();
     s_self = nullptr;
 }
 
@@ -204,6 +153,7 @@ void Session::begin(Kind kind, const QJsonObject &start)
             if (const int fd = lockFile(root() + '/' + d + "/lock", false); fd >= 0) { QDir(root() + '/' + d).removeRecursively(); close(fd); }
         return;
     }
+    Writer::disk().waitForDone(); // of the last one, if somebody switches this off and on
     m_id = QUuid::createUuid().toString(QUuid::Id128);
     m_dir = root() + '/' + m_id;
     if (!QDir().mkdir(m_dir)) return;
@@ -220,7 +170,7 @@ void Session::begin(Kind kind, const QJsonObject &start)
         m_keepPath = safe ? QString::fromLatin1(mine) + "/keep-" + m_id.left(12) : QString();
     }
     // Whoever starts in the next moment has to see that we are here.
-    writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", QJsonArray()}});
+    put({{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"windows", QJsonArray()}}, ++m_number, false);
 }
 
 // forget: the user does not want to be remembered. Otherwise what was closed last stays for the next start.
@@ -228,15 +178,18 @@ void Session::end(bool forget)
 {
     if (!on()) return;
     m_tick.stop();
-    m_writer.waitForDone();
+    if (!forget) Writer::disk().waitForDone(); // until then the programs are not to end
     if (m_keeper >= 0) {
         KeepMessage m;
         m.op = 'q';
         keepSend(m_keeper, m);
     }
     keeperGone();
-    if (forget || (m_open.isEmpty() && m_gone.isEmpty())) QDir(m_dir).removeRecursively();
-    close(m_lock);
+    Writer::disk().start([dir = m_dir, lock = m_lock, nothing = forget || (m_open.isEmpty() && m_gone.isEmpty())]() -> Writer::Then {
+        if (nothing) QDir(dir).removeRecursively();
+        close(lock);
+        return {};
+    });
     m_lock = -1;
 }
 
@@ -308,21 +261,54 @@ void Session::save()
     for (const QVariant &v : m_app->allWindows())
         if (const QJsonObject o = look(v.value<QQuickWindow *>()); hasPanes(o)) m_open << o;
     if (const QJsonObject d = m_app->waitingDropDown(); !d.isEmpty()) m_open << d;
+    const QJsonObject o = state();
+    const QByteArray all = QJsonDocument(o).toJson(QJsonDocument::Compact);
+    if (all == m_written) return;
+    m_written = all;
+    store(o);
+}
 
+QJsonObject Session::state() const
+{
     QJsonArray windows;
-    QSet<QString> known;
-    for (const auto *l : {&m_open, &m_gone})
-        for (const QJsonObject &w : *l) { windows << w; eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); }); }
+    for (const auto *l : {&m_open, &m_gone}) for (const QJsonObject &w : *l) windows << w;
     QJsonObject o{{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"sockets", QJsonArray::fromStringList(m_app->sockets())}, {"keep", m_keepPath}, {"windows", windows}};
     if (!m_heritage.isEmpty()) o["took"] = took();
-    const QByteArray now_ = QJsonDocument(o).toJson(QJsonDocument::Compact);
-    if (now_ == m_written) return;
+    return o;
+}
+
+// Those for the disk are written elsewhere and take their time. One that must be there at once overtakes them, and nothing older
+// may come after it.
+bool Session::put(QJsonObject o, quint64 number, bool sure)
+{
     o["saved"] = double(now());
-    if (writeState(m_dir, o)) { m_written = now_; m_trouble = false; if (!m_fetching) takeOverAll(); }
-    else m_trouble = m_changed = true; // the next tick tries again
-    // Texts of panes that are gone
-    for (const QString &f : QDir(m_dir).entryList(QDir::Files))
-        if (f != "lock" && f != "state.json" && !known.contains(f.section('.', 0, 0)) && !TerminalView::panes().contains(f.section('.', 0, 0))) QFile::remove(file(f));
+    std::unique_lock<std::mutex> l(m_putting, std::defer_lock);
+    return writeState(m_dir, o, sure, [&] { l.lock(); return number > std::exchange(m_put, qMax(number, m_put)); });
+}
+
+// Once it is on the disk, the records it replaces can go, and the texts of panes that are gone.
+void Session::store(const QJsonObject &o)
+{
+    QSet<QString> known;
+    eachPane(o.value("windows"), [&](const QJsonObject &p) { known << p.value("id").toString(); });
+    for (TerminalView *t : std::as_const(TerminalView::panes())) known << t->paneId();
+    QStringList theirs;
+    for (const auto &h : std::as_const(m_heritage)) theirs << h.first;
+    const bool texts = Config::instance()->value("restore-lines").toInt() > 0;
+    Writer::disk().start([this, o, known, theirs, texts, number = ++m_number]() -> Writer::Then {
+        const bool ok = put(o, number, true);
+        if (ok) {
+            for (const QString &dir : theirs) takeOver(dir, texts);
+            for (const QString &f : QDir(m_dir).entryList(QDir::Files))
+                if (f != "lock" && !f.startsWith("state.json") && !known.contains(f.section('.', 0, 0))) QFile::remove(file(f));
+        }
+        return [this, ok, theirs] {
+            m_trouble = !ok;
+            if (!ok) { m_written.clear(); m_changed = true; stir(); return; } // the next tick tries again
+            const auto gone = [&](const QPair<QString, int> &h) { if (!theirs.contains(h.first)) return false; close(h.second); return true; };
+            if (m_heritage.removeIf(gone)) touch(); // ours need not say any more that it took them
+        };
+    }, "state", Writer::Same);
 }
 
 // The records that are ours now. Once this is on the disk their windows belong to us, or to whoever comes after us, and to nobody
@@ -349,8 +335,8 @@ void Session::saveText(TerminalView *t, bool last)
     if (Config::instance()->value("restore-lines").toInt() <= 0) { dropTexts(); return; }
     bool alternate = false;
     const QByteArray text = t->contents(&alternate);
-    const QString to = file(t->paneId()) + (alternate ? ".alt" : "");
-    if (QList<TerminalView::Pixels> all; !alternate && t->pictures(&all, last)) m_writer.start([all, to = to + ".img"] {
+    const QString id = t->paneId();
+    if (QList<TerminalView::Pixels> all; !alternate && t->pictures(&all, last)) write(id + ".img", [all] {
         QJsonArray images;
         QByteArray data;
         for (const auto &p : all) {
@@ -358,37 +344,44 @@ void Session::saveText(TerminalView *t, bool last)
             images << QJsonObject{{"id", double(p.id)}, {"w", p.width}, {"h", p.height}, {"f", p.depth * 8}, {"size", packed.size()}};
             data += packed;
         }
-        if (images.isEmpty()) { QFile::remove(to); return; }
-        QSaveFile f(to);
-        if (!f.open(QIODevice::WriteOnly)) return;
-        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-        f.write(QJsonDocument(QJsonObject{{"images", images}}).toJson(QJsonDocument::Compact) + '\n' + data);
-        f.commit();
+        return images.isEmpty() ? QByteArray() : QJsonDocument(QJsonObject{{"images", images}}).toJson(QJsonDocument::Compact) + '\n' + data;
     });
-    m_writer.start([this, text, to, id = t->paneId()] {
-        QSaveFile f(to);
-        bool ok = f.open(QIODevice::WriteOnly);
-        if (ok) {
-            f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-            f.write(qCompress(text, 3));
-            ok = f.commit();
-        }
-        if (ok && !to.endsWith(".alt")) QFile::remove(to + ".alt"); // that program is gone
-        // It counts as saved since it was asked for. If that was wrong, it is due again, also when nothing more is printed.
-        QMetaObject::invokeMethod(this, [this, ok, id] {
-            m_trouble = !ok;
-            if (ok) return;
-            if (auto *t = TerminalView::panes().value(id)) t->touchSaved();
-            stir();
-        }, Qt::QueuedConnection);
+    // It counts as saved since it was asked for. If that was wrong, it is due again, also when nothing more is printed.
+    write(alternate ? id + ".alt" : id, [text] { return qCompress(text, 3); }, [this, id](bool ok) {
+        m_trouble = !ok;
+        if (ok) return;
+        if (auto *t = TerminalView::panes().value(id)) t->touchSaved();
+        stir();
     });
+    if (!alternate) write(id + ".alt", [] { return QByteArray(); }); // that program is gone
+}
+
+void Session::write(const QString &name, const std::function<QByteArray()> &what, const std::function<void(bool)> &then)
+{
+    const int number = ++m_soonCount;
+    m_soon[name] = {number, what};
+    QStringList files{file(name)};
+    for (const auto &h : std::as_const(m_heritage)) files << h.first + '/' + name;
+    Writer::disk().start([this, name, what, then, number, files]() -> Writer::Then {
+        const QByteArray all = what();
+        bool ok = true;
+        if (all.isEmpty()) for (const QString &f : files) QFile::remove(f);
+        else ok = Writer::write(files.first(), all);
+        return [this, name, then, number, ok] {
+            if (m_soon.value(name).number == number) m_soon.remove(name);
+            if (then) then(ok);
+        };
+    }, files.first());
 }
 
 // All of it, that of closed windows as well
 void Session::dropTexts()
 {
-    m_writer.waitForDone();
-    for (const QString &f : QDir(m_dir).entryList(QDir::Files)) if (f != "lock" && f != "state.json") QFile::remove(file(f));
+    m_soon.clear();
+    Writer::disk().start([dir = m_dir]() -> Writer::Then {
+        for (const QString &f : QDir(dir).entryList(QDir::Files)) if (f != "lock" && !f.startsWith("state.json")) QFile::remove(dir + '/' + f);
+        return {};
+    }, "texts");
 }
 
 void Session::flush(bool texts)
@@ -397,7 +390,7 @@ void Session::flush(bool texts)
     m_lastPlaces.invalidate();
     if (texts) for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->unsaved()) saveText(t);
     save();
-    m_writer.waitForDone();
+    Writer::disk().waitForDone();
 }
 
 // The last ten that were closed, and all that said goodbye together, however many: those come back by themselves.
@@ -440,9 +433,9 @@ bool Session::leave()
         if (!allKept()) return false; // they would not survive
     }
     for (TerminalView *t : std::as_const(TerminalView::panes())) if (t->tmuxPane().isEmpty()) t->touchSaved();
-    m_handsOver = true;
+    m_handsOver = Writer::disk().hurry = true;
     flush(true);
-    m_handsOver = false;
+    m_handsOver = false; // the writer goes on hurrying until everything else is put away, too
     return true;
 }
 
@@ -462,7 +455,7 @@ void Session::heedSignals() { for (const int s : {SIGTERM, SIGINT, SIGHUP}) if (
 void Session::release()
 {
     m_tick.stop();
-    m_writer.waitForDone();
+    Writer::disk().waitForDone();
     m_released = true;
     KeepMessage m;
     m.op = 'r';
@@ -683,14 +676,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
         if (ours(r)) m_heritage << QPair(r.dir, r.lock);
         else close(r.lock);
     }
-    bool safe = true;
-    const auto write = [&] {
-        if (m_open.isEmpty() && m_gone.isEmpty() && m_heritage.isEmpty()) return;
-        QJsonArray windows;
-        for (const auto *l : {&m_open, &m_gone}) for (const QJsonObject &w : *l) windows << w;
-        safe = writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", windows}, {"took", took()}});
-    };
-    write();
+    if (!m_heritage.isEmpty()) put(state(), ++m_number, false);
     for (const Record &r : std::as_const(records)) if (ours(r)) fetch(r.state.value("keep").toString());
     found.sockets = addresses(sockets);
     // Programs in panes that were too new to be written down get a tab each.
@@ -707,12 +693,11 @@ Session::Found Session::claim(Kind kind, const QString &only)
         if (found.windows.isEmpty()) found.windows << w.toVariantMap(); else found.windows.last() = w.toVariantMap();
         m_open.removeIf([&](const QJsonObject &o) { return o.value("id") == w.value("id"); });
         m_open << w;
-        write();
     }
     // The one used last is opened last, and so in front.
     std::stable_sort(found.windows.begin(), found.windows.end(), [](const QVariant &a, const QVariant &b) { return a.toMap()["used"].toDouble() < b.toMap()["used"].toDouble(); });
 
-    if (safe) takeOverAll();
+    if (!m_heritage.isEmpty()) store(state());
     if (all >= 0) close(all);
     return found;
 }
@@ -746,11 +731,9 @@ QVariant Session::reopen(QStringList *sockets)
             }
             std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
             m_heritage << QPair(dir, lock);
-            m_fetching = true; // in the same order as above
-            save();
-            m_fetching = false;
+            put(state(), ++m_number, false); // in the same order as above
             fetch(s.value("keep").toString());
-            if (!m_trouble) takeOverAll();
+            store(state());
             *sockets = addresses(s.value("sockets").toArray());
         }
     }
@@ -762,20 +745,12 @@ QVariant Session::reopen(QStringList *sockets)
     return w.toVariantMap();
 }
 
-void Session::takeOver(const QString &dir, int lock)
+// In the writer's thread
+void Session::takeOver(const QString &dir, bool texts) const
 {
-    const bool texts = Config::instance()->value("restore-lines").toInt() > 0;
     for (const QString &f : QDir(dir).entryList(QDir::Files)) // what we wrote since is newer
-        if (texts && f != "lock" && f != "state.json" && !QFile::exists(file(f))) QFile::rename(dir + '/' + f, file(f));
+        if (texts && f != "lock" && !f.startsWith("state.json") && !QFile::exists(file(f))) QFile::rename(dir + '/' + f, file(f));
     QDir(dir).removeRecursively();
-    close(lock);
-}
-
-void Session::takeOverAll()
-{
-    if (m_heritage.isEmpty()) return;
-    m_writer.waitForDone();
-    for (const auto &[dir, lock] : std::exchange(m_heritage, {})) takeOver(dir, lock);
 }
 
 // The terminals of an axeTerm that is no more
@@ -833,20 +808,22 @@ Session::Past Session::past(const QString &pane)
 {
     Past p;
     if (!on() || Config::instance()->value("restore-lines").toInt() <= 0) return p;
-    m_writer.waitForDone();
+    QStringList dirs{m_dir};
+    for (const auto &h : std::as_const(m_heritage)) dirs << h.first;
+    dirs << m_dir; // again: just now it may be on the way from there to here
     auto read = [&](const QString &name, bool packed = true) {
-        QStringList places{file(name)};
-        for (const auto &h : std::as_const(m_heritage)) places << h.first + '/' + name;
-        for (const QString &p : std::as_const(places)) {
-            QFile f(p);
-            if (f.open(QIODevice::ReadOnly)) return packed ? qUncompress(f.readAll()) : f.readAll();
+        const auto open = [packed](const QByteArray &all) { return packed && !all.isEmpty() ? qUncompress(all) : all; };
+        if (const auto it = m_soon.constFind(name); it != m_soon.cend()) return open(it->what()); // of a window closed a moment ago
+        for (const QString &d : std::as_const(dirs)) {
+            QFile f(d + '/' + name);
+            if (f.open(QIODevice::ReadOnly)) return open(f.readAll());
         }
         return QByteArray();
     };
     p.text = TerminalView::lastLines(read(pane), Config::instance()->value("restore-lines").toInt()); // which may have been more then
     p.alternate = read(pane + ".alt");
     p.pictures = read(pane + ".img", false);
-    if (!m_alive.contains(pane)) QFile::remove(file(pane + ".alt")); // it may not print anything before the next one has to know
+    if (!m_alive.contains(pane)) write(pane + ".alt", [] { return QByteArray(); }); // it may not print anything before the next one has to know
     return p;
 }
 

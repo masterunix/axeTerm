@@ -7,6 +7,7 @@
 #include "glyphs.h"
 #include "platform.h"
 #include "terminalview.h"
+#include "writer.h"
 #include <QAccessible>
 #include <QBuffer>
 #include <QClipboard>
@@ -67,6 +68,7 @@ class TestTerminal : public QObject {
     void setOption(const char *key, const QVariant &v) { m_cfg->set(key, v); m_touched << key; }
     QString file(const QString &name, const QByteArray &data)
     {
+        Writer::disk().waitForDone(); // or what an earlier test has changed comes after this
         QFile f(m_dir.filePath(name));
         if (!f.open(QIODevice::WriteOnly)) qFatal("cannot write test file");
         f.write(data);
@@ -567,7 +569,7 @@ private slots:
     {
         auto *t = open("bash --norc --noprofile -i");
         QTRY_VERIFY(t->screenText().contains("$"));
-        QCOMPARE(t->busyProcess(), QString());
+        QTRY_COMPARE(t->busyProcess(), QString()); // a Mac's bash is still at it when the prompt is there
         t->sendBytes("true | sleep 60\r"); // the first of the two is gone at once
         QTRY_COMPARE(t->busyProcess(), QString("sleep"));
         QTRY_COMPARE(t->process(), QString("sleep"));
@@ -2221,6 +2223,7 @@ private slots:
         {
             Config c(m_dir.filePath("fresh"));
             QCOMPARE(c.addLine("trigger", "notify Success"), QString());
+            c.flush();
             QVERIFY(read(m_dir.filePath("fresh")).endsWith("\ntrigger = notify Success\n"));
         }
         // A file included later has the last word, so ours goes behind it
@@ -2242,6 +2245,40 @@ private slots:
         c.set("font-size", 25.0); // and now it stays where it is
         c.flush();
         QVERIFY(read(r).endsWith("font-size = 25\npalette = 1=#abcdef\n"));
+    }
+    // Settings are written in the background. Whether there is room for them turns out in the end.
+    void noRoomForSettings()
+    {
+        auto read = [](const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        const QString p = file("full", "look = plain\nfont-size = 11\n");
+        Config c(p);
+        rlimit usual{};
+        QCOMPARE(getrlimit(RLIMIT_FSIZE, &usual), 0);
+        rlimit none = usual;
+        none.rlim_cur = 5;
+        const auto before = signal(SIGXFSZ, SIG_IGN);
+        c.set("font-size", 20.0);
+        setrlimit(RLIMIT_FSIZE, &none);
+        c.reload(); // on its way to the disk
+        QVERIFY(c.errors().isEmpty());
+        QCOMPARE(c.value("font-size").toDouble(), 20.0);
+        c.flush();
+        setrlimit(RLIMIT_FSIZE, &usual);
+        signal(SIGXFSZ, before);
+        QVERIFY2(c.errors().value(0).startsWith("Not saved"), qPrintable(c.errors().join('|')));
+        QCOMPARE(read(p), QByteArray("look = plain\nfont-size = 11\n"));
+        c.reload();
+        QCOMPARE(c.value("font-size").toDouble(), 20.0); // it holds until we end
+        c.set("line-height", 1.5); // and goes along with the next one
+        c.flush();
+        QCOMPARE(read(p), QByteArray("look = plain\nfont-size = 20\nline-height = 1.5\n"));
+        QVERIFY(c.errors().isEmpty());
+        // One after the other, faster than they can be written
+        for (int i = 1; i <= 40; ++i) { c.set("font-size", 10.0 + i); c.setListed("env", "N=" + QString::number(i), true); QCOMPARE(c.value("font-size").toDouble(), 10.0 + i); QCOMPARE(c.entries("env").size(), i); }
+        c.flush();
+        Config again(p);
+        QCOMPARE(again.value("font-size").toDouble(), 50.0);
+        QCOMPARE(again.entries("env").size(), 40);
     }
     void shortcutsWithAConditionAreShortcuts()
     {
@@ -2291,12 +2328,13 @@ private slots:
             QCOMPARE(c.value("bloom").toDouble(), 0.9);
             c.set("font-size", 15.5);
             c.set("look", "ghost");
-            c.reload();
+            c.flush();
             QFile f(p);
             QVERIFY(f.open(QIODevice::ReadOnly));
             after = f.readAll();
             QCOMPARE(after, QByteArray("# my notes\nlook = ghost\n\nbloom = 0.9   \n# keep = me\nkeybind = ctrl+shift+s=split_right\nfont-size = 15.5\n"));
             c.applyLook("plasma"); // hand-tuned values are kept as comments
+            c.flush();
             QFile g(p);
             QVERIFY(g.open(QIODevice::ReadOnly));
             QVERIFY(g.readAll().contains("# bloom = 0.9"));
@@ -2324,7 +2362,7 @@ private slots:
         const int cs = int(Qt::ControlModifier | Qt::ShiftModifier), ca = int(Qt::ControlModifier | Qt::AltModifier);
         const QByteArray before = "# mine\nlook = boring\nkeybind = ctrl+alt+g=text:git log\\r\n";
         const QString p = file("cfgkeys", before);
-        auto text = [&] { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        auto text = [&] { Writer::disk().waitForDone(); QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
         {
             Config c(p);
             QVERIFY(!c.shortcutChanged("new_tab"));
@@ -2526,6 +2564,7 @@ private slots:
                 c.reload();
                 QCOMPARE(c.color("1"), QColor("#0000ff"));
                 QCOMPARE(c.color("10"), QColor("#101010"));
+                c.flush();
             }
             QFile f(p);
             QVERIFY(f.open(QIODevice::ReadOnly) && !f.readAll().contains("ff0000"));
@@ -2578,6 +2617,7 @@ private slots:
             c.reload();
             QCOMPARE(c.color("1"), QColor("#aa0000"));
             QCOMPARE(c.color("12"), QColor("#121212"));
+            c.flush();
         }
         QFile f(p);
         QVERIFY(f.open(QIODevice::ReadOnly));

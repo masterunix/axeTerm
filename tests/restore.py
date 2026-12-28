@@ -2243,6 +2243,53 @@ def fullDisk(w):
     assert len(records) == 1, records  # the old ones are gone in the end
 
 
+def slowDisk(w):
+    """A disk with a lot to do takes seconds for everything. Nobody has to wait for it, and nothing is lost."""
+    a = w.start()  # with the first start Qt compiles the interface, and writes that down
+    a.first()
+    a.act("quit")
+    a.ends()
+    log = w.dir + "/waited"
+    w.env.update(LD_PRELOAD=BUILD + "/libslowdisk.so", SLOW_DISK_MS="1200", SLOW_DISK_LOG=log)
+    b = w.start()
+    one = b.first()
+    b.send(f"cd {w.work}; echo text-$((40+2))\r", one)
+    b.shows("text-42", one)
+    b.act("copy_last_output")
+    b.act("new_tab")
+    b.act("split_right")
+    ids = {p["pane"] for p in b.panes()}
+    assert len(ids) == 3, ids
+    for size in range(12, 18):
+        b.answer("option", name="font-size", value=size)
+    w.wait(lambda: "font-size = 17" in cat(w.home + "/config"), "the setting on the disk", 20)
+    b.act("close_tab")
+    b.act("reopen_tab")
+    b.act("new_window")
+    b.act("close_window")
+    b.act("reopen_window")
+    ids = {p["pane"] for p in b.panes()}
+    time.sleep(12)  # everything has got there
+    b.act("new_tab")
+    time.sleep(0.6)  # and this is on its way
+    b.ends(signal.SIGKILL)
+    c = w.start()
+    w.wait(lambda: {p["pane"] for p in c.panes()} >= ids, "all of it")
+    c.shows("text-42", one)
+    time.sleep(6)
+    began = time.time()
+    c.act("restart_axeterm")
+    c.ends()
+    assert time.time() - began < 6, "the disk held up the restart"
+    d = w.wait(lambda: [t for t in (Term(w, None, s) for s in w.sockets()) if {p["pane"] for p in t.panes()} >= ids], "the next one", 20)[0]
+    d.shows("text-42", one)
+    d.act("quit")
+    time.sleep(1)
+    waited = cat(log).splitlines()
+    assert len(waited) > 8 and any("commands" in l or "folders" in l for l in waited), waited
+    assert not [l for l in waited if l.startswith("main")], [l for l in waited if l.startswith("main")]
+
+
 def elevenWindows(w):
     """All windows of one goodbye come back, however many. Of those closed long before, the last ten can be reopened."""
     a = w.start()
@@ -2387,7 +2434,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

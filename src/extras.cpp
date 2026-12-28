@@ -3,6 +3,7 @@
 #include "config.h"
 #include "session.h"
 #include "terminalview.h"
+#include "writer.h"
 #include <QClipboard>
 #include <QDir>
 #include <QGuiApplication>
@@ -276,11 +277,15 @@ static QStringList lookup(const QString &name)
 #endif
 }
 
+static QStringList readNames(const QString &file)
+{
+    QFile f(file);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts) : QStringList();
+}
+
 QStringList App::passwords() const
 {
-    QFile f(namesFile());
-    if (!f.open(QIODevice::ReadOnly)) return {};
-    QStringList l = QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+    QStringList l = readNames(namesFile());
     l.sort(Qt::CaseInsensitive);
     return l;
 }
@@ -337,12 +342,19 @@ QStringList App::shellHistory() const
     return l.mid(0, 5000);
 }
 
-QStringList App::history(const QString &kind) const
+static QString historyFile(const QString &kind) { return QFileInfo(App::sessionFile()).absolutePath() + '/' + kind + ".json"; }
+static QStringList readHistory(const QString &file)
 {
-    QFile f(QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json");
+    QFile f(file);
     QStringList l;
     if (f.open(QIODevice::ReadOnly)) for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).array()) l << v.toString();
     return l;
+}
+
+QStringList App::history(const QString &kind) const
+{
+    Writer::disk().waitFor("history " + kind);
+    return readHistory(historyFile(kind));
 }
 
 QStringList App::recent(const QString &kind)
@@ -354,7 +366,10 @@ QStringList App::recent(const QString &kind)
 void App::clearRecent()
 {
     for (const char *kind : {"clips", "commands"}) {
-        QFile::remove(QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json");
+        Fresh &f = m_fresh[kind];
+        f.written += f.entries.size();
+        f.entries.clear();
+        Writer::disk().start([file = historyFile(kind)]() -> Writer::Then { QFile::remove(file); return {}; }, QString("history ") + kind);
         m_recent[kind] = QStringList();
         emit recentChanged(kind);
     }
@@ -363,21 +378,24 @@ void App::clearRecent()
 void App::addRecent(const QString &kind, const QString &entry)
 {
     const qsizetype most = kind == "clips" ? 30 : 500;
-    auto add = [&](QStringList l) { l.removeAll(entry); l.prepend(entry); return l.mid(0, most); };
-    m_recent[kind] = add(recent(kind));
+    const auto add = [most](QStringList l, const QString &one) { l.removeAll(one); l.prepend(one); return l.mid(0, most); };
+    m_recent[kind] = add(recent(kind), entry);
     emit recentChanged(kind);
     if (!Config::instance()->value("save-history").toBool()) return;
-    // Other axeTerms write there as well: take what is there now, one after the other.
-    const QString file = QFileInfo(sessionFile()).absolutePath() + '/' + kind + ".json";
-    QDir().mkpath(QFileInfo(file).absolutePath());
-    QLockFile lock(file + ".lock");
-    if (!lock.tryLock(1000)) return;
-    const QStringList all = add(history(kind));
-    QSaveFile f(file);
-    if (!f.open(QIODevice::WriteOnly)) return;
-    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    f.write(QJsonDocument(QJsonArray::fromStringList(all)).toJson(QJsonDocument::Compact));
-    f.commit();
+    Fresh &fresh = m_fresh[kind];
+    fresh.entries << entry;
+    if (fresh.entries.size() > most) { fresh.entries.removeFirst(); ++fresh.written; }
+    // What could not be written goes with the next one.
+    Writer::disk().start([this, kind, add, file = historyFile(kind), mine = fresh.entries, upTo = fresh.written + fresh.entries.size()]() -> Writer::Then {
+        // Other axeTerms write there as well: take what is there now, one after the other.
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QLockFile lock(file + ".lock");
+        if (!lock.tryLock(5000)) return {};
+        QStringList all = readHistory(file);
+        for (const QString &one : mine) all = add(all, one);
+        if (!Writer::write(file, QJsonDocument(QJsonArray::fromStringList(all)).toJson(QJsonDocument::Compact))) return {};
+        return [this, kind, upTo] { for (Fresh &f = m_fresh[kind]; f.written < upTo; ++f.written) f.entries.removeFirst(); };
+    }, "history " + kind, Writer::Same);
 }
 
 QStringList App::pictures(const QString &path) const
@@ -416,50 +434,55 @@ static QString readNotes()
 
 QString App::notes()
 {
-    if (!m_notesTimer.isActive()) m_notes = m_notesOnDisk = readNotes();
+    if (!m_notesTimer.isActive() && !m_notesOnWay) m_notes = m_notesOnDisk = readNotes();
     return m_notes;
 }
 
 void App::setNotes(const QString &text)
 {
     if (text == m_notes) return;
-    if (!m_notesTimer.isActive()) m_notesOnDisk = readNotes() == m_notes ? m_notes : m_notesOnDisk;
+    if (!m_notesTimer.isActive() && !m_notesOnWay) m_notesOnDisk = readNotes() == m_notes ? m_notes : m_notesOnDisk;
     m_notes = text;
-    m_notesTimer.start(); // first: while it runs, notes() does not look at the file
+    m_notesTimer.start(500); // first: while it runs, notes() does not look at the file
     emit notesChanged();
 }
 
 void App::writeNotes()
 {
     m_notesTimer.stop();
-    // Another axeTerm may have written in the meantime. Its lines are kept.
-    const QString there = readNotes();
-    QStringList theirs;
-    if (there != m_notesOnDisk) {
-        const QStringList mine = m_notes.split('\n'), before = m_notesOnDisk.split('\n');
-        for (const QString &l : there.split('\n')) if (!l.trimmed().isEmpty() && !mine.contains(l) && !before.contains(l)) theirs << l;
-    }
-    if (!theirs.isEmpty()) m_notes += (m_notes.isEmpty() || m_notes.endsWith('\n') ? "" : "\n") + theirs.join('\n');
-    QDir().mkpath(QFileInfo(notesFile()).absolutePath());
-    QSaveFile f(notesFile());
-    bool ok = f.open(QIODevice::WriteOnly);
-    if (ok) {
-        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-        f.write(m_notes.toUtf8());
-        ok = f.commit();
-    }
-    if (ok) m_notesOnDisk = m_notes;
-    if (ok && !theirs.isEmpty()) emit notesChanged(); // whoever hears this reads the file
+    if (m_notesOnWay) { m_notesTimer.start(500); return; } // the next one has to know what this one has left there
+    m_notesOnWay = true;
+    Writer::disk().start([this, mine = m_notes, before = m_notesOnDisk, file = notesFile()]() -> Writer::Then {
+        // Another axeTerm may have written in the meantime. Its lines are kept.
+        const QString there = readNotes();
+        QStringList theirs;
+        if (there != before) {
+            const QStringList l = mine.split('\n'), old = before.split('\n');
+            for (const QString &t : there.split('\n')) if (!t.trimmed().isEmpty() && !l.contains(t) && !old.contains(t)) theirs << t;
+        }
+        const auto with = [theirs](const QString &text) { return theirs.isEmpty() ? text : text + (text.isEmpty() || text.endsWith('\n') ? "" : "\n") + theirs.join('\n'); };
+        const QString all = with(mine);
+        const bool ok = Writer::write(file, all.toUtf8());
+        return [this, ok, all, with, more = !theirs.isEmpty()] {
+            m_notesOnWay = false;
+            if (!ok) { if (!m_notesTimer.isActive()) m_notesTimer.start(5000); return; } // once more
+            m_notesOnDisk = all;
+            if (!more) return;
+            m_notes = with(m_notes); // somebody may have gone on writing
+            emit notesChanged(); // whoever hears this reads the file
+        };
+    });
 }
 
-static bool writeNames(const QStringList &l)
+static void changeNames(const QString &name, bool there)
 {
-    QDir().mkpath(QFileInfo(namesFile()).absolutePath());
-    QSaveFile f(namesFile());
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    f.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    f.write(l.join('\n').toUtf8() + '\n');
-    return f.commit();
+    Writer::disk().start([name, there, file = namesFile()]() -> Writer::Then {
+        QStringList l = readNames(file);
+        l.removeAll(name);
+        if (there) l << name;
+        Writer::write(file, l.join('\n').toUtf8() + '\n');
+        return {};
+    });
 }
 
 void App::storePassword(const QString &wanted, const QString &secret, QObject *asker)
@@ -469,7 +492,7 @@ void App::storePassword(const QString &wanted, const QString &secret, QObject *a
     QPointer<QObject> who(asker);
     auto done = [this, p, name, who](bool ok) {
         p->deleteLater();
-        if (ok) { QStringList l = passwords(); if (!l.contains(name)) writeNames(l << name); }
+        if (ok) changeNames(name, true);
         if (who) QMetaObject::invokeMethod(who, "say", Q_ARG(QVariant, ok ? tr("Saved the password %1").arg(name) : tr("The system's keychain did not take the password")));
     };
     connect(p, &QProcess::finished, this, [done](int code) { done(code == 0); });
@@ -488,9 +511,7 @@ void App::storePassword(const QString &wanted, const QString &secret, QObject *a
 
 void App::forgetPassword(const QString &name)
 {
-    QStringList l = passwords();
-    l.removeAll(name);
-    writeNames(l);
+    changeNames(name, false);
 #ifdef Q_OS_MACOS
     QProcess::startDetached("security", {"delete-generic-password", "-s", "axeTerm", "-a", name});
 #else
