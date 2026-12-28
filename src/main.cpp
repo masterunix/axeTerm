@@ -12,6 +12,8 @@
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocalSocket>
 #include <QQmlEngine>
 #include <QQuickStyle>
@@ -56,6 +58,42 @@ static void bringOldSettings()
     copy(state + "/itcrt", state + "/axeterm");
 }
 
+// Every axeTerm that is open, by process. One may have several addresses, see App::alsoListen.
+static std::map<qint64, std::unique_ptr<QLocalSocket>> running()
+{
+    std::map<qint64, std::unique_ptr<QLocalSocket>> found;
+    qint64 unknown = 0;
+    const QFileInfo main(App::socketName());
+    for (const QString &name : main.dir().entryList({main.fileName() + '*'}, QDir::System | QDir::Files)) {
+        auto s = std::make_unique<QLocalSocket>();
+        s->connectToServer(main.dir().filePath(name));
+        if (!s->waitForConnected(300)) continue;
+        const qint64 pid = Platform::peer(*s);
+        found.try_emplace(pid > 0 ? pid : --unknown, std::move(s));
+    }
+    return found;
+}
+
+// Which of them is meant by a key of the desktop: the one with the drop-down window, or the one used last. That need not be
+// the one with the common address. Nothing if none is open.
+static std::unique_ptr<QLocalSocket> meant(bool dropDown)
+{
+    auto all = running();
+    std::unique_ptr<QLocalSocket> best;
+    double most = -1;
+    for (auto &[pid, s] : all) {
+        double points = s->fullServerName() == App::socketName() ? 0.5 : 0;
+        if (all.size() > 1) {
+            s->write("{\"id\":1,\"method\":\"standing\"}\n");
+            while (!s->canReadLine() && s->waitForReadyRead(400)) {}
+            const QJsonObject is = QJsonDocument::fromJson(s->readLine()).object().value("result").toObject(); // empty from an older one
+            points += dropDown ? (is.value("drop").toBool() ? 1 : 0) : is.value("active").toBool() ? 1e15 : is.value("used").toDouble();
+        }
+        if (points > most) { most = points; best = std::move(s); }
+    }
+    return best;
+}
+
 int main(int argc, char *argv[])
 {
     App::heed();
@@ -81,12 +119,12 @@ int main(int argc, char *argv[])
     const QCommandLineOption dir({"d", "working-directory"}, "Start in <dir>.", "dir");
     const QCommandLineOption config("config", "Use <file> instead of ~/.config/axeterm/config.", "file");
     const QCommandLineOption cls("class", "Window class / Wayland app id.", "id", "axeterm");
-    const QCommandLineOption act("action", "Run <action> in the axeTerm that is already open.", "action");
+    const QCommandLineOption act("action", "Run <action> in the window of axeTerm that was used last.", "action");
     const QCommandLineOption toggle("toggle", "Show or hide the running axeTerm; start it if there is none.");
     const QCommandLineOption exec("e", "Run a command instead of the shell: everything after -e.");
     const QCommandLineOption importCrt("import-crt", "Copy the settings of cool-retro-term, then exit.");
     const QCommandLineOption arrangement("arrangement", "Open the windows saved as <name>, or in a file.", "name");
-    const QCommandLineOption keep("save-arrangement", "Save the windows of the axeTerm that is open as <name>.", "name");
+    const QCommandLineOption keep("save-arrangement", "Save all windows that are open as <name>.", "name");
     const QCommandLineOption title("title", "Title of the window.", "text");
     const QCommandLineOption hold("hold", "Stay open when the command has ended.");
     const QCommandLineOption drop("drop-down", "Show or hide a window at the edge of the screen; start axeTerm if it is not open.");
@@ -98,18 +136,7 @@ int main(int argc, char *argv[])
     cli.process(app);
 
     if (cli.isSet(renew)) {
-        // One of them may have several addresses, see App::alsoListen. All are found before the first is asked, or the one
-        // that takes its place could answer at the next of them and be asked as well.
-        std::map<qint64, std::unique_ptr<QLocalSocket>> found;
-        qint64 unknown = 0;
-        const QFileInfo main(App::socketName());
-        for (const QString &name : main.dir().entryList({main.fileName() + '*'}, QDir::System | QDir::Files)) {
-            auto s = std::make_unique<QLocalSocket>();
-            s->connectToServer(main.dir().filePath(name));
-            if (!s->waitForConnected(300)) continue;
-            const qint64 pid = Platform::peer(*s);
-            found.try_emplace(pid > 0 ? pid : --unknown, std::move(s));
-        }
+        const auto found = running(); // all of them before the first is asked, or the one that takes its place could be asked as well
         for (const auto &[pid, s] : found) {
             s->write("action restart_axeterm\n");
             s->waitForBytesWritten(500);
@@ -120,12 +147,10 @@ int main(int argc, char *argv[])
     }
 
     if (cli.isSet(act) || cli.isSet(toggle) || cli.isSet(drop) || cli.isSet(keep)) {
-        QLocalSocket s;
-        s.connectToServer(App::socketName());
-        if (s.waitForConnected(500)) {
-            s.write((cli.isSet(keep) ? "arrangement " + cli.value(keep) : cli.isSet(drop) ? QString("drop-down") : cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
-            s.waitForBytesWritten(500);
-            s.disconnectFromServer();
+        if (const auto s = meant(cli.isSet(drop))) {
+            s->write((cli.isSet(keep) ? "arrangement " + cli.value(keep) : cli.isSet(drop) ? QString("drop-down") : cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
+            s->waitForBytesWritten(500);
+            s->disconnectFromServer();
             return 0;
         }
         if (!cli.isSet(toggle) && !cli.isSet(drop)) {

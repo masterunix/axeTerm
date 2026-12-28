@@ -347,13 +347,14 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 
 **Many windows, or one:** `merge_windows` ("Bring all windows together") turns the tabs of all other windows into tabs of the one you are in, also when each window
 is an axeTerm of its own, as on Omarchy. What runs in them goes on, and what you look at stays in front. The drop-down window stays what it is, and so do windows that
-were opened for a program or with a `--class`, `--title` or `--hold`. `tab_to_new_window` is the way back.
+were opened for a program or with a `--class`, `--title` or `--hold`. `tab_to_new_window` is the way back. `search_all` finds text in every tab of every window, and Enter takes you there.
 
 **Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own, Ctrl+click or Shift+click to choose
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
-`axeterm --save-arrangement work` saves the open windows (size, tabs, groups, splits, folders, text sizes, and which pane is in front or zoomed; not the text), `axeterm --arrangement work` starts with them.
+`axeterm --save-arrangement work` ("Save windows as…") saves all open windows: size, tabs, groups, splits, folders, text sizes, and which pane is in front or zoomed; not the
+text. On Hyprland their workspaces and places come along. `axeterm --arrangement work` starts with them, "Open saved windows…" adds them to those that are open.
 
 ## Windows come back
 
@@ -405,7 +406,7 @@ axeTerm was built with layer-shell-qt, and an ordinary window without a frame el
 
 ## From scripts
 
-`axeterm --action new_tab` runs any action in the axeTerm that is already open. `axeterm --toggle` shows or hides it, or starts it:
+`axeterm --action new_tab` runs any action in the window that was used last. `axeterm --toggle` shows or hides it, or starts it:
  `axeterm -e htop` runs a program; add `--hold` to keep the window when it
 has ended, or `--title` to name it.
 

@@ -1,6 +1,7 @@
 // axeTerm - windows, shortcuts, remote control. GPL-3.0-or-later.
 #pragma once
 #include <QElapsedTimer>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QKeyCombination>
@@ -91,7 +92,7 @@ public:
     Q_INVOKABLE QString compileShader(const QString &file);
     Q_INVOKABLE QString shaderError() const { return m_shaderError; }
     // Window arrangements, by name
-    Q_INVOKABLE QString saveArrangement(const QString &name); // what went wrong, if anything
+    Q_INVOKABLE void saveArrangement(const QString &name, const QJSValue &then = {}); // those of other axeTerms as well. then(what went wrong, how many)
     Q_INVOKABLE bool restoreArrangement(const QString &name);
     Q_INVOKABLE QStringList arrangements() const;
     // A pane that belongs to no tab, so that it can move to another one, or another window.
@@ -146,7 +147,7 @@ signals:
 
 private:
     QList<QQuickWindow *> open(const QVariantList &states, bool exactly = false);
-    QJsonArray windowStates() const;
+    QJsonArray windowStates() const;         // for an arrangement
     static QString stateDir();
     QQuickWindow *front() const;
     QQmlComponent m_component, m_pane;

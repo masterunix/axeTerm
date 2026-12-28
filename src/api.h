@@ -1,6 +1,7 @@
 // axeTerm - what scripts and plugins can ask for, and what they are told. GPL-3.0-or-later.
 #pragma once
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -51,16 +52,20 @@ public:
     struct Answer { qint64 process = 0; QString address; QJsonObject result; QString error; QPointer<QLocalSocket> socket; }; // which is closed after `then`
     void askAll(const QString &method, const QJsonObject &params, int patience, const std::function<void(const QList<Answer> &)> &then);
     std::function<QString(QLocalSocket *, const QString &config, QString *error)> handOver; // all our windows, to who asks. The record it finds them in
+    std::function<QJsonArray(const QString &config)> arrangement; // our windows, for one of all of them
+    std::function<QJsonObject()> standing;       // which of several is meant: when it was used last, whether it has the drop-down window
+    std::function<QVariantList(const QString &)> finder; // lines with that in it, in all our windows
     std::function<QVariantList()> outline;       // windows, tabs and panes
     std::function<TerminalView *()> inFront;
     Q_INVOKABLE void found() { m_found = true; } // a window says: that pane is one of mine
     Q_INVOKABLE void setPlugin(const QString &name, bool on);
     Q_INVOKABLE void runCommand(const QString &plugin, const QString &id, const QString &pane);
-    Q_INVOKABLE void reveal(const QString &pane);
+    Q_INVOKABLE void reveal(const QString &pane, const QString &look = {});
     // Every window may be an axeTerm of its own, as on Omarchy: what the agents of the others do is asked while somebody wants to know.
     Q_INVOKABLE void askOthers() { ask({}); }
     Q_INVOKABLE void forgetOthers();
-    Q_INVOKABLE void visit(const QVariantMap &agent); // wherever its window is
+    Q_INVOKABLE void visit(const QVariantMap &what); // a pane, wherever its window is. look: search for that there
+    Q_INVOKABLE void find(const QString &text);      // in all other axeTerms, see foundElsewhere()
     Q_INVOKABLE void visitNext();
     QVariantMap nextAgent() const; // who waits longest: asking first, then finished
     Q_INVOKABLE void connectClaude(bool on);
@@ -72,7 +77,8 @@ signals:
     void pluginsChanged();
     void claudeChanged();
     void said(const QString &text);          // for the person in front
-    void revealPane(QObject *pane);
+    void revealPane(QObject *pane, const QString &look);
+    void foundElsewhere(const QString &text, const QVariantList &hits);
     void performIn(QObject *pane, const QString &action);
 
 private:

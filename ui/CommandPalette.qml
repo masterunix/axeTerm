@@ -63,6 +63,7 @@ Item {
         hits = l.slice(0, 200)
         list.currentIndex = 0
     }
+    function add(l) { const i = list.currentIndex; hits = hits.concat(l).slice(0, 500); list.currentIndex = Math.max(0, i) } // found later, for what is typed now
     function run(i) {
         const h = hits[i]
         hide()
@@ -122,6 +123,7 @@ Item {
                 }
                 Text {
                     anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                    width: Math.min(implicitWidth, 150); elide: Text.ElideMiddle
                     textFormat: Text.PlainText; text: entry.modelData.hint
                     color: win.cfg.foreground
                     opacity: 0.5

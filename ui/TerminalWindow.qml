@@ -230,21 +230,28 @@ Window {
     property var clips: []         // copied here, the latest first; only in memory
     property var commands: []      // run here, likewise
     property var earlier: null     // what the shell remembers, once somebody wants suggestions
-    // Everything found in any pane of any tab
-    function searchAll() {
-        palette.choose("Find in every tab", [], q => {
-            const l = []
-            if (q.length < 2) return l
-            for (let i = 0; i < tabs.count; ++i)
-                for (const p of tabs.get(i).page.panes)
-                    for (const line of p.term.find(q, 50))
-                        l.push({ title: line, hint: "tab " + (i + 1), run: () => {
-                            for (let k = 0; k < tabs.count; ++k) if (tabs.get(k).page.panes.includes(p)) { selectTab(k); page.focusPane(p) }
-                            search.show(p.term); search.look(q)
-                        } })
-            return l.slice(0, 300)
-        })
+    // Every line with that in it, in any pane of any tab
+    function findAll(text) {
+        const l = []
+        for (const p of inBar().concat(buried)) for (const q of p.panes) for (const line of q.term.find(text, 50))
+            l.push({ line: line, tab: p.title, number: indexOf(p) + 1, pane: q.term.paneId })
+        return l.slice(0, 300)
     }
+    property string looksFor: ""   // in every tab
+    function searchAll() {
+        const hit = (h, q) => ({ title: h.line, hint: h.hint, run: () => Api.visit({ pane: h.pane, address: h.address || "", look: q }) })
+        const live = q => {
+            looksFor = q.length < 2 ? "" : q
+            if (looksFor) elsewhereTimer.restart()
+            else return []
+            const l = findAll(q).map(h => Object.assign(h, { hint: h.number ? "tab " + h.number : "hidden tab" }))
+            for (const w of App.windows()) if (w !== win) l.push(...w.findAll(q).map(h => Object.assign(h, { hint: h.tab })))
+            return l.slice(0, 300).map(h => hit(h, q))
+        }
+        elsewhereTimer.add = (q, l) => { if (palette.open && palette.source === live && q === looksFor) palette.add(l.map(h => hit(Object.assign({}, h, { hint: h.tab }), q))) }
+        palette.choose("Find in every tab of every window", [], live)
+    }
+    Timer { id: elsewhereTimer; property var add: () => {}; interval: 120; onTriggered: Api.find(win.looksFor) }
     property real clearness: 1     // the opacity to return to
 
     Component.onCompleted: {
@@ -933,7 +940,7 @@ Window {
         case "tab_overview": overview.open ? overview.hide() : overview.show(); break
         case "inspector": { const i = inspectorLazy.load(); i.visible = !i.visible; break }
         case "save_arrangement": {
-            const save = n => { const wrong = App.saveArrangement(n); toast.show(wrong || "Saved the windows as " + n) }
+            const save = n => App.saveArrangement(n, (wrong, count) => toast.show(wrong || (count > 1 ? "Saved " + count + " windows as " : "Saved the window as ") + n))
             if (arg) save(arg); else palette.type("Name these windows, then press Enter", save)
             break
         }
@@ -1014,13 +1021,15 @@ Window {
             for (const p of buried) for (const q of p.panes) if (q.term === pane) { unbury(p); Api.found(); return [current, q] }
             return null
         }
-        function onRevealPane(pane) {
+        function onRevealPane(pane, look) {
             const at = holder(pane)
             if (!at) return
             win.show(); win.raise(); win.requestActivate()
             win.selectTab(at[0])
             win.page.focusPane(at[1])
+            if (look) { search.show(pane); search.look(look) }
         }
+        function onFoundElsewhere(text, hits) { elsewhereTimer.add(text, hits) }
         function onPerformIn(pane, action) { const at = holder(pane); if (at) { win.selectTab(at[0]); win.page.focusPane(at[1]); win.perform(action) } }
         function onSaid(text) { if (win.active || win === App.frontWindow()) toast.show(text) }
     }

@@ -67,7 +67,22 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
         }
         return l;
     };
+    Api::instance()->standing = [this] {
+        double used = 0;
+        bool active = false;
+        for (const auto &w : std::as_const(m_windows)) if (w) { used = qMax(used, w->property("used").toDouble()); active |= w->isActive(); }
+        return QJsonObject{{"used", used}, {"active", active}, {"drop", m_dropDown || !m_dropState.isEmpty()}};
+    };
+    Api::instance()->finder = [this](const QString &text) {
+        QVariantList l;
+        for (const QVariant &w : windows()) {
+            QVariant v;
+            if (QMetaObject::invokeMethod(w.value<QQuickWindow *>(), "findAll", Q_RETURN_ARG(QVariant, v), Q_ARG(QVariant, text))) l << (v.canConvert<QJSValue>() ? v.value<QJSValue>().toVariant() : v).toList();
+        }
+        return l;
+    };
     Api::instance()->handOver = [this](QLocalSocket *to, const QString &config, QString *error) { return handOver(to, config, error); };
+    Api::instance()->arrangement = [this](const QString &config) { return m_session->kind() == Session::Plain && config == Config::instance()->path() ? windowStates() : QJsonArray(); };
     TerminalView::installAccess();
     qmlRegisterType<Ai>("AxeTerm", 1, 0, "Ai");
     connect(Api::instance(), &Api::performIn, this, [this](QObject *pane, const QString &what) {
@@ -522,14 +537,16 @@ void App::gather(QQuickWindow *into, bool alone)
         std::sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.process < b.process; });
         QVariantList windows;
         QStringList stay;
+        QList<QPointer<QLocalSocket>> taken;
         for (const Api::Answer &a : std::as_const(all)) {
             const QString id = a.result.value("session").toString();
             if (!a.error.isEmpty()) stay << (a.error.startsWith("not allowed") || a.error.startsWith("unknown") ? tr("an older axeTerm, which axeterm --restart renews") : a.error);
             if (id.isEmpty() || !a.socket) continue;
             const Session::Found found = m_session->claim(m_session->kind(), id);
-            if (!found.any) { stay << tr("it could not be taken over"); continue; } // it goes on when we hang up
+            if (!found.any) { stay << tr("it cannot be taken over"); continue; } // it goes on when we hang up
             a.socket->write("t");
             a.socket->flush();
+            taken << a.socket;
             alsoListen(found.sockets);
             windows << found.windows;
             if (found.drop.isValid() && (m_dropDown || !m_dropState.isEmpty())) windows << found.drop; // one is enough
@@ -553,7 +570,7 @@ void App::gather(QQuickWindow *into, bool alone)
             if (into) QMetaObject::invokeMethod(into, "bringIn", Q_ARG(QVariant, state));
             else newWindow({}, {}, state); // closed meanwhile, and they have to be somewhere
         }
-        for (const Api::Answer &a : std::as_const(all)) if (a.socket) a.socket->write("s");
+        for (const auto &s : std::as_const(taken)) if (s) s->write("s");
         alsoListen({socketName()}); // the one that had it may be among them
         m_session->touch();
         QStringList told;
@@ -595,11 +612,8 @@ QString App::sessionFile()
 QJsonArray App::windowStates() const
 {
     QJsonArray windows;
-    for (const auto &w : std::as_const(m_windows)) {
-        QVariant state;
-        if (w && w != m_dropDown && QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state), Q_ARG(QVariant, false)))
-            windows.append(QJsonValue::fromVariant(state.canConvert<QJSValue>() ? state.value<QJSValue>().toVariant() : state));
-    }
+    for (const auto &w : std::as_const(m_windows))
+        if (const QJsonObject o = w && w != m_dropDown ? m_session->look(w, false) : QJsonObject(); !o.isEmpty()) windows.append(o);
     return windows;
 }
 
@@ -623,13 +637,29 @@ static QString oldFileFor(QString name)
 
 QString App::stateDir() { return QFileInfo(sessionFile()).absolutePath() + "/arrangements"; }
 
-QString App::saveArrangement(const QString &name)
+void App::saveArrangement(const QString &name, const QJSValue &then)
 {
-    if (name.trimmed().isEmpty()) return tr("It needs a name");
-    if (!QDir().mkpath(stateDir())) return tr("Could not make the folder %1").arg(stateDir());
-    QSaveFile f(stateDir() + '/' + fileFor(name) + ".json");
-    if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windowStates()}}).toJson());
-    return f.commit() ? QString() : tr("Could not save the windows: %1").arg(f.errorString());
+    const auto done = [then](const QString &wrong, qsizetype windows = 0) { if (then.isCallable()) then.call({wrong, int(windows)}); };
+    if (name.trimmed().isEmpty()) { done(tr("It needs a name")); return; }
+    if (!QDir().mkpath(stateDir())) { done(tr("Could not make the folder %1").arg(stateDir())); return; }
+    Api::instance()->askAll("arrangement", {{"config", Config::instance()->path()}}, 2000, [this, name, done](const QList<Api::Answer> &all) {
+        QJsonArray windows = windowStates();
+        for (const Api::Answer &a : all) for (const QJsonValue &w : a.result.value("windows").toArray()) windows.append(w);
+        QSaveFile f(stateDir() + '/' + fileFor(name) + ".json");
+        if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windows}}).toJson());
+        const bool saved = f.commit();
+        done(saved ? QString() : tr("Could not save the windows: %1").arg(f.errorString()), windows.size());
+    });
+}
+
+// Panes like those, and not those: they may still be there, in this axeTerm or another one.
+static QJsonValue unnumbered(const QJsonValue &v)
+{
+    if (v.isArray()) { QJsonArray l; for (const QJsonValue &e : v.toArray()) l << unnumbered(e); return l; }
+    if (!v.isObject()) return v;
+    QJsonObject o;
+    for (const QJsonObject from = v.toObject(); const QString &k : from.keys()) if (k != "id") o[k] = unnumbered(from[k]);
+    return o;
 }
 
 bool App::restoreArrangement(const QString &name)
@@ -637,9 +667,10 @@ bool App::restoreArrangement(const QString &name)
     QFile f(stateDir() + '/' + fileFor(name) + ".json");
     if (!f.exists()) f.setFileName(name.startsWith('/') ? name : stateDir() + '/' + oldFileFor(name) + ".json"); // a file from anywhere has a path
     if (!f.open(QIODevice::ReadOnly)) return false;
-    const QJsonArray windows = QJsonDocument::fromJson(f.readAll()).object().value("windows").toArray();
-    for (const QJsonValue &w : windows) newWindow({}, {}, w.toVariant());
-    return !windows.isEmpty();
+    QVariantList windows = unnumbered(QJsonDocument::fromJson(f.readAll()).object().value("windows")).toArray().toVariantList();
+    // The one used last then is opened last, and so in front.
+    std::stable_sort(windows.begin(), windows.end(), [](const QVariant &a, const QVariant &b) { return a.toMap()["used"].toDouble() < b.toMap()["used"].toDouble(); });
+    return !open(windows).isEmpty();
 }
 
 QStringList App::arrangements() const

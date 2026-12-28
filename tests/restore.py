@@ -621,12 +621,14 @@ class Hyprland:
     def ours(self, pid):
         return [x for x in self.all if x["pid"] == pid]
 
+    def appear(self, pid):
+        self.count += 1
+        self.all.append({"address": f"0x{self.count:x}", "stableId": f"{self.count:x}", "pid": pid, "workspace": {"name": "1"}, "floating": False, "at": [0, 0], "size": [900 + self.count, 700], "fullscreen": 0, "pinned": False, "focusHistoryID": 9})
+
     def reply(self, asked, pid):
         self.all = [x for x in self.all if os.path.exists(f"/proc/{x['pid']}") and " Z " not in cat(f"/proc/{x['pid']}/stat")]
         if not self.ours(pid):
-            for _ in range(self.each):
-                self.count += 1
-                self.all.append({"address": f"0x{self.count:x}", "stableId": f"{self.count:x}", "pid": pid, "workspace": {"name": "1"}, "floating": False, "at": [0, 0], "size": [900 + self.count, 700], "fullscreen": 0, "pinned": False, "focusHistoryID": 9})
+            for _ in range(self.each): self.appear(pid)
         if asked == "version": return "Hyprland"
         if asked == "j/clients": return json.dumps(self.all)
         if asked == "j/monitors": return json.dumps([{"x": 0, "y": 0, "width": 1920, "height": 1080}])
@@ -646,7 +648,7 @@ class Hyprland:
             x["at"] = [x["at"][0] + 1, x["at"][1]]
         elif x and "window.resize" in asked: x["size"] = [int(value("x")) + 1, int(value("y"))]  # and rounds
         elif x and "window.pin" in asked: x["pinned"] = not x["pinned"]
-        elif x and "window.move" in asked and value("workspace"): x["workspace"] = {"name": value("workspace")}
+        elif x and "window.move" in asked and value("workspace"): x["workspace"] = {"name": re.search(r'workspace = "(?:name:)?([^"]+)"', asked)[1]}
         elif x and "window.move" in asked: x["at"] = [int(value("x")), int(value("y"))]
         elif x and "dsp.focus" in asked:
             for y in self.all: y["focusHistoryID"] = 9
@@ -1215,6 +1217,28 @@ def agentsEverywhere(w):
         a.p.send_signal(signal.SIGCONT)
 
 
+def foundEverywhere(w):
+    """Whoever looks for something finds it in every axeTerm, and gets there."""
+    a, b = w.start(), w.start()
+    one, two = a.first(), b.first()
+    b.send("echo needle-$((40+2))\r", two)
+    b.shows("needle-42", two)
+    b.act("new_tab")
+    name = cat("/proc/self/comm").strip()
+    assert "hits" not in (b.answer("find", text="needle") or {})  # not for everybody
+    with open("/proc/self/comm", "w") as f:
+        f.write("axeterm")
+    try:
+        hits = b.answer("find", text="needle-42")["hits"]
+        assert [(h["line"], h["number"], h["pane"]) for h in hits] == [("needle-42", 1, two)], hits
+        assert b.answer("find", text="needle-43")["hits"] == [] and a.answer("find", text="needle-42")["hits"] == []
+        b.answer("visit", pane=two, look="needle-42")
+        w.wait(lambda: [p["pane"] for p in b.panes() if p["focused"]] != [two] and b.answer("windows")["windows"][0]["tabs"][0]["current"], "its tab, with the search over it")
+    finally:
+        with open("/proc/self/comm", "w") as f:
+            f.write(name)
+
+
 def allInOne(w):
     """Windows are often an axeTerm each. Brought together they are tabs of one, and what runs in them goes on."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1322,6 +1346,35 @@ def gatheredHalfway(w):
     left[0].shows("43-after", one)
 
 
+def sameNumbers(w):
+    """Copies of windows had the numbers of the first ones until 28 December 2026. Brought together, one of two programs would be lost: such a window stays."""
+    a = w.start()
+    one = a.first()
+    a.saved()
+    a.ends(signal.SIGKILL)
+    record = next(d for d in os.listdir(w.sessions) if one in cat(f"{w.sessions}/{d}/state.json"))
+    was = json.loads(cat(f"{w.sessions}/{record}/state.json"))
+    b = w.start()
+    w.wait(lambda: [p["pane"] for p in b.panes()] == [one], "the window")
+    os.mkdir(f"{w.sessions}/{record}", 0o700)
+    with open(f"{w.sessions}/{record}/state.json", "w") as f:
+        json.dump(dict(was, keep=""), f)
+    c = w.start()
+    w.wait(lambda: [p["pane"] for p in c.panes()] == [one], "its copy")
+    d = w.start()
+    d.first()
+    for t in (b, c):
+        t.send("cat\r", one)
+        w.wait(lambda: t.panes()[0]["process"] == "cat", "a program")
+    b.act("merge_windows")
+    d.ends()  # this one can come
+    w.wait(lambda: len(b.panes()) == 2, "the third")
+    w.wait(lambda: w.answers(c.path), "the copy to go on")
+    for t in (b, c):
+        t.send("alive\r", one)
+        t.shows("alive\nalive", one)
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1411,6 +1464,42 @@ def dropDownLast(w):
     a.ends()
     b = w.start()
     w.wait(lambda: {one, two} <= {p["pane"] for p in b.panes()}, "both tabs")
+
+
+def rightOneAnswers(w):
+    """Windows are often an axeTerm each, and any of them may have the common address. The desktop's keys reach the right one all the same."""
+    def tell(*args):
+        return subprocess.run([BUILD + "/axeterm", *args], env=w.env, capture_output=True, text=True, timeout=20)
+    all_ = lambda: list({frozenset(p["pane"] for p in t.panes()): t for t in (Term(w, None, s) for s in w.sockets()) if t.panes()}.values())  # one may have several addresses
+    a, b, c = w.start(), w.start(), w.start()
+    a.first(), b.first()
+    three = c.first()
+    tell("--drop-down")
+    w.wait(lambda: len(a.panes()) == 2, "the drop-down window")
+    drop = next(p["pane"] for p in a.panes() if p["pane"] not in (a.first(),))
+    a.send("echo in-the-drop-down\r", drop)
+    a.shows("in-the-drop-down\n", drop)
+    tell("--drop-down")  # away
+    tell("--restart")
+    for t in (a, b, c): t.ends()
+    w.wait(lambda: len(all_()) == 3, "all three")
+    time.sleep(1)
+    for _ in range(3):
+        tell("--drop-down")
+        time.sleep(0.5)
+        with_it = [t for t in all_() if drop in [p["pane"] for p in t.panes()]]
+        assert len(with_it) <= 1 and sum(len(t.panes()) for t in all_()) == 3 + len(with_it), [t.panes() for t in all_()]
+    assert with_it, "the drop-down window has not come back"
+    with_it[0].shows("in-the-drop-down\n", drop)
+    # An action is for the window used last, and also when nobody has the common address
+    main = Term(w, None, w.run_ + "/axeterm.sock")
+    main.act("quit")
+    w.wait(lambda: not w.answers(main.path), "the end of the one with the address")
+    left = [t for t in all_()]
+    assert left
+    done = tell("--action", "new_tab")
+    assert done.returncode == 0, done.stderr
+    w.wait(lambda: sum(len(t.panes()) for t in all_()) == sum(1 for t in left) + 1 + (1 if any(drop in [p["pane"] for p in t.panes()] for t in left) else 0), "a new tab")
 
 
 def withoutText(w):
@@ -1749,6 +1838,40 @@ def arranged(w):
     b.shows("typed-9", one)
 
 
+def arrangedAll(w):
+    """An arrangement has the windows of every axeTerm, and where they were on the desktop."""
+    h = Hyprland(w, 0)
+    a, b = w.start(), w.start()
+    own = w.start("--title=Special", "-e", "sleep", "1000")  # opened for a program: that is no part of it
+    a.first(), b.first()
+    b.act("split_right")
+    b.act("new_window")
+    w.wait(lambda: len(b.panes()) == 3, "the second window")
+    for t in (a, b, b): h.appear(t.p.pid)
+    one, two, three = h.ours(a.p.pid) + h.ours(b.p.pid)
+    one["workspace"], two["workspace"], three["workspace"] = {"name": "2"}, {"name": "3"}, {"name": "work"}
+    three.update(floating=True, at=[30, 40], size=[500, 300])
+    a.act("save_arrangement:all of it")
+    f = w.dir + "/state/axeterm/arrangements/all of it.json"
+    saved = w.wait(lambda: json.loads(cat(f) or "{}").get("windows"), "the arrangement")
+    what = [(x["place"]["workspace"], x["place"]["floating"], len(x["tabs"])) for x in saved]
+    assert what == [("2", False, 1), ("3", False, 1), ("work", True, 1)], saved
+    assert not any(k in x["place"] for x in saved for k in ("address", "front")), saved
+    a.act("save_arrangement:only once")  # several addresses, one axeTerm
+    assert len(w.wait(lambda: json.loads(cat(f.replace("all of it", "only once")) or "{}").get("windows"), "the second one")) == 3
+    ids = {p["pane"] for t in (a, b) for p in t.panes()}
+    h.each = 3
+    c = w.start("--arrangement", "all of it")  # while the others are still there
+    w.wait(lambda: len(c.panes()) == 4, "all windows")
+    assert not ids & {p["pane"] for p in c.panes()}, "the same number twice"
+    w.wait(lambda: sorted(x["workspace"]["name"] for x in h.ours(c.p.pid)) == ["2", "3", "work"], "their workspaces")
+    w.wait(lambda: [(x["at"], x["floating"]) for x in h.ours(c.p.pid) if x["workspace"]["name"] == "work"] == [([30, 40], True)], "its place")
+    assert len(own.panes()) == 1
+    a.act("merge_windows")
+    w.wait(lambda: len(a.panes()) == 8, "everything in one")
+    assert len({p["pane"] for p in a.panes()}) == 8 and len(own.panes()) == 1
+
+
 def switchedOff(w):
     with open(w.home + "/config", "a") as f:
         f.write("restore-session = false\n")
@@ -2060,7 +2183,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, allInOne, gatheredHalfway, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, foundEverywhere, allInOne, gatheredHalfway, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

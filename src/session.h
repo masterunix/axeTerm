@@ -71,6 +71,7 @@ public:
     Found claim(Kind kind, const QString &only = {});
     QVariant reopen(QStringList *sockets);  // the window that was closed last, or nothing
     void closed(QQuickWindow *w, bool ended, bool killed);
+    QJsonObject look(QQuickWindow *w, bool full = true); // a window as it is now. full: to go on with it, and not only to have another one like it
     void touch();                           // tabs, splits or windows changed
     void stir() { if (on() && !m_tick.isActive()) m_tick.start(); } // something was printed
     void saveText(TerminalView *t, bool last = true); // last: there may be no other chance
@@ -97,7 +98,6 @@ private:
     struct Alive { int fd; pid_t pid; };
     void tick();                            // text goes to the disk when a pane falls quiet, and now and then while it does not
     void save();
-    QJsonObject look(QQuickWindow *w);
     QHash<QQuickWindow *, QJsonObject> places() const;
     void takeOver(const QString &dir, int lock); // it is empty and gone afterwards
     void takeOverAll();

@@ -4026,7 +4026,7 @@ for line in sys.stdin:
         for (const QString &n : {QString("a+b"), QString("a=b"), QString("..."), longName + "1", longName + "2", QString("50% \"x\""), QString("/no/such-file"), QString("no/such-file")}) {
             js("page.customTitle = " + QString::fromUtf8(QJsonDocument(QJsonArray{n}).toJson(QJsonDocument::Compact)) + "[0]");
             act("save_arrangement:" + n);
-            QCOMPARE(js("toast.said").toString(), "Saved the windows as " + n);
+            QCOMPARE(js("toast.said").toString(), "Saved the window as " + n);
             QVERIFY(m_app->arrangements().contains(n));
         }
         for (const QString &n : {QString("a+b"), longName + "1", QString("/no/such-file"), QString("no/such-file")}) {
@@ -4045,12 +4045,14 @@ for line in sys.stdin:
         m_win->setProperty("closing", true);
         m_win->close();
         m_win = first;
-        QVERIFY(!m_app->saveArrangement("  ").isEmpty());
+        act("save_arrangement:  ");
+        QCOMPARE(js("toast.said").toString(), QString("It needs a name"));
         QDir(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements").removeRecursively();
         QFile block(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements");
         QVERIFY(block.open(QIODevice::WriteOnly));
         block.close();
-        QVERIFY(!m_app->saveArrangement("x").isEmpty()); // and it says so
+        act("save_arrangement:x");
+        QVERIFY(js("toast.said").toString().startsWith("Could not make the folder")); // and it says so
         block.remove();
     }
     void layoutsKeepHowItLooked()
@@ -4104,6 +4106,35 @@ for line in sys.stdin:
         QCOMPARE(current(), 0);
         QCOMPARE(js("search.open").toBool(), true);
         key(Qt::Key_Escape);
+        { // in tabs that are hidden and in other windows, too
+            act("new_tab");
+            type("gamma ray");
+            QTRY_VERIFY(term()->screenText().contains("gamma ray"));
+            const QString hidden = term()->paneId();
+            act("bury_tab");
+            QQuickWindow *first = m_win;
+            m_app->newWindow();
+            m_win = m_app->windows().last().value<QQuickWindow *>();
+            QVERIFY(m_win != first && QTest::qWaitForWindowExposed(m_win));
+            m_win->requestActivate();
+            QTRY_VERIFY(term() && term()->hasActiveFocus());
+            act("search_all");
+            type("gamma");
+            QTRY_COMPARE(js("palette.hits.length").toInt(), 1);
+            key(Qt::Key_Return);
+            QTRY_VERIFY(first->isActive());
+            m_win->setProperty("closing", true);
+            m_win->close();
+            m_win = first;
+            QCOMPARE(term()->paneId(), hidden);
+            QCOMPARE(js("buried.length").toInt(), 0);
+            QCOMPARE(term()->searchTotal(), 1);
+            key(Qt::Key_Escape);
+            act("close_tab");
+            js("shut(parted[0].page)");
+            QTRY_COMPARE(tabs(), 2);
+            act("goto_tab:1");
+        }
         act("paste_history");
         QCOMPARE(js("palette.hits.length").toInt(), 1);
         key(Qt::Key_Escape);

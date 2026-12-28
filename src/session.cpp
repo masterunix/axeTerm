@@ -232,19 +232,27 @@ void Session::end(bool forget)
 
 // ---- what is open ------------------------------------------------------------------
 
-QJsonObject Session::look(QQuickWindow *w)
+QJsonObject Session::look(QQuickWindow *w, bool full)
 {
     QVariant state;
-    if (!w || !QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state), Q_ARG(QVariant, true))) return {};
+    if (!w || !QMetaObject::invokeMethod(w, "state", Q_RETURN_ARG(QVariant, state), Q_ARG(QVariant, full))) return {};
     QJsonObject o = QJsonObject::fromVariantMap((state.canConvert<QJSValue>() ? state.value<QJSValue>().toVariant() : state).toMap());
-    QString id = w->property("sessionId").toString();
-    if (id.isEmpty()) { id = QUuid::createUuid().toString(QUuid::Id128); w->setProperty("sessionId", id); }
-    o["id"] = id;
+    if (full) {
+        QString id = w->property("sessionId").toString();
+        if (id.isEmpty()) { id = QUuid::createUuid().toString(QUuid::Id128); w->setProperty("sessionId", id); }
+        o["id"] = id;
+    } else {
+        m_places = places();
+        m_lastPlaces.start();
+    }
     o["used"] = w->property("used").toDouble();
     o["size"] = QJsonArray{w->width(), w->height()};
     if (const auto v = w->visibility(); v == QWindow::Maximized || v == QWindow::FullScreen) o["shown"] = v == QWindow::Maximized ? "maximized" : "fullscreen";
     if (!QGuiApplication::platformName().startsWith("wayland")) o["at"] = QJsonArray{w->x(), w->y()}; // there it is not known
-    if (const QJsonObject p = m_places.value(w); !p.isEmpty()) o["place"] = p;
+    if (QJsonObject p = m_places.value(w); !p.isEmpty()) {
+        if (!full) for (const char *k : {"address", "front"}) p.remove(k); // of today
+        o["place"] = p;
+    }
     return o;
 }
 
@@ -551,6 +559,9 @@ Session::Found Session::claim(Kind kind, const QString &only)
             close(lock);
             continue;
         }
+        bool twice = false; // A copy of one of our panes, with the same number, as arrangements made them until 28 December 2026: one of the two would be lost.
+        if (!only.isEmpty()) eachPane(s.value("windows"), [&](const QJsonObject &p) { const QString id = p.value("id").toString(); twice |= m_alive.contains(id) || TerminalView::panes().contains(id); });
+        if (twice) { close(lock); continue; }
         records << Record{i.fileName(), dir, lock, s};
         found.any = true;
     }
