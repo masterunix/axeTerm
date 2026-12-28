@@ -101,6 +101,8 @@ private:
     QHash<QQuickWindow *, QJsonObject> places() const;
     void takeOver(const QString &dir, int lock); // it is empty and gone afterwards
     void takeOverAll();
+    QJsonArray took() const;                // see session.cpp
+    QHash<QString, QString> taken() const;
     void trimGone();
 public:
     static QVariantMap sane(const QVariantMap &window); // a record of a window as it has to be, whatever happened to the file
@@ -131,6 +133,6 @@ private:
     int m_lines = 0;                        // restore-lines, as the saved texts have it
     QElapsedTimer m_lastSave, m_lastPlaces;
     QHash<QQuickWindow *, QJsonObject> m_places;
-    bool m_changed = false;
+    bool m_changed = false, m_fetching = false;
     Writer m_writer;
 };

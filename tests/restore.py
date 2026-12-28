@@ -1373,6 +1373,54 @@ def gatheredHalfway(w):
     left[0].shows("43-after", one)
 
 
+def killedInBetween(w):
+    """Whoever takes over writes that down first, then takes the programs, then clears the old record away. Killed in between, the windows are where it
+    is written, once: neither does the old axeTerm go on with them, nor do they come back twice."""
+    name = cat("/proc/self/comm").strip()
+    alive = lambda pid: os.path.exists(f"/proc/{pid}") and " Z " not in cat(f"/proc/{pid}/stat")
+    for kind, cls in (("plain", "axeterm"), ("own", "special")):
+        a = w.start()
+        one = a.first()
+        a.send("echo what-was-there; exec cat\r", one)
+        a.shows("\nwhat-was-there", one)
+        pid = next(p for p in os.listdir("/proc") if p.isdigit() and f"AXETERM_PANE={one}" in cat(f"/proc/{p}/environ"))
+        with open("/proc/self/comm", "w") as f:
+            f.write("axeterm")
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(10)
+                s.connect(a.path)
+                s.sendall(json.dumps({"id": 1, "method": "hand_over", "params": {"config": w.home + "/config"}}).encode() + b"\n")
+                id = json.loads(s.recv(4096))["result"]["session"]
+                was = json.loads(cat(f"{w.sessions}/{id}/state.json"))
+                other = "0" * 31 + str(len(w.started))
+                os.mkdir(f"{w.sessions}/{other}", 0o700)
+                with open(f"{w.sessions}/{other}/state.json", "w") as f:
+                    json.dump(dict(was, kind=kind, start={"class": cls, "title": "", "hold": False}, keep="", took=[id]), f)
+        finally:
+            with open("/proc/self/comm", "w") as f:
+                f.write(name)
+        a.ends()
+        assert alive(pid)
+        b = w.start()
+        having = lambda: {tuple(p["pane"] for p in t.panes()): t for t in (Term(w, None, x) for x in w.sockets()) if one in [p["pane"] for p in t.panes()]}
+        w.wait(having, "the pane")
+        time.sleep(1)
+        got = having()
+        assert len(got) == 1 and list(got) == [(one,)], got
+        t = got[(one,)]
+        assert ([p["pane"] for p in b.panes()] == [one]) == (kind == "plain")
+        t.shows("what-was-there", one)
+        t.send("goes on\r", one)
+        t.shows("goes on\ngoes on", one)
+        assert alive(pid) and t.panes()[0]["process"] == "cat"
+        w.wait(lambda: not os.path.exists(f"{w.sessions}/{id}") and not os.path.exists(f"{w.sessions}/{other}"), "the old records to go")
+        for x in {id_: x for x in (Term(w, None, y) for y in w.sockets()) for id_ in [tuple(p["pane"] for p in x.panes())] if id_}.values():
+            x.act("quit")
+        w.wait(lambda: not [x for x in w.sockets() if w.answers(x)], "the end")
+        shutil.rmtree(w.sessions)
+
+
 def tabsChangeHands(w):
     """A tab goes to a window of another axeTerm. That one's windows stay as and where they are, and everything goes on."""
     h = Hyprland(w, 0)
@@ -2258,7 +2306,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

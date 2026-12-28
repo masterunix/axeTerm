@@ -300,14 +300,32 @@ void Session::save()
     for (const auto *l : {&m_open, &m_gone})
         for (const QJsonObject &w : *l) { windows << w; eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); }); }
     QJsonObject o{{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"sockets", QJsonArray::fromStringList(m_app->sockets())}, {"keep", m_keepPath}, {"windows", windows}};
+    if (!m_heritage.isEmpty()) o["took"] = took();
     const QByteArray now_ = QJsonDocument(o).toJson(QJsonDocument::Compact);
     if (now_ == m_written) return;
     o["saved"] = double(now());
-    if (writeState(m_dir, o)) { m_written = now_; m_trouble = false; takeOverAll(); }
+    if (writeState(m_dir, o)) { m_written = now_; m_trouble = false; if (!m_fetching) takeOverAll(); }
     else m_trouble = m_changed = true; // the next tick tries again
     // Texts of panes that are gone
     for (const QString &f : QDir(m_dir).entryList(QDir::Files))
         if (f != "lock" && f != "state.json" && !known.contains(f.section('.', 0, 0)) && !TerminalView::panes().contains(f.section('.', 0, 0))) QFile::remove(file(f));
+}
+
+// The records that are ours now. Once this is on the disk their windows belong to us, or to whoever comes after us, and to nobody
+// else, although those records are still there. Without it two axeTerms had them when one was killed in just that moment.
+QJsonArray Session::took() const
+{
+    QJsonArray l;
+    for (const auto &h : m_heritage) l << QFileInfo(h.first).fileName();
+    return l;
+}
+
+QHash<QString, QString> Session::taken() const // which record, by which
+{
+    QHash<QString, QString> l;
+    for (const QString &d : QDir(root()).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (d != m_id) for (const QJsonValue &v : readState(root() + '/' + d).value("took").toArray()) l[v.toString()] = d;
+    return l;
 }
 
 void Session::saveText(TerminalView *t, bool last)
@@ -426,7 +444,9 @@ void Session::release()
 
 bool Session::resume()
 {
-    const int lock = lockFile(file("lock"), false);
+    const int all = lockFile(root() + "/lock", true);
+    const int lock = taken().contains(m_id) ? -1 : lockFile(file("lock"), false);
+    if (all >= 0) close(all);
     if (lock < 0) return false;
     m_lock = lock;
     m_released = false;
@@ -548,8 +568,9 @@ Session::Found Session::claim(Kind kind, const QString &only)
     QList<Record> records;
     QJsonArray sockets;
     bool others = false; // windows of the user's in another axeTerm
+    const QHash<QString, QString> gone = taken(); // of these only the texts and the terminals are left, for whoever gets the record that took them
     for (const QFileInfo &i : QDir(root()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        if (i.fileName() == m_id || (!only.isEmpty() && i.fileName() != only)) continue;
+        if (i.fileName() == m_id || (!only.isEmpty() && i.fileName() != only && gone.value(i.fileName()) != only)) continue;
         const QString dir = i.absoluteFilePath();
         const int lock = lockFile(dir + "/lock", false);
         if (lock < 0) { others |= readState(dir).value("kind") == "plain"; continue; }
@@ -563,8 +584,14 @@ Session::Found Session::claim(Kind kind, const QString &only)
         if (!only.isEmpty()) eachPane(s.value("windows"), [&](const QJsonObject &p) { const QString id = p.value("id").toString(); twice |= m_alive.contains(id) || TerminalView::panes().contains(id); });
         if (twice) { close(lock); continue; }
         records << Record{i.fileName(), dir, lock, s};
-        found.any = true;
+        found.any |= only.isEmpty() || i.fileName() == only;
     }
+    // Ours are those of this kind, and what they have taken from others before they could clear it away.
+    const auto ours = [&](const Record &r) {
+        const QString by = gone.value(r.id);
+        for (const Record &t : std::as_const(records)) if (t.id == (by.isEmpty() ? r.id : by)) return !only.isEmpty() || t.state.value("kind") == (kind == Drop ? "drop" : "plain");
+        return false;
+    };
 
     // Everything open when its axeTerm died comes back. So does what was closed right before all of it ended:
     // closing five windows takes a moment. What was closed on purpose long before does not.
@@ -581,7 +608,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
         const QJsonArray take = r.state.value("take").toArray();
         const bool alive = !r.state.value("keep").toString().isEmpty() && QFileInfo::exists(r.state.value("keep").toString());
         QJsonArray wanted, rest;
-        for (const QJsonValue &v : r.state.value("windows").toArray()) {
+        for (const QJsonValue &v : gone.contains(r.id) ? QJsonArray() : r.state.value("windows").toArray()) {
             QJsonObject w = v.toObject();
             const qint64 at = qint64(w.value("closed").toDouble());
             bool yes = !at || (only.isEmpty() && !others && at >= since); // of one that goes on nothing is over but what was closed
@@ -595,8 +622,8 @@ Session::Found Session::claim(Kind kind, const QString &only)
             if (yes) wanted << w;
             else if (now() - at < kForget) rest << w;
         }
-        const bool ours = !only.isEmpty() || (kind == Drop ? was == "drop" : was == "plain");
-        if (!ours) {
+        if (!ours(r)) {
+            if (gone.contains(r.id)) continue;
             if (kind == Plain && was == "own" && !wanted.isEmpty()) {
                 QJsonArray ids;
                 for (const QJsonValue &w : std::as_const(wanted)) ids << w.toObject().value("id");
@@ -615,12 +642,26 @@ Session::Found Session::claim(Kind kind, const QString &only)
             else found.windows << w.toVariantMap();
         }
         for (const QJsonValue &w : std::as_const(rest)) m_gone << w.toObject();
-        fetch(r.state.value("keep").toString());
         for (const QJsonValue &s : r.state.value("sockets").toArray()) sockets << s;
         if (r.state.contains("socket")) sockets << r.state.value("socket"); // written before 2026-12-24
     }
     std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
     trimGone();
+    // First ours is on the disk, then we take their terminals, then theirs goes. Whatever happens in between, nothing is lost, and
+    // nobody else has it. If ours cannot be written, because the disk is full, theirs stays until it can.
+    for (const Record &r : std::as_const(records)) {
+        if (ours(r)) m_heritage << QPair(r.dir, r.lock);
+        else close(r.lock);
+    }
+    bool safe = true;
+    const auto write = [&] {
+        if (m_open.isEmpty() && m_gone.isEmpty() && m_heritage.isEmpty()) return;
+        QJsonArray windows;
+        for (const auto *l : {&m_open, &m_gone}) for (const QJsonObject &w : *l) windows << w;
+        safe = writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", windows}, {"took", took()}});
+    };
+    write();
+    for (const Record &r : std::as_const(records)) if (ours(r)) fetch(r.state.value("keep").toString());
     found.sockets = addresses(sockets);
     // Programs in panes that were too new to be written down get a tab each.
     QSet<QString> known;
@@ -636,23 +677,11 @@ Session::Found Session::claim(Kind kind, const QString &only)
         if (found.windows.isEmpty()) found.windows << w.toVariantMap(); else found.windows.last() = w.toVariantMap();
         m_open.removeIf([&](const QJsonObject &o) { return o.value("id") == w.value("id"); });
         m_open << w;
+        write();
     }
     // The one used last is opened last, and so in front.
     std::stable_sort(found.windows.begin(), found.windows.end(), [](const QVariant &a, const QVariant &b) { return a.toMap()["used"].toDouble() < b.toMap()["used"].toDouble(); });
 
-    // First ours is on the disk, then theirs goes. Whatever happens in between, nothing is lost. If ours cannot
-    // be written, because the disk is full, theirs stays until it can.
-    bool safe = true;
-    if (!m_open.isEmpty() || !m_gone.isEmpty()) {
-        QJsonArray windows;
-        for (const auto *l : {&m_open, &m_gone}) for (const QJsonObject &w : *l) windows << w;
-        safe = writeState(m_dir, {{"version", 2}, {"kind", kinds[m_kind]}, {"start", m_start}, {"keep", m_keepPath}, {"saved", double(now())}, {"windows", windows}});
-    }
-    for (const Record &r : std::as_const(records)) {
-        const bool ours = !only.isEmpty() || (kind == Drop ? r.state.value("kind") == "drop" : r.state.value("kind") == "plain");
-        if (ours) m_heritage << QPair(r.dir, r.lock);
-        else close(r.lock);
-    }
     if (safe) takeOverAll();
     if (all >= 0) close(all);
     return found;
@@ -665,8 +694,9 @@ QVariant Session::reopen(QStringList *sockets)
     const int all = lockFile(root() + "/lock", true);
     QString best;
     double at = m_gone.isEmpty() ? 0 : m_gone.last().value("closed").toDouble();
+    const QHash<QString, QString> gone = taken();
     for (const QString &d : QDir(root()).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        if (d == m_id) continue;
+        if (d == m_id || gone.contains(d)) continue;
         const int lock = lockFile(root() + '/' + d + "/lock", false);
         if (lock < 0) continue;
         const QJsonObject s = readState(root() + '/' + d);
@@ -685,10 +715,13 @@ QVariant Session::reopen(QStringList *sockets)
                 m_gone << w;
             }
             std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
-            fetch(s.value("keep").toString());
-            *sockets = addresses(s.value("sockets").toArray());
             m_heritage << QPair(dir, lock);
+            m_fetching = true; // in the same order as above
             save();
+            m_fetching = false;
+            fetch(s.value("keep").toString());
+            if (!m_trouble) takeOverAll();
+            *sockets = addresses(s.value("sockets").toArray());
         }
     }
     if (all >= 0) close(all);
