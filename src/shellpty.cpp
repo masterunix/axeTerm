@@ -103,6 +103,9 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
             while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
             return nullptr;
         }
+        // Linux closes it a moment before the new name shows. Two milliseconds at most: the program may be another axeTerm.
+        const std::string own = processName(getpid());
+        for (int i = 0; ready > 0 && i < 20 && processName(pid) == own; ++i) usleep(100);
     }
     fcntl(master, F_SETFD, FD_CLOEXEC);
     fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);

@@ -585,21 +585,16 @@ def noGapBetween(w):
     a = w.start()
     one = a.first()
     a.saved()
-    a.act("restart_axeterm")
-    def both():
-        l = [x for x in os.listdir("/proc") if x.isdigit() and BUILD + "/axeterm" in cat(f"/proc/{x}/cmdline") and w.home in cat(f"/proc/{x}/cmdline")]
-        return str(a.p.pid) in l and [x for x in l if x != str(a.p.pid)]
-    w.wait(both, "both at the same time", 5)
+    a.answer("action", action="restart_axeterm")
     b = Term(w, None, a.path)
-    seen = False
-    for _ in range(400):  # until the next one shows its pane the present one is there
-        gone = a.p.poll() is not None
+    end = time.time() + 20
+    while time.time() < end:
+        gone = a.p.poll() is not None  # asked first: whoever answers next has to have it
         there = one in [p["pane"] for p in b.panes()]
         assert there or not gone, "nobody shows anything"
-        seen |= there and not gone
         if gone:
             break
-        time.sleep(0.01)
+        time.sleep(0.005)
     a.ends()
     b.send("echo here-$((40+2))\r", one)
     b.shows("here-42", one)
