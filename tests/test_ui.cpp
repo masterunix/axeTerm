@@ -1543,6 +1543,8 @@ for line in sys.stdin:
         look("strip", {}, 40);
         moveMouse({20, 60});
         look("strip", " open", 250);
+        moveMouse({20, 30}); // on the tab whose agent has much to say
+        look("strip", " open, at the first tab", 100);
         QVERIFY2(bad.isEmpty(), qPrintable("\n  " + bad.join("\n  ")));
     }
     void replayShowsAllOfTheScreen()

@@ -368,7 +368,7 @@ Item {
                 Letters { // there is room for more in an open rail
                     id: second
                     visible: strip.vertical && label.visible && body.height > 40
-                    anchors { left: label.left; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: 12; top: label.bottom; topMargin: 1 }
+                    anchors { left: label.left; right: strip.edge === "right" ? badge.left : parent.right; rightMargin: label.anchors.rightMargin; top: label.bottom; topMargin: 1 }
                     text: tab.tip
                     elide: Text.ElideRight
                     font.pixelSize: 11
