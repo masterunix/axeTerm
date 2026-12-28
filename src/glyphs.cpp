@@ -247,6 +247,7 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
         }
         all << where;
     }
+    QSet<int> done; // whatever another font adds to these are signs for the letter that is there
     for (qsizetype r = 0; r < runs.size(); ++r) {
         const QRawFont font = runs[r].rawFont();
         const auto idx = runs[r].glyphIndexes();
@@ -258,11 +259,14 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
             const int cell = where[i];
             double origin = pos[i].x(), over = origin, start = 0, scale = 1, across = 1;
             bool stands = false;
+            const qsizetype letter = i;
             for (end = i; end < idx.size() && where[end] == cell; ++end) {
+                if (end > letter && !idx[end]) continue; // no font has this sign: the letter without it, and no empty box on the next one
                 if (fallback || back) origin = qMin(origin, pos[end].x());
                 over = qMax(over, pos[end].x() + adv[end].x());
                 stands |= adv[end].x() > 1;
             }
+            stands &= !fallback || !done.contains(cell);
             const qsizetype first = std::lower_bound(cells.cbegin(), cells.cend(), quint16(cell)) - cells.cbegin();
             qsizetype behind = std::upper_bound(cells.cbegin(), cells.cend(), quint16(cell)) - cells.cbegin();
             int span = 1; // lam and alef are one sign for two cells
@@ -280,7 +284,7 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
                 // Borrowed glyphs rarely match the grid: shrink wide ones, center narrow ones, and all parts of a character
                 // together. Letters only get narrower. Where a line on top connects them it has to reach the next one.
                 const bool joined = script == QChar::Script_Devanagari || script == QChar::Script_Bengali || script == QChar::Script_Gurmukhi;
-                const bool letters = back || (script >= QChar::Script_Devanagari && script <= QChar::Script_Khmer);
+                const bool letters = back || (script >= QChar::Script_Hebrew && script <= QChar::Script_Khmer);
                 if (size > room * 1.02) (letters ? across : scale) = room / size;
                 else if (joined || written) across = qMin(1.3, room / size);
                 if (written) start = room - size * across;
@@ -288,6 +292,7 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
             }
             if (back) start -= m_cw * (span - 1);
             for (; i < end; ++i) {
+                if (i > letter && !idx[i]) continue;
                 ShapedGlyph g;
                 g.cell = cell;
                 g.dx = float(start + (pos[i].x() - origin) * scale * across);
@@ -310,6 +315,7 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
                 }
             }
         }
+        for (const int cell : where) done << cell;
     }
     return *m_runs.insert(key, out);
 }

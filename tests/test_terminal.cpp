@@ -882,6 +882,7 @@ private slots:
         const QRawFont main = QRawFont::fromFont(QFont(k.family));
         for (const char32_t accent : {U'\u20d7', U'\u20db', U'\u20f0', U'\u1dc4', U'\u0363'}) {
             const auto x = parts("x" + QString::fromUcs4(&accent, 1), false);
+            for (const ShapedGlyph &g : x) QVERIFY2(right(g) < cw * 1.3, qPrintable(QString("U+%1 is on the next one").arg(uint(accent), 4, 16))); // not even if no font has it
             if (main.supportsCharacter(accent) || x.size() != 2) continue;
             ++looked;
             const double middle = (left(x[1]) + right(x[1])) / 2;
