@@ -2079,7 +2079,7 @@ private slots:
         t->sendBytes("nohup sleep 8 >/dev/null 2>&1 &\r");
         t->sendBytes("cd /\r");
         QTRY_COMPARE(t->cwd(), QString("/"));
-        QCOMPARE(t->unfinished(), QStringList("sleep (in the background)"));
+        QTRY_COMPARE(t->unfinished(), QStringList("sleep (in the background)")); // nohup takes a moment to get there
         t->sendBytes("kill %1\r");
         QTRY_COMPARE(t->unfinished(), QStringList());
     }
