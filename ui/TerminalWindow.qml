@@ -111,7 +111,7 @@ Window {
     property int groupStamp: 0
     function outline() {
         const l = []
-        for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; l.push({ title: p.title, current: i === current, group: p.group, running: p.running, panes: p.panes.map(q => q.term.paneId) }) }
+        for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; l.push({ title: p.title, current: i === current, group: p.group, running: p.running, news: p.news, panes: p.panes.map(q => q.term.paneId) }) }
         return { active: active, tabs: l }
     }
     // "work/api" is the group "api" inside the group "work". No deeper than that.
@@ -269,6 +269,7 @@ Window {
             for (const p of hidden) if (tabs.count > 1) for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === p) { tabs.remove(i); buried = buried.concat([p]); break }
             folded = restoreState.folded || []
             wasInTmux = restoreState.inTmux === true
+            rung = restoreState.rung || 0
             selectTab(Math.max(0, indexOf(front)))
         }
         if (!tabs.count) { newTab(startDirectory, command); if (hold) term.hold = true }
@@ -291,7 +292,7 @@ Window {
         let at = 0
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
         if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
-        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux) } : { tabs: l, current: at, folded: folded, size: [width, height] }
+        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung } : { tabs: l, current: at, folded: folded, size: [width, height] }
     }
     function allPages() { const l = buried.slice(); for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l }
     function busyList(only) {

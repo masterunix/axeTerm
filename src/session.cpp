@@ -395,6 +395,7 @@ static QVariantMap saneNode(const QVariant &v, QSet<QString> &seen, int depth = 
         if (n.contains(k)) out[k] = textIn(n[k]);
     for (const char *k : {"direct", "hold", "readOnly", "gate", "alert", "noMouse"}) if (n[k].typeId() == QMetaType::Bool) out[k] = n[k];
     if (const double f = numberIn(n["font"], 4, 200, 0); f > 0) out["font"] = f;
+    if (const QVariantMap a = mapIn(n["agent"]); !a.isEmpty()) out["agent"] = a; // see Agent::kept()
     if (n.contains("reports")) out["reports"] = n["reports"].typeId() == QMetaType::QVariantList ? n["reports"] : QVariant(QVariantList());
     static const QRegularExpression name("^[\\w-]{1,64}$"); // a file is called like it
     QString id = textIn(n["id"]);
@@ -425,7 +426,7 @@ QVariantMap Session::sane(const QVariantMap &w)
         QString tint = textIn(t["tint"]);
         if (!tint.isEmpty() && !QColor::isValidColorName(tint)) tint.clear();
         QVariantMap out{{"title", textIn(t["title"])}, {"tint", tint}, {"group", textIn(t["group"])}, {"tree", tree}, {"floats", floats}};
-        for (const char *k : {"pinned", "hidden", "zoomed", "floatsHidden"}) if (t[k].typeId() == QMetaType::Bool) out[k] = t[k];
+        for (const char *k : {"pinned", "hidden", "zoomed", "floatsHidden", "finished", "failed", "attention"}) if (t[k].typeId() == QMetaType::Bool) out[k] = t[k];
         if (t.contains("order")) { out["order"] = textsIn(t["order"]); out["current"] = int(numberIn(t["current"], -1, 10000, -1)); }
         if (t.contains("front")) out["front"] = int(numberIn(t["front"], -1, 10000, -1));
         tabs << out;
@@ -434,6 +435,7 @@ QVariantMap Session::sane(const QVariantMap &w)
     QVariantMap out{{"tabs", tabs}, {"current", current}, {"folded", textsIn(w["folded"])}, {"inTmux", w["inTmux"].typeId() == QMetaType::Bool && w["inTmux"].toBool()}};
     if (const QString id = textIn(w["id"]); !id.isEmpty() && id.size() < 100) out["id"] = id;
     if (const double used = numberIn(w["used"], 0, 1e15, 0); used > 0) out["used"] = used;
+    if (const int rung = int(numberIn(w["rung"], 1, 99, 0)); rung > 0) out["rung"] = rung;
     if (const QString s = textIn(w["shown"]); !s.isEmpty()) out["shown"] = s;
     auto pair = [&](const char *k, double least, double most) {
         const QVariantList l = w[k].typeId() == QMetaType::QVariantList ? w[k].toList() : QVariantList();

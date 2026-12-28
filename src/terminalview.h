@@ -286,6 +286,7 @@ signals:
     void finished(int code);
     void bell();
     void painted();
+    void takenUp(); // what runs in here went on without us
     void typed(const QByteArray &bytes);
     void captured(const QString &line);
     void jobsListed(const QVariantList &jobs);
@@ -452,7 +453,7 @@ private:
     QTimer m_asking;
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; QByteArray rest, tail, unsent, slow; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; QByteArray rest, tail, unsent, slow; QVariantMap agent; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;

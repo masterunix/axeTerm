@@ -22,6 +22,40 @@ QVariantMap Agent::map() const
             {"since", since}, {"helpers", helpers}, {"unseen", unseen}, {"hooked", hooked || reported}};
 }
 
+QVariantMap Agent::keep(bool words) const
+{
+    if (name.isEmpty()) return {};
+    QVariantMap m{{"name", name}, {"state", state}, {"since", since}, {"chat", chat}, {"helpers", helpers}, {"unseen", unseen}, {"hooked", hooked}};
+    QVariantList open;
+    for (const Question &q : asking) open << QVariantMap{{"who", q.who}, {"text", words ? q.text : QString()}};
+    if (!open.isEmpty()) m["asking"] = open;
+    if (words) m.insert({{"detail", detail}, {"message", message}, {"prompt", prompt}, {"title", title}, {"given", given}});
+    return m;
+}
+
+// From a file, which may be damaged
+Agent Agent::kept(const QVariantMap &m)
+{
+    static const QStringList states = {"idle", "working", "waiting", "done", "failed"};
+    const auto text = [](const QVariant &v, qsizetype most = 300) { return v.typeId() == QMetaType::QString ? v.toString().left(most) : QString(); };
+    Agent a;
+    a.name = text(m["name"], 30);
+    a.state = text(m["state"]);
+    if (a.name.isEmpty() || !states.contains(a.state)) return {};
+    a.detail = text(m["detail"]);
+    a.message = text(m["message"]);
+    a.prompt = text(m["prompt"]);
+    a.title = text(m["title"]);
+    a.given = text(m["given"]);
+    a.chat = text(m["chat"], 100);
+    a.since = qBound<qint64>(0, m["since"].toLongLong(), QDateTime::currentMSecsSinceEpoch());
+    a.helpers = qBound(0, m["helpers"].toInt(), 1000);
+    a.unseen = m["unseen"].toBool();
+    a.hooked = m["hooked"].toBool();
+    for (const QVariant &q : m["asking"].toList().first(qMin<qsizetype>(50, m["asking"].toList().size()))) a.asking.append({text(q.toMap()["who"], 100), text(q.toMap()["text"])});
+    return a;
+}
+
 void Agent::to(const QString &newState)
 {
     if (newState != "waiting") asking.clear();

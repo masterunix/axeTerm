@@ -51,7 +51,7 @@ void TerminalView::setBefore(const QVariantMap &pane)
 {
     const auto bytes = [&](const char *key) { return QByteArray::fromBase64(pane[key].toString().toLatin1()); };
     m_hold = pane["hold"].toBool();
-    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool(), pane["address"].toString(), bytes("rest"), bytes("tail"), bytes("unsent"), bytes("slow")};
+    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool(), pane["address"].toString(), bytes("rest"), bytes("tail"), bytes("unsent"), bytes("slow"), pane["agent"].toMap()};
 }
 
 void TerminalView::typeWhenReady(const QString &text)
@@ -384,17 +384,6 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
         setSsh(host, args);
         m_remoteDir = h.value("remote").toString();
     }
-    for (const QVariant &v : std::as_const(m_before.reports)) {
-        const QJsonObject o = QJsonObject::fromVariantMap(v.toMap());
-        Report r;
-        r.state = o.value("state").toString();
-        r.kind = o.value("kind").toString();
-        r.app = o.value("app").toString();
-        r.title = o.value("title").toString();
-        r.message = o.value("message").toString();
-        r.progress = o.value("progress").toInt(-1);
-        m_reports.append({o.value("id").toString(), r});
-    }
     const QJsonObject a = head(alternate);
     if (!a.isEmpty()) {
         resize(qBound(2, a.value("cols").toInt(m_cols), 2000), qBound(1, a.value("rows").toInt(m_rows), 1000));
@@ -414,7 +403,6 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
     title.remove(QRegularExpression("[\\x00-\\x1f\\x7f]"));
     if (!title.isEmpty()) put("\x1b]2;" + title.toUtf8() + "\x1b\\");
     resize(m_cols, m_rows);
-    showReports();
 }
 
 void TerminalView::holdAgain()
@@ -432,6 +420,22 @@ void TerminalView::takeUp(int fd, pid_t pid)
     m_age.start();
     m_direct = m_before.direct;
     m_address = m_before.address;
+    // What an agent was up to is no news now
+    m_agent = Agent::kept(m_before.agent);
+    for (const QVariant &v : std::as_const(m_before.reports)) {
+        const QJsonObject o = QJsonObject::fromVariantMap(v.toMap());
+        Report r;
+        r.state = o.value("state").toString();
+        r.kind = o.value("kind").toString();
+        r.app = o.value("app").toString();
+        r.title = o.value("title").toString();
+        r.message = o.value("message").toString();
+        r.progress = o.value("progress").toInt(-1);
+        m_reports.append({o.value("id").toString(), r});
+    }
+    showReports();
+    emit agentChanged();
+    QMetaObject::invokeMethod(this, &TerminalView::takenUp, Qt::QueuedConnection);
     if (m_direct && m_command.isEmpty()) m_command = m_before.command; // to offer it, or to start it again
     m_later.clear();
     // The one before us stopped reading and writing in the middle of whatever it was
@@ -461,6 +465,7 @@ void TerminalView::takeUp(int fd, pid_t pid)
 // What a saved window needs to know about this pane, beyond its folder
 QVariantMap TerminalView::keepsake() const
 {
+    const auto *s = Session::instance();
     QVariantMap m;
     if (m_fontOverride > 0) m["font"] = m_fontOverride;
     if (!m_givenTitle.isEmpty()) m["givenTitle"] = m_givenTitle;
@@ -473,7 +478,7 @@ QVariantMap TerminalView::keepsake() const
     if (!m_mouseReporting) m["noMouse"] = true;
     if (m_gate) m["gate"] = true;
     if (m_pty && !m_exited && !m_address.isEmpty()) m["address"] = m_address;
-    if (const auto *s = Session::instance(); s && s->handsOver() && m_pty && !m_exited) {
+    if (s && s->handsOver() && m_pty && !m_exited) {
         const auto say = [&](const char *key, const QByteArray &b) { if (!b.isEmpty()) m[key] = QString::fromLatin1(b.toBase64()); };
         if (!m_gate) { say("rest", halfway()); say("tail", m_tail); }
         say("unsent", m_out);
@@ -485,6 +490,11 @@ QVariantMap TerminalView::keepsake() const
     QVariantList reports;
     for (const auto &e : m_reports) reports << QVariantMap{{"id", e.first}, {"state", e.second.state}, {"kind", e.second.kind}, {"app", e.second.app}, {"title", e.second.title}, {"message", e.second.message}, {"progress", e.second.progress}};
     if (!reports.isEmpty()) m["reports"] = reports;
+    if (QVariantMap a = m_agent.keep(config()->value("restore-lines").toInt() > 0); !a.isEmpty()) {
+        // After a crash it may have come to an end that nobody heard of. Then its title has to tell.
+        if (m_agent.state == "working" && !(s && s->handsOver())) a["hooked"] = false;
+        m["agent"] = a;
+    }
     if (!m_pty || m_exited || !m_sshHost.isEmpty()) return m;
     if (const Session::Resume r = Session::resume(m_pty->foregroundPid(), m_agent.chat); !r.typed.isEmpty()) {
         if (m_direct) m["command"] = r.direct;

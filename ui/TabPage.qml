@@ -19,6 +19,9 @@ Item {
     property bool attention: false // output or a bell while in the background
     property bool failed: false
     property bool finished: false  // a command ended while nobody looked
+    readonly property string news: finished ? failed ? "failed" : "done" : attention ? "output" : ""
+    property var signs: null       // these three as they were in the axeTerm before: they count if what ran there goes on
+    function goesOn() { if (!signs) return; finished = signs.finished === true; failed = signs.failed === true; attention = signs.attention === true; signs = null; look() }
     property var dividers: []
     property var floats: []        // { pane, x, y, w, h } as parts of the page; above the others
     property bool floatsShown: true
@@ -418,6 +421,7 @@ Item {
         if (floats.length && !floatsShown) s.floatsHidden = true
         s.front = inOrder().indexOf(current) // copies get names of their own, so by its place
         s.zoomed = zoomed !== null
+        if (full) for (const k of ["finished", "failed", "attention"]) if (page[k]) s[k] = true
         if (full) { s.current = panes.filter(p => !p.url).findIndex(p => p === current); s.order = panes.filter(p => !p.url).map(p => p.term.paneId) }
         return s
     }
@@ -438,6 +442,7 @@ Item {
         current = order(tree)[0]
         group = s.group || ""
         pinned = s.pinned === true
+        signs = s
         for (const f of s.floats || []) lift(walk(f.pane).pane, { x: f.x, y: f.y, w: f.w, h: f.h })
         const was = s.order && s.current >= 0 ? panes.find(p => !p.url && p.term.paneId === s.order[s.current]) : inOrder()[s.front]
         if (was) current = was

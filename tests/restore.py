@@ -250,6 +250,65 @@ def inTheMiddle(w):
     assert cat(w.dir + "/got") == f"{len(want)} {hashlib.md5(want).hexdigest()}", (cat(w.dir + "/got"), len(want))
 
 
+def signsStay(w):
+    """What a tab shows is as it was: an agent that waits for you, one whose end you have seen, a command that failed in the background. None of it is told as news again."""
+    os.mkdir(w.home + "/bin")
+    with open(w.home + "/bin/notify-send", "w") as f:
+        f.write(f"#!/bin/sh\necho \"$*\" >> {w.dir}/told\n")
+    os.chmod(w.home + "/bin/notify-send", 0o755)
+    w.env["PATH"] = w.home + "/bin:" + w.env["PATH"]
+    a = w.start()
+    panes = [a.first()]
+    for _ in range(6):
+        a.act("new_tab")
+        panes += w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] not in panes], "a tab")
+        a.shows("box$", panes[-1])
+    a.act("goto_tab:1")
+    for n, what in ((1, "state=blocked"), (2, "state=done"), (3, "state=done")):
+        a.send(f"printf '\\033]7501;{what}:app=claude-code\\007'; sleep 100\r", panes[n])
+    def hook(**e):
+        env = dict(w.env, AXETERM_PANE=panes[4], AXETERM_SOCKET=a.path)
+        subprocess.run([BUILD + "/axectl", "hook", "claude"], env=env, input=json.dumps(e), text=True, timeout=10)
+    a.send("sleep 101\r", panes[4])
+    time.sleep(0.7)
+    hook(hook_event_name="UserPromptSubmit", prompt="Fix the tabs", session_id="chat-1")
+    hook(hook_event_name="PermissionRequest", tool_name="Bash", tool_input={"description": "Delete it"})
+    a.act("goto_tab:4")  # and so this one has been seen
+    time.sleep(0.5)
+    a.act("goto_tab:6")
+    a.send("sleep 0.5; false\r", panes[5])
+    a.act("goto_tab:1")
+    def signs(t):
+        by = {p["pane"]: p.get("agent") or {} for p in t.panes()}
+        news = [x["news"] for x in t.answer("windows")["windows"][0]["tabs"]]
+        return [(by[p].get("state"), by[p].get("unseen"), by[p].get("task"), by[p].get("since"), n) for p, n in zip(panes, news)]
+    w.wait(lambda: signs(a)[5][4] == "failed", "the command that fails")
+    time.sleep(1)
+    was = signs(a)
+    assert [x[0] for x in was] == [None, "waiting", "done", "done", "waiting", None, None] and [x[1] for x in was[1:5]] == [True, True, False, True] and was[4][2] == "Fix the tabs", was
+    assert "waits for you" in cat(w.dir + "/told"), cat(w.dir + "/told")  # when it was news
+    b = a
+    for how in ("restart", "crash"):
+        time.sleep(2.5)
+        with open(w.dir + "/told", "w"):
+            pass
+        if how == "restart":
+            b.act("restart_axeterm")
+            b.ends()
+            w.wait(lambda: w.answers(a.path), "the next one", 15)
+            b = Term(w, None, a.path)
+        else:
+            for p in filter(str.isdigit, os.listdir("/proc")):
+                if "--adopt" in cat(f"/proc/{p}/cmdline") and w.dir in cat(f"/proc/{p}/cmdline"):
+                    os.kill(int(p), signal.SIGKILL)
+            w.wait(lambda: not w.answers(a.path), "its end")
+            b = w.start()
+        w.wait(lambda: len(b.panes()) == 7, "all tabs")
+        time.sleep(2)
+        assert signs(b) == was, f"after a {how}:\n{was}\n{signs(b)}"
+        assert not cat(w.dir + "/told"), cat(w.dir + "/told")
+
+
 def crashing(w, how=signal.SIGKILL):
     """The programs go on, and the next axeTerm shows them."""
     a = w.start()
@@ -773,6 +832,29 @@ def wildNumbers(w):
         seen = f"go-{n}-42"
         a.shows(seen, one)
         assert most(a) < usual + 90, f"{wild}: {most(a)} MB instead of {usual}"
+    # What else is told of a program that goes on: each tab gets something else that makes no sense
+    odd = ("", 7, None, [], {}, {"name": [], "state": 3}, {"name": "claude", "state": "waiting", "since": 1e300, "asking": 5, "helpers": -9e18, "message": {}}, {"name": "x" * 99999, "state": "done", "asking": [5, None, {"who": []}] * 999}, "%%%", True)
+    panes = [one]
+    for _ in odd[1:]:
+        a.act("new_tab")
+        panes += w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] not in panes], "a tab")
+        a.shows("box$", panes[-1])
+    a.saved()
+    a.ends(signal.SIGKILL)
+    time.sleep(0.3)
+    name = next(f"{w.sessions}/{d}/state.json" for d in os.listdir(w.sessions) if one in cat(f"{w.sessions}/{d}/state.json"))
+    r = json.loads(cat(name))
+    r["windows"][0]["rung"] = 1e300
+    for tab, wild in zip(r["windows"][0]["tabs"], odd):
+        tab.update({k: wild for k in ("finished", "failed", "attention")})
+        tab["tree"].update({k: wild for k in ("agent", "reports", "rest", "tail", "unsent", "slow", "address", "jobs", "gate", "alert", "noMouse", "log")})
+    with open(name, "w") as f:
+        json.dump(r, f)
+    a = w.start()
+    w.wait(lambda: len(a.panes()) == len(odd), "all tabs")
+    for n, pane in enumerate(panes):
+        a.send(f"\x15echo odd-{n}-$((40+2))\r", pane)
+        a.shows(f"odd-{n}-42", pane)
 
 
 def commandGoesOn(w):
@@ -1640,7 +1722,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

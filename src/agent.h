@@ -31,6 +31,8 @@ struct Agent {
 
     QString task() const { return !given.isEmpty() ? given : !title.isEmpty() ? title : prompt; }
     QVariantMap map() const;
+    QVariantMap keep(bool words) const; // all of it, for the next axeTerm; words: what was said, too
+    static Agent kept(const QVariantMap &m);
     void to(const QString &newState);
     // One event of Claude Code's hooks. True if anything changed.
     bool hook(const QJsonObject &event);
