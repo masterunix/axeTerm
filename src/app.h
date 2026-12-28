@@ -1,5 +1,7 @@
 // axeTerm - windows, shortcuts, remote control. GPL-3.0-or-later.
 #pragma once
+#include "api.h"
+#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QJSValue>
 #include <QJsonArray>
@@ -75,6 +77,12 @@ public:
     Q_INVOKABLE bool reopenWindow();
     Q_INVOKABLE bool restartApp();           // what runs in the panes goes on
     Q_INVOKABLE void gather(QQuickWindow *into, bool alone); // the windows of all other axeTerms: their tabs come into this one, with what runs in them
+    // Windows a tab could go to: { panes, title, tabs, workspace, address }, the last if it is not one of ours. then(those)
+    Q_INVOKABLE void otherWindows(QQuickWindow *than, const QJSValue &then);
+    // Tabs on their way to another window, with the desktop's own drag and drop. then(somebody took them)
+    Q_INVOKABLE void carry(QQuickWindow *from, const QStringList &panes, const QString &title, const QJSValue &then);
+    Q_INVOKABLE bool ours(double process) const { return qint64(process) == QCoreApplication::applicationPid(); }
+    Q_INVOKABLE void join(const QString &address, const QJSValue &then); // the windows of another axeTerm become ours, where they are. then(what went wrong)
     bool quiet() const { return m_quiet; }
     Q_INVOKABLE void blurBehind(QQuickWindow *window, bool on);
     Q_INVOKABLE void quitAll();
@@ -146,7 +154,8 @@ signals:
     void captured(QQuickWindow *window, int key, int modifiers);
 
 private:
-    QList<QQuickWindow *> open(const QVariantList &states, bool exactly = false);
+    QList<QQuickWindow *> open(const QVariantList &states, bool exactly = false, const std::function<void()> &done = {}); // which is called when they can be seen
+    QJsonArray places() const;
     QJsonArray windowStates() const;         // for an arrangement
     static QString stateDir();
     QQuickWindow *front() const;
@@ -181,13 +190,13 @@ private:
     bool putAway();                          // everything is on the disk, for whoever comes
     void retire(const QString &otherwise);   // and what to say if nobody does
     QString handOver(class QLocalSocket *to, const QString &config, QString *error);
+    bool receive(const Api::Answer &from, QVariantList *windows, QString *wrong); // the other side of that: true if it is ours now
     void heard(char what);                   // t: it has our terminals, s: and its windows show, 0: it is gone
     void goOn();
     static void tell(char what);             // the one that waits
     bool m_retired = false, m_taken = false, m_gathering = false;
     QString m_otherwise;
     QStringList m_were;                      // where we answered until then
-    bool m_arranged = false;                 // the desktop is putting our windows where they belong
     bool m_quiet = false;                    // and they come without taking the keyboard
     void setQuiet(bool on) { if (on != m_quiet) { m_quiet = on; emit quietChanged(); } }
     void serve(QLocalServer *server);

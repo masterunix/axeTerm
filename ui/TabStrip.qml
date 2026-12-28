@@ -92,6 +92,12 @@ Item {
         onDoubleClicked: strip.win.newTab()
     }
 
+    // The place in the bar at this point of the window, or nothing
+    function slotAt(x, y) {
+        const at = strip.mapFromItem(null, x, y), p = list.contentItem.mapFromItem(null, x, y)
+        return strip.visible && strip.contains(at) ? list.slot(strip.vertical ? p.y : p.x) : undefined
+    }
+
     ListView {
         id: list
         clip: true
@@ -125,6 +131,16 @@ Item {
         cacheBuffer: 20000 // all of them, for the sums below
         // Where a dragged tab belongs: under the mouse, once it is there. One that is larger, as those with an agent, is passed
         // where the dragged one has room behind it, or the two would change places with every movement.
+        // Where one from elsewhere goes: before the tab whose first half this is
+        function slot(where) {
+            let start = strip.vertical ? originY : originX
+            for (let i = 0; i < count; ++i) {
+                const t = itemAtIndex(i), length = !t ? 0 : strip.vertical ? t.bodyHeight : t.bodyWidth, body = start + (t ? t.head : 0)
+                if (where < body + length / 2) return i
+                start = body + length
+            }
+            return count
+        }
         function placeFor(from, where) {
             const length = t => !t ? 0 : strip.vertical ? t.bodyHeight : t.bodyWidth
             const own = length(itemAtIndex(from))
@@ -267,7 +283,8 @@ Item {
                 property bool dragging: false
                 property point from
                 property bool out: false   // far enough from the bar to become a window
-                onOutChanged: if (out) strip.win.say("Let go, and it gets a window of its own")
+                enabled: !strip.win.carrying
+                onOutChanged: if (out && strip.tabs.count > 1) strip.win.say("Let go, and it gets a window of its own")
                 onReleased: { const w = strip.win, p = tab.page; if (dragging && out) Qt.callLater(() => w.detach(p)); else if (dragging) w.gather(tab.page); else if (!picking && tab.active && pressedOne) w.chooseNone(); out = false }
                 onCanceled: out = false
                 onPressed: m => { from = Qt.point(m.x, m.y); dragging = out = false
@@ -285,8 +302,12 @@ Item {
                     if (!dragging && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) < 8) return
                     dragging = true
                     const at = mapToItem(strip, m.x, m.y), away = strip.vertical ? Math.max(-at.x, at.x - strip.width) : Math.max(-at.y, at.y - strip.height)
-                    out = away > 90 && strip.tabs.count > 1 && !tab.page.tmux
-                    if (out) return
+                    out = away > 90 && !tab.page.tmux
+                    if (out) {
+                        const w = mapToItem(null, m.x, m.y)
+                        if (w.x < 0 || w.y < 0 || w.x >= strip.win.width || w.y >= strip.win.height) strip.win.carry(tab.page)
+                        return
+                    }
                     const p = mapToItem(list.contentItem, m.x, m.y), to = list.placeFor(tab.index, strip.vertical ? p.y : p.x)
                     if (to !== tab.index) strip.win.moveTab(tab.index, to)
                 }

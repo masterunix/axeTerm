@@ -339,7 +339,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `open_quickly`, `recent_folders`, `instant_replay`, `annotate:note`, `marks`, `clear_marks`, `links`, `filter`, `captured_output`, `restart`, `bury_tab`, `buried_tabs`,
 `pane_to_new_tab`, `pane_to_new_window`, `pane_to_tab`, `swap_pane:left`, `toggle_broadcast_all`, `coprocess:command`, `stop_coprocess`, `password:name`, `save_password`,
 `forget_password`, `copy_as:styled` (`html` `codes` `line` `base64`), `paste_as:line` (`spaces` `plain` `base64` `decoded`), `paste_file`, `paste_edited`,
-`toggle_hears`, `tab_to_new_window`, `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
+`toggle_hears`, `tab_to_new_window`, `tab_to_window` (`tab_to_window:pane` to the window that has this one), `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all` `color`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `nest_group:name`, `unnest_group`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
@@ -349,7 +349,8 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 is an axeTerm of its own, as on Omarchy. What runs in them goes on, and what you look at stays in front. The drop-down window stays what it is, and so do windows that
 were opened for a program or with a `--class`, `--title` or `--hold`. `tab_to_new_window` is the way back. `search_all` finds text in every tab of every window, and Enter takes you there.
 
-**Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own, Ctrl+click or Shift+click to choose
+**Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own or onto another window to put it there (`tab_to_window` does that without the
+mouse), Ctrl+click or Shift+click to choose
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 

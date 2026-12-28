@@ -10,6 +10,9 @@
 #include "terminalview.h"
 #include <QClipboard>
 #include <QCryptographicHash>
+#include <QDrag>
+#include <QMimeData>
+#include <QPainter>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
@@ -82,6 +85,7 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
         return l;
     };
     Api::instance()->handOver = [this](QLocalSocket *to, const QString &config, QString *error) { return handOver(to, config, error); };
+    Api::instance()->places = [this](const QString &config) { return m_session->on() && m_session->kind() == Session::Plain && config == Config::instance()->path() ? places() : QJsonArray(); };
     Api::instance()->arrangement = [this](const QString &config) { return m_session->kind() == Session::Plain && config == Config::instance()->path() ? windowStates() : QJsonArray(); };
     TerminalView::installAccess();
     qmlRegisterType<Ai>("AxeTerm", 1, 0, "Ai");
@@ -190,7 +194,7 @@ void App::remote(const QString &line)
         const QString what = line.mid(7);
         if (auto *w = front()) {
             // Bound to a key of the desktop, asking has to work from anywhere.
-            if (what.startsWith("ai_") || what == "agents") { w->show(); w->raise(); w->requestActivate(); }
+            if (what.startsWith("ai_") || what == "agents") QMetaObject::invokeMethod(w, "comeForward");
             emit action(w, what);
         }
     }
@@ -520,6 +524,24 @@ QString App::handOver(QLocalSocket *to, const QString &config, QString *error)
     return m_session->id();
 }
 
+bool App::receive(const Api::Answer &from, QVariantList *windows, QString *wrong)
+{
+    const QString id = from.result.value("session").toString();
+    if (from.error.startsWith("not allowed") || from.error.startsWith("unknown")) *wrong = tr("an older axeTerm, which axeterm --restart renews");
+    else if (!from.error.isEmpty()) *wrong = from.error;
+    if (id.isEmpty() || !from.socket) return false;
+    const Session::Found found = m_session->claim(m_session->kind(), id);
+    if (!found.any) { *wrong = tr("it cannot be taken over"); return false; } // it goes on when we hang up
+    from.socket->write("t");
+    from.socket->flush();
+    alsoListen(found.sockets);
+    alsoListen({socketName()}); // it may have had that
+    *windows << found.windows;
+    if (found.drop.isValid() && (m_dropDown || !m_dropState.isEmpty())) *windows << found.drop; // one is enough
+    else if (found.drop.isValid()) m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
+    return true;
+}
+
 void App::gather(QQuickWindow *into, bool alone)
 {
     const auto say = [into = QPointer(into)](const QString &what) { if (into) QMetaObject::invokeMethod(into, "say", Q_ARG(QVariant, what)); };
@@ -539,18 +561,9 @@ void App::gather(QQuickWindow *into, bool alone)
         QStringList stay;
         QList<QPointer<QLocalSocket>> taken;
         for (const Api::Answer &a : std::as_const(all)) {
-            const QString id = a.result.value("session").toString();
-            if (!a.error.isEmpty()) stay << (a.error.startsWith("not allowed") || a.error.startsWith("unknown") ? tr("an older axeTerm, which axeterm --restart renews") : a.error);
-            if (id.isEmpty() || !a.socket) continue;
-            const Session::Found found = m_session->claim(m_session->kind(), id);
-            if (!found.any) { stay << tr("it cannot be taken over"); continue; } // it goes on when we hang up
-            a.socket->write("t");
-            a.socket->flush();
-            taken << a.socket;
-            alsoListen(found.sockets);
-            windows << found.windows;
-            if (found.drop.isValid() && (m_dropDown || !m_dropState.isEmpty())) windows << found.drop; // one is enough
-            else if (found.drop.isValid()) m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
+            QString wrong;
+            if (receive(a, &windows, &wrong)) taken << a.socket;
+            else if (!wrong.isEmpty()) stay << wrong;
         }
         // As they lie on the desktop: one workspace after the other, from left to right
         const auto where = [](const QVariant &w) {
@@ -571,13 +584,97 @@ void App::gather(QQuickWindow *into, bool alone)
             else newWindow({}, {}, state); // closed meanwhile, and they have to be somewhere
         }
         for (const auto &s : std::as_const(taken)) if (s) s->write("s");
-        alsoListen({socketName()}); // the one that had it may be among them
         m_session->touch();
         QStringList told;
         if (came) told << (came == 1 ? tr("Another window came here") : tr("%1 other windows came here").arg(came));
         if (!stay.isEmpty()) told << (stay.size() == 1 ? tr("One stays: %1").arg(stay.first()) : tr("%1 stay: %2").arg(stay.size()).arg(stay.first()));
         if (told.isEmpty() && alone) told << tr("There is no other window");
         if (!told.isEmpty()) say(told.join(". "));
+    });
+}
+
+void App::carry(QQuickWindow *from, const QStringList &panes, const QString &title, const QJSValue &then)
+{
+    const Config *cfg = Config::instance();
+    QFont font(cfg->value("font-family").toString());
+    font.setPixelSize(13);
+    const QFontMetrics m(font);
+    const QString text = m.elidedText(title, Qt::ElideMiddle, 260);
+    const double dpr = from ? from->effectiveDevicePixelRatio() : 1;
+    const QSize size(m.horizontalAdvance(text) + 28, m.height() + 14);
+    QPixmap label(size * dpr);
+    label.setDevicePixelRatio(dpr);
+    label.fill(Qt::transparent);
+    {
+        QPainter p(&label);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(cfg->background());
+        p.setPen(QPen(cfg->accent(), 1.5));
+        p.drawRoundedRect(QRectF(QPointF(), size).adjusted(1, 1, -1, -1), 7, 7);
+        p.setFont(font);
+        p.setPen(cfg->foreground());
+        p.drawText(QRect(QPoint(), size), Qt::AlignCenter, text);
+    }
+    auto *what = new QMimeData;
+    what->setData("application/x-axeterm-tab", QJsonDocument(QJsonObject{{"process", qint64(getpid())}, {"address", ownSocket()}, {"panes", QJsonArray::fromStringList(panes)}}).toJson(QJsonDocument::Compact));
+    auto *drag = new QDrag(this); // Qt deletes it
+    drag->setMimeData(what);
+    drag->setPixmap(label);
+    drag->setHotSpot({-10, -14});
+    const bool taken = drag->exec(Qt::MoveAction) != Qt::IgnoreAction; // everything goes on meanwhile
+    if (then.isCallable()) then.call({taken});
+}
+
+void App::join(const QString &address, const QJSValue &then)
+{
+    const auto done = [then](const QString &wrong) { if (then.isCallable()) then.call({wrong}); };
+    if (const QFileInfo main(socketName()), that(address); that.path() != main.path() || !that.fileName().startsWith(main.fileName())) { done(tr("That is no axeTerm")); return; }
+    if (m_session->kind() != Session::Plain) { done(tr("This window was opened for a program, and stays what it is")); return; } // its class would be theirs
+    if (m_gathering || m_retired) { done(tr("Not now: windows are on their way")); return; }
+    if (!m_session->on()) { done(tr("Windows of other axeTerms come here only with restore-session = true")); return; }
+    m_gathering = true;
+    Api::instance()->askOne(address, "hand_over", {{"config", Config::instance()->path()}}, 6000, {}, [this, done](const Api::Answer &a) {
+        m_gathering = false;
+        QVariantList windows;
+        QString wrong;
+        if (!receive(a, &windows, &wrong)) {
+            if (a.socket) a.socket->disconnectFromServer();
+            done(wrong.isEmpty() ? tr("That window was opened for a program, and stays what it is") : tr("That window stays: %1").arg(wrong));
+            return;
+        }
+        setQuiet(m_session->quietly());
+        open(windows, true, [s = a.socket, done] {
+            if (s) { s->write("s"); s->flush(); s->disconnectFromServer(); }
+            done({});
+        });
+        m_session->touch();
+    });
+}
+
+QJsonArray App::places() const
+{
+    QJsonArray l;
+    for (const QVariant &v : windows()) {
+        auto *w = v.value<QQuickWindow *>();
+        QVariant is;
+        if (!QMetaObject::invokeMethod(w, "brief", Q_RETURN_ARG(QVariant, is))) continue;
+        QJsonObject o = QJsonObject::fromVariantMap((is.canConvert<QJSValue>() ? is.value<QJSValue>().toVariant() : is).toMap());
+        o["workspace"] = m_session->look(w, false).value("place").toObject().value("workspace");
+        l << o;
+    }
+    return l;
+}
+
+void App::otherWindows(QQuickWindow *than, const QJSValue &then)
+{
+    Api::instance()->askAll("places", {{"config", Config::instance()->path()}}, 500, [this, then, than = QPointer(than)](const QList<Api::Answer> &all) {
+        QVariantList l;
+        const QVariantList ours = windows();
+        const QJsonArray here = places();
+        for (qsizetype i = 0; i < here.size(); ++i) if (ours[i].value<QQuickWindow *>() != than) l << here[i].toObject().toVariantMap();
+        for (const Api::Answer &a : all)
+            for (const QJsonValue &v : a.result.value("windows").toArray()) { QVariantMap w = v.toObject().toVariantMap(); w["address"] = a.address; l << w; }
+        if (than && then.isCallable()) then.call({qmlEngine(than)->toScriptValue(l)});
     });
 }
 
@@ -759,7 +856,7 @@ void main() {
     return base + ".qsb";
 }
 
-QList<QQuickWindow *> App::open(const QVariantList &states, bool exactly)
+QList<QQuickWindow *> App::open(const QVariantList &states, bool exactly, const std::function<void()> &done)
 {
     QList<QQuickWindow *> l;
     for (const QVariant &w : states) {
@@ -767,7 +864,14 @@ QList<QQuickWindow *> App::open(const QVariantList &states, bool exactly)
         newWindow({}, {}, w);
         if (m_windows.size() > before) l << m_windows.last();
     }
-    m_arranged = m_session->arrange(l, states, exactly, [this] { setQuiet(false); tell('s'); });
+    if (m_session->arrange(l, states, exactly, [this, done] { setQuiet(false); if (done) done(); })) return l;
+    setQuiet(false);
+    if (!done) return l;
+    // When each has drawn itself
+    const auto left = std::make_shared<qsizetype>(l.size());
+    const auto once = [done, told = std::make_shared<bool>(false)] { if (!std::exchange(*told, true)) done(); };
+    for (QQuickWindow *w : std::as_const(l)) connect(w, &QQuickWindow::frameSwapped, this, [left, once] { if (--*left == 0) once(); }, Qt::SingleShotConnection);
+    QTimer::singleShot(l.isEmpty() ? 300 : 1500, this, once);
     return l;
 }
 
@@ -806,17 +910,11 @@ bool App::takeOver(const QString &id)
     firstWindow = {{"fixedTitle", start.value("title").toString()}, {"hold", start.value("hold").toBool()}};
     if (!found.windows.isEmpty() || !m_dropState.isEmpty()) tell('t');
     if (g_word >= 0) setQuiet(m_session->quietly());
-    const QList<QQuickWindow *> opened = open(found.windows, true);
+    const QList<QQuickWindow *> opened = open(found.windows, true, [] { tell('s'); });
     const bool any = !opened.isEmpty();
     firstWindow.clear();
     if (!any && !m_dropState.isEmpty()) toggleDropDown();
     m_session->touch();
-    if (!m_arranged) setQuiet(false);
-    if (g_word >= 0 && !m_arranged) { // when each has drawn itself
-        auto left = std::make_shared<qsizetype>(opened.size());
-        for (QQuickWindow *w : opened) connect(w, &QQuickWindow::frameSwapped, this, [left] { if (--*left == 0) tell('s'); }, Qt::SingleShotConnection);
-        QTimer::singleShot(1500, this, [] { tell('s'); });
-    }
     return any || m_dropDown;
 }
 

@@ -956,9 +956,12 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
     QElapsedTimer age;
     age.start();
     const QList<QPointer<QQuickWindow>> guarded(windows.cbegin(), windows.cend());
-    connect(t, &QTimer::timeout, this, [this, t, age, guarded, states, exactly, done] {
+    QSet<QString> before; // these stay where they are; the new ones have yet to appear
+    if (m_app->windows().size() > windows.size()) for (const QJsonObject &o : ours(clients())) before << o.value("address").toString();
+    connect(t, &QTimer::timeout, this, [this, t, age, guarded, states, exactly, done, before] {
         const QJsonArray all = clients();
-        const QList<QJsonObject> l = ours(all);
+        QList<QJsonObject> l = ours(all);
+        l.removeIf([&](const QJsonObject &o) { return before.contains(o.value("address").toString()); });
         if (l.size() < guarded.size()) { if (age.elapsed() > 5000) { t->deleteLater(); if (done) done(); } return; }
         t->stop();
         t->deleteLater();

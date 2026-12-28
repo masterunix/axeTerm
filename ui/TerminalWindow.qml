@@ -66,7 +66,7 @@ Window {
         ["Move divider left", "resize_split:left"], ["Move divider right", "resize_split:right"],
         ["Move divider up", "resize_split:up"], ["Move divider down", "resize_split:down"], ["Float pane, or put it back", "float_pane"], ["New floating pane", "new_float"], ["Show or hide floating panes", "toggle_floats"],
         ["Put tab into a group…", "group_tab"], ["Take tab out of its group", "ungroup_tab"], ["Put group into another group…", "nest_group"], ["Take group out of the other one", "unnest_group"], ["Fold or unfold group", "fold_group"], ["Type in all panes at once", "toggle_broadcast"], ["Type in all tabs at once", "toggle_broadcast_all"],
-        ["Type in this pane together with others", "toggle_hears"], ["Move tab to a new window", "tab_to_new_window"], ["Bring all windows together", "merge_windows"], ["Next tab group", "next_group"],
+        ["Type in this pane together with others", "toggle_hears"], ["Move tab to a new window", "tab_to_new_window"], ["Move tab to another window…", "tab_to_window"], ["Bring all windows together", "merge_windows"], ["Next tab group", "next_group"],
         ["Move pane to a new tab", "pane_to_new_tab"], ["Move pane to a new window", "pane_to_new_window"], ["Move pane to another tab…", "pane_to_tab"],
         ["Swap pane with the one to the left", "swap_pane:left"], ["Swap pane with the one to the right", "swap_pane:right"], ["Swap pane with the one above", "swap_pane:up"], ["Swap pane with the one below", "swap_pane:down"],
         ["Next pane", "next_pane"], ["Previous pane", "previous_pane"], ["Pane to the left", "focus_left"],
@@ -318,6 +318,11 @@ Window {
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
         if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
         return full ? { tabs: l, undo: allClosed(), current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung } : { tabs: l, current: at, folded: folded, size: [width, height] }
+    }
+    // show() also means "not maximized any more". Hyprland tells every tiled window that it is maximized, and does make it so when it hears that.
+    function comeForward() {
+        if (!visible || visibility === Window.Minimized) show()
+        raise(); requestActivate()
     }
     function allPages() { const l = buried.slice(); for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l }
     function busyList(only) {
@@ -572,6 +577,53 @@ Window {
         for (let k = at + 1; k < l.length; ++k) { const i = indexOf(l[k]), prev = indexOf(l[k - 1]); moveTab(i, i < prev ? prev : prev + 1) }
     }
     function detach(p) { if (indexOf(p) >= 0) pagesToNewWindow(p.chosen ? chosenPages() : [p]) }
+    function brief() { return { panes: allPages().reduce((l, p) => l.concat(p.panes.map(q => q.term.paneId)), []), title: ownTitle, tabs: tabs.count } }
+    // To a window that has these panes. It may be one of another axeTerm: then all of that comes to us first, and stays where it is.
+    function send(l, to) {
+        const go = () => {
+            const w = App.windows().find(w => w.allPages().some(p => p.panes.some(q => to.panes.includes(q.term.paneId)))), all = l.filter(p => allPages().includes(p))
+            if (!w || w === win || !all.length) say("That window is gone")
+            else w.takePages(win, all)
+        }
+        if (to.address) App.join(to.address, wrong => { if (wrong) say(wrong); else go() })
+        else go()
+    }
+    function takePages(from, l, at) {
+        let q = null
+        for (const p of l) {
+            q = addPage()
+            q.visible = p.chosen = false
+            q.receive(p.hand())
+            from.removePage(p) // with the last one the window goes
+            seat(q)
+            if (at !== undefined) moveTab(indexOf(q), Math.min(at++, tabs.count - 1))
+        }
+        selectTab(indexOf(q))
+        comeForward()
+    }
+    // A tab has left the window under the mouse. If no other window takes it, it gets one of its own.
+    property bool carrying: false
+    function carry(p) {
+        const l = (p.chosen ? chosenPages() : [p]).filter(p => !p.tmux && p.panes.some(q => !q.url))
+        if (carrying || !l.length) return
+        carrying = true
+        Qt.callLater(() => App.carry(win, l.map(p => p.panes.find(q => !q.url).term.paneId), l.length > 1 ? l.length + " tabs" : p.title, taken => {
+            carrying = false
+            if (!taken && allPages().includes(p)) detach(p)
+        }))
+    }
+    function welcome(t, at) {
+        const theirs = p => p.panes.some(q => t.panes.includes(q.term.paneId)), come = () => {
+            const from = App.windows().find(w => w.inBar().some(theirs))
+            if (!from) { say("That tab is gone"); return }
+            const l = from.inBar().filter(theirs)
+            if (from !== win) takePages(from, l, at)
+            else if (at === undefined) detach(l[0])
+            else for (const p of l) moveTab(indexOf(p), Math.min(at++, tabs.count - 1))
+        }
+        if (App.ours(t.process)) come()
+        else App.join(t.address, wrong => { if (wrong) say(wrong); else come() })
+    }
     function pagesToNewWindow(l) {
         l = l.filter(p => !p.tmux)
         if (!l.length) { say("tmux decides where its windows are"); return }
@@ -754,6 +806,17 @@ Window {
         case "split_down": page.split(false); break
         case "toggle_hears": page.current.hears = !page.current.hears; break
         case "tab_to_new_window": detach(page); break
+        case "tab_to_window": {
+            const l = page.chosen ? chosenPages() : [page]
+            if (l.some(p => p.tmux)) { say("tmux decides where its windows are"); break }
+            App.otherWindows(win, all => {
+                if (!all.length) { say("There is no other window"); return }
+                if (arg) { const w = all.find(w => w.panes.includes(arg)); if (w) send(l, w); else say("No other window has that pane"); return }
+                palette.choose(l.length > 1 ? "Move " + l.length + " tabs to…" : "Move the tab to…", all.map(w => ({ title: w.title,
+                    hint: (w.workspace ? "workspace " + w.workspace + ", " : "") + (w.tabs > 1 ? w.tabs + " tabs" : "1 tab"), run: () => send(l, w) })))
+            })
+            break
+        }
         case "pin_tab": { const l = page.chosen ? chosenPages() : [page], on = !page.pinned; for (const p of l) setPinned(indexOf(p), on); break }
         case "choose_tabs": if (arg === "none") chooseNone(); else for (let i = 0; i < tabs.count; ++i) tabs.get(i).page.chosen = tabs.count > 1; break
         case "close_chosen_tabs": closeTabs(i => tabs.get(i).page.chosen); break
@@ -1024,7 +1087,7 @@ Window {
         function onRevealPane(pane, look) {
             const at = holder(pane)
             if (!at) return
-            win.show(); win.raise(); win.requestActivate()
+            win.comeForward()
             win.selectTab(at[0])
             win.page.focusPane(at[1])
             if (look) { search.show(pane); search.look(look) }
@@ -1126,6 +1189,21 @@ Window {
     CommandPalette { id: palette; win: win }
     ContextMenu { id: menu; win: win }
     Lazy { id: colorsLazy; what: Component { ColorPicker { cfg: self.cfg; onClosed: self.settings.open ? self.settings.forceActiveFocus() : self.refocus() } } }
+    DropArea { // a tab from another window, wherever that is from
+        id: tabDrop
+        readonly property string kind: "application/x-axeterm-tab"
+        anchors.fill: parent
+        keys: [kind]
+        onDropped: d => {
+            let t = null
+            try { t = JSON.parse(d.getDataAsString(kind)) } catch (e) {}
+            if (!t || !Array.isArray(t.panes)) return
+            const at = strip.slotAt(d.x, d.y)
+            d.accept(Qt.MoveAction)
+            Qt.callLater(() => win.welcome(t, at))
+        }
+        Rectangle { anchors.fill: parent; visible: tabDrop.containsDrag; color: Qt.alpha(win.cfg.accent, 0.06); border { width: 2; color: win.cfg.accent } }
+    }
     Component { id: fileDialog; FileDialog { property var then: null; onAccepted: { then(decodeURIComponent(String(selectedFile).replace("file://", ""))); destroy() } onRejected: destroy() } }
     function pickFile(title, filters, then) { fileDialog.createObject(win, { title: title, nameFilters: filters, then: then }).open() }
     ConfirmDialog { id: dialog; cfg: win.cfg; onDone: win.refocus() }

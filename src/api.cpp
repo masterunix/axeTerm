@@ -166,10 +166,11 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
             out["result"] = QJsonObject{{"ok", true}};
         } else error = "not a cookie of mine";
     }
-    else if (const QString what = in.value("method").toString(); QStringList{"agents", "visit", "find", "standing", "hand_over", "arrangement"}.contains(what)) { // between axeTerms
+    else if (const QString what = in.value("method").toString(); QStringList{"agents", "visit", "find", "standing", "places", "hand_over", "arrangement"}.contains(what)) { // between axeTerms
         const QJsonObject p = in.value("params").toObject();
         if (Pty::processName(pid_t(Platform::peer(*s))) != Pty::processName(getpid())) error = "only another axeTerm may ask that";
         else if (what == "agents") out["result"] = QJsonObject{{"process", qint64(getpid())}, {"agents", QJsonArray::fromVariantList(ownAgents())}};
+        else if (what == "places") out["result"] = QJsonObject{{"windows", places(p.value("config").toString())}};
         else if (what == "arrangement") out["result"] = QJsonObject{{"windows", arrangement(p.value("config").toString())}};
         else if (what == "hand_over") out["result"] = QJsonObject{{"session", handOver(s, p.value("config").toString(), &error)}};
         else if (what == "standing") out["result"] = standing();
@@ -312,6 +313,36 @@ QVariantMap Api::nextAgent() const
     return {};
 }
 
+void Api::askOne(const QString &address, const QString &method, const QJsonObject &params, int patience, const std::function<bool(qint64)> &wanted, const std::function<void(const Answer &)> &then)
+{
+    auto *s = new QLocalSocket(this);
+    const auto answer = std::make_shared<Answer>();
+    answer->address = address;
+    const auto done = [s, answer, then](const QString &error, const QJsonObject &result = {}) {
+        if (s->property("done").toBool()) return;
+        s->setProperty("done", true);
+        answer->error = error;
+        answer->result = result;
+        if (error.isEmpty()) answer->socket = s;
+        else s->deleteLater();
+        then(*answer);
+    };
+    connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
+    connect(s, &QLocalSocket::connected, s, [s, answer, wanted, done, method, params] {
+        answer->process = Platform::peer(*s);
+        if (wanted && !wanted(answer->process)) { answer->process = 0; done("not wanted"); return; }
+        s->write(line({{"id", 1}, {"method", method}, {"params", params}}));
+    });
+    connect(s, &QLocalSocket::readyRead, s, [s, done] {
+        if (s->property("done").toBool() || !s->canReadLine()) return;
+        const QJsonObject r = QJsonDocument::fromJson(s->readLine()).object();
+        done(r.value("error").toString(), r.value("result").toObject());
+    });
+    connect(s, &QLocalSocket::errorOccurred, s, [answer, done] { done(answer->process ? "it is gone" : "nobody is there"); });
+    QTimer::singleShot(patience, s, [done] { done("no answer"); });
+    s->connectToServer(address);
+}
+
 void Api::askAll(const QString &method, const QJsonObject &params, int patience, const std::function<void(const QList<Answer> &)> &then)
 {
     struct Round { int left = 1; QSet<qint64> asked{getpid()}; QList<Answer> got; };
@@ -326,34 +357,11 @@ void Api::askAll(const QString &method, const QJsonObject &params, int patience,
         const QString path = main.dir().filePath(name);
         if (path == App::ownSocket()) continue;
         ++round->left;
-        auto *s = new QLocalSocket(this);
-        connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
-        const auto done = [s, one](bool answered) {
-            if (s->property("done").toBool()) return;
-            s->setProperty("done", true);
-            if (!answered) s->deleteLater();
-            one();
-        };
-        connect(s, &QLocalSocket::connected, s, [s, round, done, method, params] {
-            const qint64 process = Platform::peer(*s);
-            if (process > 0 && round->asked.contains(process)) { done(false); return; }
+        askOne(path, method, params, patience, [round](qint64 process) {
+            if (process > 0 && round->asked.contains(process)) return false;
             round->asked << process;
-            s->setProperty("process", process);
-            s->write(line({{"id", 1}, {"method", method}, {"params", params}}));
-        });
-        connect(s, &QLocalSocket::readyRead, s, [s, path, round, done] {
-            if (s->property("done").toBool() || !s->canReadLine()) return;
-            const QJsonObject r = QJsonDocument::fromJson(s->readLine()).object();
-            round->got << Answer{s->property("process").toLongLong(), path, r.value("result").toObject(), r.value("error").toString(), s};
-            done(true);
-        });
-        connect(s, &QLocalSocket::errorOccurred, s, [done] { done(false); });
-        QTimer::singleShot(patience, s, [s, path, round, done] {
-            if (s->property("done").toBool()) return;
-            if (s->property("process").isValid()) round->got << Answer{s->property("process").toLongLong(), path, {}, "no answer", nullptr};
-            done(false);
-        });
-        s->connectToServer(path);
+            return true;
+        }, [round, one](const Answer &a) { if (a.process) round->got << a; one(); });
     }
     one();
 }

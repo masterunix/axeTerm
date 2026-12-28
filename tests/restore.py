@@ -1346,6 +1346,44 @@ def gatheredHalfway(w):
     left[0].shows("43-after", one)
 
 
+def tabsChangeHands(w):
+    """A tab goes to a window of another axeTerm. That one's windows stay as and where they are, and everything goes on."""
+    h = Hyprland(w, 0)
+    a, b, c = w.start(), w.start(), w.start("--title=Special", "-e", "sleep", "1000")
+    one, two = a.first(), b.first()
+    a.act("new_tab")
+    a.act("split_down")
+    b.act("new_window")
+    w.wait(lambda: len(b.panes()) == 2, "the second window")
+    three = next(p["pane"] for p in b.panes() if p["pane"] != two)
+    for t, space, at in ((a, "1", [0, 0]), (b, "2", [0, 0]), (b, "3", [70, 80])):
+        h.appear(t.p.pid)
+        h.all[-1].update(workspace={"name": space}, at=at, floating=at != [0, 0], size=[600, 400])
+    b.act("goto_tab:1", two)
+    for t, pane, say in ((a, one, "alpha"), (b, two, "beta"), (b, three, "gamma")):
+        t.send(f"exec sh -c 'echo {say}; exec cat'\r", pane)
+        t.shows("\n" + say, pane)
+    a.saved()
+    special = c.panes()[0]["pane"]
+    a.act("tab_to_window:" + special)  # opened for a program: not one to go to, nor to come from
+    c.act("tab_to_window:" + two)
+    time.sleep(0.6)
+    assert len(a.panes()) == 3 and [p["pane"] for p in c.panes()] == [special] and len(b.panes()) == 2 and b.p.poll() is None
+    a.act("tab_to_window:" + three)
+    w.wait(lambda: len(a.panes()) == 5, "their windows")
+    for _ in range(2): h.appear(a.p.pid)
+    b.ends()
+    split = [p["pane"] for p in a.panes() if p["pane"] not in (one, two, three)]
+    look = lambda: sorted(sorted(q for t in x["tabs"] for q in t["panes"]) for x in a.answer("windows")["windows"])
+    w.wait(lambda: look() == sorted([[one], [two], sorted([three] + split)]), "the tab in its new window")
+    for pane, say in ((one, "one"), (two, "two"), (three, "three")):
+        a.send(say + "\r", pane)
+        a.shows(f"{say}\n{say}", pane)
+    assert w.answers(b.path)
+    places = sorted((x["workspace"]["name"], x["at"]) for x in h.ours(a.p.pid))
+    assert places[1:] == [("2", [0, 0]), ("3", [70, 80])], places
+
+
 def sameNumbers(w):
     """Copies of windows had the numbers of the first ones until 28 December 2026. Brought together, one of two programs would be lost: such a window stays."""
     a = w.start()
@@ -1867,9 +1905,19 @@ def arrangedAll(w):
     w.wait(lambda: sorted(x["workspace"]["name"] for x in h.ours(c.p.pid)) == ["2", "3", "work"], "their workspaces")
     w.wait(lambda: [(x["at"], x["floating"]) for x in h.ours(c.p.pid) if x["workspace"]["name"] == "work"] == [([30, 40], True)], "its place")
     assert len(own.panes()) == 1
+    # Opened in an axeTerm that has windows already: those stay where they are
+    was = [dict(x) for x in h.ours(a.p.pid)]
+    assert len(was) == 1 and was[0]["workspace"]["name"] == "2"
+    was[0]["workspace"] = h.ours(a.p.pid)[0]["workspace"] = {"name": "9"}
+    a.act("restore_arrangement:all of it")
+    w.wait(lambda: len(a.panes()) == 5, "all windows here, too")
+    for _ in range(3): h.appear(a.p.pid)
+    w.wait(lambda: sorted(x["workspace"]["name"] for x in h.ours(a.p.pid)[1:]) == ["2", "3", "work"], "their workspaces")
+    time.sleep(0.3)
+    assert h.ours(a.p.pid)[0]["workspace"] == {"name": "9"} and not h.ours(a.p.pid)[0]["floating"], h.ours(a.p.pid)
     a.act("merge_windows")
-    w.wait(lambda: len(a.panes()) == 8, "everything in one")
-    assert len({p["pane"] for p in a.panes()}) == 8 and len(own.panes()) == 1
+    w.wait(lambda: len(a.panes()) == 12, "everything in one")
+    assert len({p["pane"] for p in a.panes()}) == 12 and len(own.panes()) == 1
 
 
 def switchedOff(w):
@@ -2183,7 +2231,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, foundEverywhere, allInOne, gatheredHalfway, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, foundEverywhere, allInOne, gatheredHalfway, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

@@ -51,7 +51,9 @@ public:
     // Every other axeTerm is asked the same, each once, however many addresses it has. One that hangs holds up nobody.
     struct Answer { qint64 process = 0; QString address; QJsonObject result; QString error; QPointer<QLocalSocket> socket; }; // which is closed after `then`
     void askAll(const QString &method, const QJsonObject &params, int patience, const std::function<void(const QList<Answer> &)> &then);
+    void askOne(const QString &address, const QString &method, const QJsonObject &params, int patience, const std::function<bool(qint64 process)> &wanted, const std::function<void(const Answer &)> &then); // whoever asks closes the socket
     std::function<QString(QLocalSocket *, const QString &config, QString *error)> handOver; // all our windows, to who asks. The record it finds them in
+    std::function<QJsonArray(const QString &config)> places; // our windows in a few words, for whoever has a tab to give away
     std::function<QJsonArray(const QString &config)> arrangement; // our windows, for one of all of them
     std::function<QJsonObject()> standing;       // which of several is meant: when it was used last, whether it has the drop-down window
     std::function<QVariantList(const QString &)> finder; // lines with that in it, in all our windows

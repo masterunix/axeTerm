@@ -1872,6 +1872,68 @@ for line in sys.stdin:
         type("!");
         QTRY_VERIFY(term()->screenText().contains("travels!"));
     }
+    void comingForwardChangesNothing()
+    {
+        // Shown again, a maximized window was one no more, and a tiled one on Hyprland became one.
+        const QString id = term()->paneId();
+        m_win->showMaximized();
+        QTRY_COMPARE(m_win->visibility(), QWindow::Maximized);
+        const auto forward = {std::function<void()>([&] { Api::instance()->reveal(id); }), std::function<void()>([&] { m_app->remote("action agents"); key(Qt::Key_Escape); })};
+        for (const auto &f : forward) {
+            f();
+            QTest::qWait(50);
+            QCOMPARE(m_win->visibility(), QWindow::Maximized);
+        }
+        for (const auto &f : forward) { // but one that is out of sight comes back
+            m_win->hide();
+            f();
+            QTRY_VERIFY(m_win->isVisible());
+        }
+        m_win->showNormal();
+    }
+    void tabsGoToOtherWindows()
+    {
+        act("tab_to_window");
+        QTRY_COMPARE(js("toast.said").toString(), QString("There is no other window"));
+        QQuickWindow *first = m_win;
+        act("group_tab:there");
+        m_app->newWindow();
+        m_win = m_app->windows().last().value<QQuickWindow *>();
+        QVERIFY(m_win != first && QTest::qWaitForWindowExposed(m_win));
+        m_win->requestActivate();
+        QTRY_VERIFY(term() && term()->hasActiveFocus());
+        act("split_right");
+        type("travels");
+        QTRY_VERIFY(term()->screenText().contains("travels"));
+        const QString id = term()->paneId();
+        act("new_tab");
+        const QString other = term()->paneId();
+        act("goto_tab:1");
+        act("tab_to_window");
+        QTRY_COMPARE(js("palette.open").toBool(), true);
+        QCOMPARE(js("palette.hits.map(h => h.hint).join()").toString(), QString("1 tab"));
+        key(Qt::Key_Return);
+        QQuickWindow *second = m_win;
+        QCOMPARE(tabs(), 1);
+        QCOMPARE(term()->paneId(), other);
+        m_win = first;
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(panes(), 2);
+        QCOMPARE(term()->paneId(), id);
+        QTRY_VERIFY(term()->hasActiveFocus());
+        type("!");
+        QTRY_VERIFY(term()->screenText().contains("travels!"));
+        // With its last tab a window goes
+        m_win = second;
+        const auto before = m_app->windows().size();
+        act("tab_to_window:" + id);
+        QTRY_COMPARE(m_app->windows().size(), before - 1);
+        m_win = first;
+        QCOMPARE(tabs(), 3);
+        QCOMPARE(term()->paneId(), other);
+        act("tab_to_window:nowhere");
+        QTRY_COMPARE(js("toast.said").toString(), QString("There is no other window"));
+    }
     void aRestingMouseHoldsNoBar_data()
     {
         QTest::addColumn<QString>("edge");
@@ -3912,6 +3974,70 @@ for line in sys.stdin:
         auto *other = m_app->windows().last().value<QQuickWindow *>();
         other->setProperty("closing", true);
         other->close();
+    }
+    void tabsAreDroppedElsewhere()
+    {
+        const auto drop = [&](QQuickWindow *on, QPoint at, const QByteArray &what) {
+            QMimeData mime;
+            mime.setData("application/x-axeterm-tab", what);
+            QDragEnterEvent in(at, Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(on, &in);
+            if (!in.isAccepted()) return false;
+            QDropEvent d(at, Qt::MoveAction, &mime, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(on, &d);
+            return d.isAccepted() && d.dropAction() == Qt::MoveAction;
+        };
+        const auto tab = [&](const QStringList &panes) { return QJsonDocument(QJsonObject{{"process", qint64(QCoreApplication::applicationPid())}, {"address", App::ownSocket()}, {"panes", QJsonArray::fromStringList(panes)}}).toJson(); };
+        const auto order = [&] { return js("inBar().map(p => p.customTitle).join(' ')").toString(); };
+        js("page.customTitle = 'a'");
+        for (const char *n : {"b", "c", "d"}) { act("new_tab"); js(QString("page.customTitle = '%1'").arg(n)); }
+        const auto pane = [&](const QString &title) { return js("inBar().find(p => p.customTitle === '" + title + "').current.term.paneId").toString(); };
+        const QString b = pane("b"), c = pane("c"), d = pane("d"), a = pane("a");
+        QQuickWindow *first = m_win;
+        m_app->newWindow();
+        QQuickWindow *second = m_win = m_app->windows().last().value<QQuickWindow *>();
+        QVERIFY(m_win != first && QTest::qWaitForWindowExposed(m_win));
+        js("page.customTitle = 'x'");
+        act("new_tab"); js("page.customTitle = 'y'");
+        QTest::qWait(300);
+        // On the bar it goes where it is dropped, on the window to the end
+        const QPoint between = js("(() => { const r = strip.rowAt(1); const p = r.mapToItem(null, 4, 8); return Qt.point(p.x, p.y) })()").toPoint();
+        QVERIFY(drop(second, between, tab({b})));
+        QTRY_COMPARE(order(), QString("x b y"));
+        QCOMPARE(term()->paneId(), b);
+        QVERIFY(drop(second, QPoint(500, 400), tab({c, d})));
+        QTRY_COMPARE(order(), QString("x b y c d"));
+        // Its own window: another place in the bar, or a window of its own
+        QTest::qWait(300);
+        QVERIFY(drop(second, js("(() => { const r = strip.rowAt(0); const p = r.mapToItem(null, 4, 8); return Qt.point(p.x, p.y) })()").toPoint(), tab({d})));
+        QTRY_COMPARE(order(), QString("d x b y c"));
+        const auto before = m_app->windows().size();
+        QVERIFY(drop(second, QPoint(500, 400), tab({c})));
+        QTRY_COMPARE(m_app->windows().size(), before + 1);
+        QCOMPARE(order(), QString("d x b y"));
+        // What others drop here is not trusted
+        for (const char *junk : {"", "{}", "[]", "null", "{\"panes\":\"x\"}", "{\"panes\":[7,null,{}]}", "{\"panes\":[\"nobody\"],\"process\":1,\"address\":\"/etc/passwd\"}"}) {
+            drop(second, QPoint(500, 400), junk);
+            QTest::qWait(20);
+            QCOMPARE(order(), QString("d x b y"));
+        }
+        // With its last tab the other window goes
+        const auto left = m_app->windows().size();
+        QVERIFY(drop(second, QPoint(500, 400), tab({a})));
+        QTRY_COMPARE(m_app->windows().size(), left - 1);
+        QCOMPARE(order(), QString("d x b y a"));
+        // Out of the window, and nobody takes it
+        const QPoint at = js("(() => { const r = strip.rowAt(1); const p = r.mapToItem(null, 30, 8); return Qt.point(p.x, p.y) })()").toPoint();
+        QTest::qWait(300);
+        QTest::mousePress(m_win, Qt::LeftButton, {}, at);
+        for (int y = at.y(); y < m_win->height() + 40; y += 40) moveMouse({at.x(), y});
+        QTRY_COMPARE(m_app->windows().size(), left);
+        QCOMPARE(order(), QString("d b y a"));
+        QCOMPARE(js("carrying").toBool(), false);
+        QTest::mouseRelease(m_win, Qt::LeftButton, {}, QPoint(at.x(), 300));
+        QTest::qWait(50);
+        QCOMPARE(m_app->windows().size(), left);
+        for (const QVariant &v : m_app->windows()) if (auto *w = v.value<QQuickWindow *>(); w != second) { w->setProperty("closing", true); w->close(); }
     }
     void whatDeadProgramsLeaveBehind()
     {
