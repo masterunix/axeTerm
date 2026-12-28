@@ -552,6 +552,23 @@ private slots:
         t->sendBytes("\x03");
         QTRY_COMPARE(t->busyProcess(), QString());
     }
+    void shellsWithSomethingToDo()
+    {
+        for (const char *line : {"bash", "-zsh", "/bin/bash --norc --noprofile -i", "bash -l", "zsh -o vi", "bash --rcfile some/file -i", "fish -C ls", "sh -", "elvish -norc", "bash -s one two"})
+            QVERIFY2(Platform::isPrompt(Platform::splitWords(line)), line);
+        for (const char *line : {"bash -c make", "bash -lc make", "sh build.sh", "/usr/bin/zsh -f build.sh one", "fish --command=ls", "vim", "", "bash -- build.sh", "bash -o vi build.sh"})
+            QVERIFY2(!Platform::isPrompt(Platform::splitWords(line)), line);
+        // Closing such a pane would end it, although nothing runs in the shell.
+        const QString waits = file("waits.sh", "echo begun; read -r x\n");
+        for (const QString &line : {"bash " + waits, QString("bash -lc \"echo begun; read -r x\"")}) {
+            auto *t = open(line);
+            QTRY_VERIFY(t->screenText().contains("begun"));
+            QCOMPARE(t->busyProcess(), QString("bash"));
+        }
+        auto *t = open("bash --norc --noprofile -i");
+        QTRY_VERIFY(t->screenText().contains("$"));
+        QCOMPARE(t->busyProcess(), QString());
+    }
     void jobsOutOfSight()
     {
         setOption("shell-integration", false); // a suspended one is seen without any help

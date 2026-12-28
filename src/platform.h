@@ -8,6 +8,7 @@
 namespace Platform {
 QString loginShell();
 bool isShell(const QString &program); // by its name; yours is one in any case
+bool isPrompt(const QStringList &commandLine); // a shell that waits for you, and not one with something to do, as in "bash -lc make" or "sh build.sh"
 // Like QProcess::splitCommand, but "" is a word as well, and the way back.
 QStringList splitWords(const QString &command);
 QString joinWords(const QStringList &words);

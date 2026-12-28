@@ -579,6 +579,22 @@ for line in sys.stdin:
         tmux({"new-window", "sleep 61"});
         QTRY_COMPARE(tabs(), 4);
         QTRY_COMPARE(js("tabModel.get(3).page.current.term.busyProcess()").toString(), QString("sleep"));
+        // tmux starts "bash" as "sh -c bash", and some shells stay around what they start, as dash does: here "; true" does that
+        tmux({"new-window", "bash --norc --noprofile; true"});
+        QTRY_COMPARE(tabs(), 5);
+        act("goto_tab:5");
+        QTRY_COMPARE(term()->process(), QString("bash"));
+        QTRY_COMPARE(term()->busyProcess(), QString());
+        run("cd " + plain.toUtf8());
+        QTRY_COMPARE(term()->currentDirectory(), plain);
+        run("sleep 60");
+        QTRY_COMPARE(term()->busyProcess(), QString("sleep"));
+        term()->sendBytes("\x1a");
+        QTRY_COMPARE(term()->unfinished(), QStringList("sleep (suspended)"));
+        // A shell with something to do is not at its prompt
+        tmux({"new-window", "sh " + script("waits.sh", "echo begun\nread -r x\n")});
+        QTRY_COMPARE(tabs(), 6);
+        QTRY_VERIFY(!js("tabModel.get(5).page.current.term.busyProcess()").toString().isEmpty());
         set("confirm-close", false);
         tmux({"kill-server"});
         QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);

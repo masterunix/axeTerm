@@ -213,7 +213,7 @@ void TerminalView::start()
 
     const QString shell = QFileInfo(args.value(0)).fileName();
     // Without a shell the program of this pane is all there will ever be in it.
-    m_direct = custom && (!Platform::isShell(shell) || args.contains("-c"));
+    m_direct = custom && !Platform::isPrompt(args);
     env["AXETERM_SSH_WRAP"] = cfg->value("ssh-integration").toBool() ? "1" : "0";
     if (cfg->value("shell-integration").toBool()) Platform::injectShellIntegration(shell, args, env);
 
@@ -757,7 +757,7 @@ void TerminalView::updateMeta()
     const QString oldTitle = title();
     if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_TITLE, &s) == GHOSTTY_SUCCESS) m_title = QString::fromUtf8(bytes(s)).trimmed();
     if (m_pty || m_first > 0)
-        if (const QString p = QString::fromStdString(Pty::jobName(foreground())); p != m_process && (m_pty || !p.isEmpty())) {
+        if (const QString p = inFront(); p != m_process && (m_pty || !p.isEmpty())) {
             m_process = p;
             emit processChanged();
         }
@@ -1111,11 +1111,38 @@ QString TerminalView::title() const
 QString TerminalView::shellJob() const
 {
     if (m_exited) return {};
-    if (const pid_t first = m_pty ? m_pty->pid() : m_first; first > 0) {
+    if (const pid_t main = mainPid(); main > 0) {
         const pid_t fg = foreground();
-        return fg <= 0 || fg == first ? QString() : QString::fromStdString(Pty::jobName(fg));
+        return fg <= 0 || fg == main || fg == m_first ? QString() : QString::fromStdString(Pty::jobName(fg));
     }
     return Platform::isShell(m_process) ? QString() : m_process; // of a tmux on another computer only the name is known
+}
+
+static QStringList lineOf(pid_t pid)
+{
+    QStringList l;
+    for (const std::string &a : Pty::commandLine(pid)) l << QString::fromLocal8Bit(a);
+    return l;
+}
+
+pid_t TerminalView::mainPid() const { return m_pty ? m_pty->pid() : Pty::inside(m_first); }
+pid_t TerminalView::foreground() const { return m_pty ? m_pty->foregroundPid() : Pty::foregroundOf(m_first); }
+
+// Its name. What tmux put around a program is not what one sees.
+QString TerminalView::inFront() const
+{
+    const pid_t fg = foreground();
+    return QString::fromStdString(!m_pty && fg == m_first ? Pty::processName(mainPid()) : Pty::jobName(fg));
+}
+
+QString TerminalView::busyProcess() const
+{
+    const QString job = shellJob();
+    if (!job.isEmpty() || m_exited) return job;
+    // Without a shell at its prompt the program itself is what would be lost.
+    if (m_pty ? !m_direct : m_first <= 0 || Platform::isPrompt(lineOf(mainPid()))) return {};
+    const QString name = QString::fromStdString(Pty::processName(mainPid()));
+    return name.isEmpty() ? QFileInfo(Platform::splitWords(m_command).value(0)).fileName() : name;
 }
 
 void TerminalView::setShellJobs(const QString &numbers)
@@ -1128,25 +1155,22 @@ QStringList TerminalView::unfinished() const
 {
     QStringList l;
     if (const QString front = busyProcess(); !front.isEmpty()) l << front;
-    const pid_t first = m_pty ? m_pty->pid() : m_first;
-    if (m_exited || m_direct || !Platform::isShell(QString::fromStdString(Pty::processName(first)))) return l;
+    if (m_exited || (m_pty ? m_direct : m_first <= 0 || !Platform::isPrompt(lineOf(mainPid())))) return l;
     // Some prompts keep helpers in the background, and only the shell knows which is which. Nobody suspends a helper.
-    for (const Pty::Job &j : Pty::jobsOf(first))
+    for (const Pty::Job &j : Pty::jobsOf(mainPid()))
         if (j.stopped || m_shellJobs.contains(j.group)) l << QString::fromStdString(j.name) + (j.stopped ? tr(" (suspended)") : tr(" (in the background)"));
     return l;
 }
-
-pid_t TerminalView::foreground() const { return m_pty ? m_pty->foregroundPid() : Pty::foregroundOf(m_first); }
 
 void TerminalView::tmuxSays(const Tmux::Said &what)
 {
     const QString was = title();
     m_first = what.first;
     m_tty = what.tty;
-    QString program = QString::fromStdString(Pty::jobName(foreground())); // as everywhere, if it is here: a script has its own name
+    QString program = inFront(); // as everywhere, if it is here: a script has its own name
     if (program.isEmpty()) program = what.program;
     if (program != m_process) { m_process = program; emit processChanged(); }
-    std::string dir = Pty::processCwd(m_first);
+    std::string dir = Pty::processCwd(mainPid());
     if (dir.empty()) dir = what.folder.toStdString();
     const GhosttyString s{reinterpret_cast<const uint8_t *>(dir.data()), dir.size()};
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_PWD, &s);
@@ -1154,22 +1178,11 @@ void TerminalView::tmuxSays(const Tmux::Said &what)
     if (title() != was) emit titleChanged();
 }
 
-QString TerminalView::busyProcess() const
-{
-    const QString job = shellJob();
-    if (!job.isEmpty() || m_exited) return job;
-    // Without a shell the program itself is what would be lost.
-    if (const QString name = QString::fromStdString(Pty::processName(m_first)); !m_pty) return Platform::isShell(name) ? QString() : name;
-    if (!m_direct) return {};
-    const QString name = QString::fromStdString(Pty::processName(m_pty->pid()));
-    return name.isEmpty() ? QFileInfo(Platform::splitWords(m_command).value(0)).fileName() : name;
-}
-
 QString TerminalView::currentDirectory() const
 {
     // The process knows best; the escape code covers everything else.
-    if (const pid_t first = m_pty ? m_pty->pid() : m_first; first > 0 && !m_exited) {
-        const QString d = QString::fromStdString(Pty::processCwd(first));
+    if (!m_exited) {
+        const QString d = QString::fromStdString(Pty::processCwd(mainPid()));
         if (!d.isEmpty()) return d;
     }
     return m_cwd;

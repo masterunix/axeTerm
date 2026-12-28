@@ -14,6 +14,7 @@
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
+#include <unordered_map>
 #ifdef __APPLE__
 #include <libproc.h>
 #include <sys/event.h>
@@ -26,7 +27,6 @@
 #include <fstream>
 #include <iterator>
 #include <pty.h>
-#include <unordered_map>
 #include <sys/syscall.h>
 #endif
 
@@ -243,6 +243,64 @@ static Seen look(pid_t pid)
 }
 #endif
 
+static std::vector<pid_t> childrenOf(pid_t pid)
+{
+    std::vector<pid_t> l;
+#ifdef __APPLE__
+    pid_t all[512];
+    const int n = proc_listpids(PROC_PPID_ONLY, uint32_t(pid), all, sizeof all) / int(sizeof(pid_t));
+    for (int i = 0; i < n; ++i) if (all[i] > 0) l.push_back(all[i]);
+#else
+    std::error_code failed;
+    for (const auto &e : std::filesystem::directory_iterator("/proc", failed)) {
+        const pid_t one = atoi(e.path().filename().c_str());
+        if (one > 0) if (const Seen s = look(one); s.parent == pid && s.state != 'Z') l.push_back(one);
+    }
+#endif
+    return l;
+}
+
+std::vector<std::string> Pty::commandLine(pid_t pid)
+{
+    std::vector<std::string> l;
+    if (pid <= 0) return l;
+#ifdef __APPLE__
+    int which[] = {CTL_KERN, KERN_PROCARGS2, pid}, count = 0;
+    size_t size = 0;
+    if (sysctl(which, 3, nullptr, &size, nullptr, 0) || size <= sizeof count) return l;
+    std::string all(size, '\0'); // how many there are, the file, some zeros, then each with a zero behind it
+    if (sysctl(which, 3, all.data(), &size, nullptr, 0) || size <= sizeof count) return l;
+    all.resize(size);
+    memcpy(&count, all.data(), sizeof count);
+    size_t at = all.find('\0', sizeof count);
+    at = at == std::string::npos ? at : all.find_first_not_of('\0', at);
+    for (; count > 0 && at != std::string::npos && at < all.size(); --count) {
+        const size_t end = all.find('\0', at);
+        l.push_back(all.substr(at, end == std::string::npos ? end : end - at));
+        at = end == std::string::npos ? end : end + 1;
+    }
+#else
+    std::ifstream f("/proc/" + std::to_string(pid) + "/cmdline");
+    for (std::string a; std::getline(f, a, '\0');) l.push_back(a);
+#endif
+    return l;
+}
+
+pid_t Pty::inside(pid_t pid)
+{
+    const auto line = commandLine(pid);
+    if (line.size() < 3 || line[1] != "-c") return pid;
+    static std::unordered_map<pid_t, pid_t> found; // see jobName()
+#ifndef __APPLE__
+    if (const auto it = found.find(pid); it != found.end())
+        if (const Seen s = look(it->second); s.parent == pid && s.state != 'Z') return it->second;
+#endif
+    const auto children = childrenOf(pid);
+    if (children.size() != 1) return pid; // it does more than that
+    if (found.size() > 50) found.clear();
+    return found[pid] = children[0];
+}
+
 // Those who do not listen to this one stay when their terminal goes.
 static bool ignoresHangup(pid_t pid)
 {
@@ -312,19 +370,13 @@ std::vector<Pty::Job> Pty::jobsOf(pid_t shell)
 #ifdef __APPLE__
     proc_bsdinfo self{}, p{};
     if (proc_pidinfo(shell, PROC_PIDTBSDINFO, 0, &self, sizeof self) <= 0) return jobs;
-    pid_t all[512];
-    const int n = proc_listpids(PROC_PPID_ONLY, uint32_t(shell), all, sizeof all) / int(sizeof(pid_t));
-    for (int i = 0; i < n; ++i)
-        if (all[i] > 0 && proc_pidinfo(all[i], PROC_PIDTBSDINFO, 0, &p, sizeof p) > 0 && p.pbi_status != SZOMB && p.pbi_pgid != self.pbi_pgid && p.pbi_pgid != self.e_tpgid)
-            add(all[i], pid_t(p.pbi_pgid), p.pbi_status == SSTOP);
+    for (const pid_t pid : childrenOf(shell))
+        if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &p, sizeof p) > 0 && p.pbi_status != SZOMB && p.pbi_pgid != self.pbi_pgid && p.pbi_pgid != self.e_tpgid)
+            add(pid, pid_t(p.pbi_pgid), p.pbi_status == SSTOP);
 #else
     const Seen self = look(shell);
-    std::error_code failed;
-    for (const auto &e : std::filesystem::directory_iterator("/proc", failed)) {
-        const pid_t pid = atoi(e.path().filename().c_str());
-        if (pid <= 0) continue;
-        if (const Seen s = look(pid); s.parent == shell && s.state != 'Z' && s.group != self.group && s.group != self.front) add(pid, s.group, s.state == 'T');
-    }
+    for (const pid_t pid : childrenOf(shell))
+        if (const Seen s = look(pid); s.group > 0 && s.group != self.group && s.group != self.front) add(pid, s.group, s.state == 'T');
 #endif
     for (Job &j : jobs) j.name = jobName(j.group);
     return jobs;

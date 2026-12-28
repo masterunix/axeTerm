@@ -4,6 +4,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QProcess>
 #include <QStandardPaths>
 #include <pwd.h>
@@ -13,6 +14,24 @@ bool Platform::isShell(const QString &program)
 {
     static const QStringList shells = {"sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "mksh", "nu", "elvish", "tcsh", "csh", "xonsh", "pwsh"};
     return !program.isEmpty() && (shells.contains(program) || program == QFileInfo(loginShell()).fileName()); // whatever that is
+}
+
+bool Platform::isPrompt(const QStringList &line)
+{
+    QString name = QFileInfo(line.value(0)).fileName();
+    if (name.startsWith('-')) name.remove(0, 1); // how a login shell is called
+    if (!isShell(name)) return false;
+    static const QStringList withValue = {"--rcfile", "--init-file", "-o", "+o", "-O", "+O", "-C", "--init-command", "-rc", "--rc", "--config", "--env-config"};
+    static const QRegularExpression command("^(-[A-Za-z]*c[A-Za-z]*|--commands?(=.*)?)$");
+    for (qsizetype i = 1; i < line.size(); ++i) {
+        const QString &a = line[i];
+        if (a == "-s") return true; // whatever follows is for what you type
+        if (a == "--") return i + 1 == line.size();
+        if (withValue.contains(a)) { ++i; continue; }
+        if (a == "-norc") continue; // of elvish
+        if (command.match(a).hasMatch() || (!a.startsWith('-') && !a.startsWith('+'))) return false;
+    }
+    return true;
 }
 
 QString Platform::loginShell()

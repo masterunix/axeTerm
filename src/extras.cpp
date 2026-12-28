@@ -241,8 +241,8 @@ void TerminalView::listJobs()
     if (tty.startsWith("/dev/")) tty.remove(0, 5);
     m_listing = true;
     auto *p = new QProcess(this);
-    const int shell = int(m_pty ? m_pty->pid() : m_first);
-    connect(p, &QProcess::finished, this, [this, p, shell] {
+    const int shell = int(mainPid()), around = int(m_first); // these are the pane, and no jobs
+    connect(p, &QProcess::finished, this, [this, p, shell, around] {
         m_listing = false;
         p->deleteLater();
         QVariantList l;
@@ -250,7 +250,7 @@ void TerminalView::listJobs()
         for (const QString &line : QString::fromLocal8Bit(p->readAllStandardOutput()).split('\n', Qt::SkipEmptyParts)) {
             const QStringList w = line.simplified().split(' ');
             const int pid = w.value(0).toInt();
-            if (pid <= 1 || pid == shell || w.size() < 3) continue;
+            if (pid <= 1 || pid == shell || pid == around || w.size() < 3) continue;
             m_jobs << pid;
             l << QVariantMap{{"pid", pid}, {"cpu", int(std::lround(w[1].toDouble()))}, {"name", w.mid(2).join(' ').left(200)}};
         }

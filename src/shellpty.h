@@ -38,6 +38,9 @@ public:
     // What a shell has besides that: suspended, or in the background. Not what goes on without a terminal, as after nohup.
     static std::vector<Job> jobsOf(pid_t shell);
     static std::string processCwd(pid_t pid);
+    static std::vector<std::string> commandLine(pid_t pid);
+    // "sh -c program" is about the program. Most shells step aside for it, others stay around, dash for one.
+    static pid_t inside(pid_t pid);
 
 private:
     struct Shared;

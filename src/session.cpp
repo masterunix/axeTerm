@@ -825,9 +825,7 @@ namespace {
 QStringList arguments(pid_t pid)
 {
     QStringList l;
-    if (QFile f(QString("/proc/%1/cmdline").arg(pid)); f.open(QIODevice::ReadOnly))
-        for (const QByteArray &a : f.readAll().split('\0')) l << QString::fromLocal8Bit(a);
-    if (!l.isEmpty()) l.removeLast(); // it ends with one, too
+    for (const std::string &a : Pty::commandLine(pid)) l << QString::fromLocal8Bit(a);
     return l;
 }
 

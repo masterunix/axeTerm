@@ -82,6 +82,7 @@ public:
     void setFixedGrid(QSize s) { if (s == m_fixedGrid) return; m_fixedGrid = s; if (isComponentComplete()) updateGrid(); }
     void tmuxSays(const Tmux::Said &what);  // about this pane; without a process if that is on another computer
     pid_t foreground() const;               // what is in front here, as a group; 0 or less if that is not known
+    pid_t mainPid() const;                  // what this pane is about: its shell, or its only program
     void printed(const QByteArray &bytes);   // by the program in the pane, wherever that runs
     void toGateway(const QByteArray &bytes) { writePty(bytes); }
     QString profile() const { return m_profile; }
@@ -483,6 +484,7 @@ private:
     QString m_tty;     // and its terminal
     QList<int> m_shellJobs; // groups of processes that the shell calls its jobs, as of its last prompt
     void setShellJobs(const QString &numbers);
+    QString inFront() const;
     QString m_profile, m_ruleProfile;
     QPointer<Config> m_config;
     void followProfile();
