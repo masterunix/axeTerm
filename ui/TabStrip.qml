@@ -122,6 +122,22 @@ Item {
         onHeightChanged: settle.restart()
         Timer { id: settle; interval: 170; onTriggered: { list.spacing = 0.01; list.spacing = 0 } } // changing it lays everything out again
 
+        cacheBuffer: 20000 // all of them, for the sums below
+        // Where a dragged tab belongs: under the mouse, once it is there. One that is larger, as those with an agent, is passed
+        // where the dragged one has room behind it, or the two would change places with every movement.
+        function placeFor(from, where) {
+            const long = t => !t ? 0 : strip.vertical ? t.bodyHeight : t.bodyWidth
+            const own = long(itemAtIndex(from))
+            let start = strip.vertical ? originY : originX, to = from
+            for (let i = 0; i < count; ++i) {
+                const t = itemAtIndex(i), body = start + (t ? t.head : 0), end = body + long(t)
+                if (i < from && where < Math.min(end, body + own)) return i
+                if (i > from && where >= Math.max(start, end - own)) to = i
+                start = end
+            }
+            return to
+        }
+
         delegate: FocusScope { // the list gives the keyboard to its current one: that is the name being typed
             id: tab
             required property int index
@@ -271,9 +287,7 @@ Item {
                     const at = mapToItem(strip, m.x, m.y), away = strip.vertical ? Math.max(-at.x, at.x - strip.width) : Math.max(-at.y, at.y - strip.height)
                     out = away > 90 && strip.tabs.count > 1 && !tab.page.tmux
                     if (out) return
-                    const p = mapToItem(list.contentItem, m.x, m.y)
-                    const over = list.indexAt(strip.vertical ? 5 : p.x, strip.vertical ? p.y : 5)
-                    const to = over >= 0 ? over : (strip.vertical ? p.y : p.x) < 0 ? 0 : list.count - 1
+                    const p = mapToItem(list.contentItem, m.x, m.y), to = list.placeFor(tab.index, strip.vertical ? p.y : p.x)
                     if (to !== tab.index) strip.win.moveTab(tab.index, to)
                 }
                 onClicked: m => {

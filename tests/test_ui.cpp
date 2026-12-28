@@ -1881,6 +1881,58 @@ for line in sys.stdin:
         set("command", "cat");
         m_cfg->unset("cursor-style");
     }
+    void draggedTabsStayUnderTheMouse()
+    {
+        // While they glide to their places there are gaps, and names of groups among them. A tab is where the mouse is all the same.
+        set("tab-position", "left");
+        set("tab-expand", "always");
+        for (int i = 0; i < 6; ++i) act("new_tab");
+        js("[1, 2, 3].forEach(i => tabModel.get(i).page.group = 'work'); ++groupStamp");
+        QTest::qWait(400);
+        const auto middle = [&](int i) { return js(QString("(() => { const t = strip.rowAt(%1).body; const p = t.mapToItem(null, 60, t.height / 2); return Qt.point(p.x, p.y) })()").arg(i)).toPoint(); };
+        const QPoint from = middle(1), to = middle(4);
+        js("tabModel.get(1).page.customTitle = 'mine'");
+        const auto at = [&] { for (int i = 0; i < tabs(); ++i) if (js(QString("tabModel.get(%1).page.customTitle").arg(i)).toString() == "mine") return i; return -1; };
+        QList<int> way;
+        const auto drag = [&](QPoint a, QPoint b, int step, int wait) {
+            QTest::mouseMove(m_win, a);
+            QTest::mousePress(m_win, Qt::LeftButton, {}, a);
+            way = {at()};
+            for (int k = 1, n = qAbs(b.y() - a.y()) / step; k <= n + 1; ++k) {
+                QTest::mouseMove(m_win, k > n ? b : a + (b - a) * k / n);
+                QTest::qWait(wait);
+                if (way.last() != at()) way << at();
+            }
+            QTest::mouseRelease(m_win, Qt::LeftButton, {}, b);
+            QTest::qWait(400);
+        };
+        // Right behind the one that still glides, where nobody is for the moment
+        const int row = middle(3).y() - middle(2).y();
+        QTest::mouseMove(m_win, from);
+        QTest::mousePress(m_win, Qt::LeftButton, {}, from);
+        QTest::mouseMove(m_win, middle(2) - QPoint(0, row / 2 - 3));
+        QCOMPARE(at(), 2);
+        QTest::qWait(30);
+        QTest::mouseMove(m_win, middle(3) - QPoint(0, row / 2 + 3));
+        QCOMPARE(at(), 2);
+        QTest::mouseMove(m_win, from);
+        QTest::mouseRelease(m_win, Qt::LeftButton, {}, from);
+        QTest::qWait(400);
+        QCOMPARE(at(), 1);
+        drag(from, to, 9, 8);
+        QCOMPARE(way, (QList<int>{1, 2, 3, 4}));
+        drag(middle(4), middle(1), 9, 8);
+        QCOMPARE(way, (QList<int>{4, 3, 2, 1}));
+        // One with an agent is higher than the others. Not back and forth over its edge
+        QMetaObject::invokeMethod(js("tabModel.get(2).page.current.term").value<QObject *>(), "printForTest", Q_ARG(QByteArray, "\x1b]7501;state=working:app=deploy:progress=40\x07"));
+        QTRY_VERIFY(js("strip.rowAt(2).height").toInt() > js("strip.rowAt(4).height").toInt());
+        QTest::qWait(400);
+        drag(middle(1), middle(3), 3, 15);
+        QCOMPARE(way, (QList<int>{1, 2, 3}));
+        drag(middle(3), middle(1), 3, 15);
+        QCOMPARE(way, (QList<int>{3, 2, 1}));
+        m_cfg->unset("tab-expand");
+    }
     void renamingIsLeftAlone()
     {
         print("\x1b]0;before\x07");
