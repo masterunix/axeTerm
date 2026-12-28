@@ -53,7 +53,12 @@ public:
     Q_INVOKABLE void setPlugin(const QString &name, bool on);
     Q_INVOKABLE void runCommand(const QString &plugin, const QString &id, const QString &pane);
     Q_INVOKABLE void reveal(const QString &pane);
-    Q_INVOKABLE QString nextAgent() const; // the pane of whoever waits longest: asking first, then finished
+    // Every window may be an axeTerm of its own, as on Omarchy: what the agents of the others do is asked while somebody wants to know.
+    Q_INVOKABLE void askOthers() { ask({}); }
+    Q_INVOKABLE void forgetOthers();
+    Q_INVOKABLE void visit(const QVariantMap &agent); // wherever its window is
+    Q_INVOKABLE void visitNext();
+    QVariantMap nextAgent() const; // who waits longest: asking first, then finished
     Q_INVOKABLE void connectClaude(bool on);
 
 signals:
@@ -75,6 +80,9 @@ private:
     void forget(const QString &plugin);
     static QString programOf(const QString &plugin);
     QJsonObject describe(TerminalView *t) const;
+    QVariantList ownAgents() const;
+    void ask(const std::function<void()> &then);
+    QMap<qint64, QVariantList> m_others; // by process
     QMap<QString, Plugin> m_plugins;
     QVariantList m_commands;
     QMap<QString, QString> m_status;

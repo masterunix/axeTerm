@@ -8,6 +8,8 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <pwd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 bool Platform::isShell(const QString &program)
@@ -136,5 +138,18 @@ void Platform::notify(const QString &title, const QString &body)
 #else
     const QString exe = QStandardPaths::findExecutable("notify-send");
     if (!exe.isEmpty()) QProcess::startDetached(exe, {"--app-name=axeTerm", "--", title, body.toHtmlEscaped()});
+#endif
+}
+
+qint64 Platform::peer(const QLocalSocket &s)
+{
+#ifdef Q_OS_MACOS
+    pid_t pid = 0;
+    socklen_t n = sizeof pid;
+    return getsockopt(int(s.socketDescriptor()), SOL_LOCAL, LOCAL_PEERPID, &pid, &n) == 0 ? pid : 0;
+#else
+    ucred other{};
+    socklen_t n = sizeof other;
+    return getsockopt(int(s.socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &other, &n) == 0 ? other.pid : 0;
 #endif
 }

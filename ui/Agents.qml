@@ -11,9 +11,10 @@ Item {
     readonly property var list: Api.agents
     anchors.fill: parent
     visible: open
+    onOpenChanged: if (open) Api.askOthers(); else Api.forgetOthers()
     function show() { at = 0; now = Date.now(); open = true; forceActiveFocus() }
     function hide() { if (open) { open = false; win.refocus() } }
-    function go(i) { const a = list[i]; open = false; if (a) Api.reveal(a.pane); else win.refocus() }
+    function go(i) { const a = list[i]; open = false; win.refocus(); if (a) Api.visit(a) }
     function sign(state) { return ({ working: "…", waiting: "?", done: "✓", failed: "!" })[state] ?? "·" }
     function words(state) { return ({ working: "working", waiting: "waits for you", done: "done", failed: "failed" })[state] ?? "ready" }
     function tone(state) { return state === "waiting" ? agents.win.cfg.ink(3) : state === "done" ? agents.win.cfg.ink(2) : state === "failed" ? agents.win.cfg.ink(1) : agents.win.cfg.foreground }
@@ -26,7 +27,7 @@ Item {
     function changed(path) { looked; const c = path ? App.changes(path) : {}; return c.files ? "±" + c.files + "  +" + c.added + "  −" + c.removed : "" }
     function review(i) { const a = list[i]; if (!a || !a.path) return; open = false; win.perform("show_changes:" + a.path) }
     Connections { target: agents.open ? App : null; function onChangesSeen() { ++agents.looked } }
-    Timer { interval: 1000; repeat: true; running: agents.open; onTriggered: { agents.now = Date.now(); if (new Date().getSeconds() % 4 === 0) ++agents.looked } }
+    Timer { interval: 1000; repeat: true; running: agents.open; onTriggered: { agents.now = Date.now(); Api.askOthers(); if (new Date().getSeconds() % 4 === 0) ++agents.looked } }
     Keys.onPressed: e => { if (e.key === Qt.Key_D) { e.accepted = true; review(at) } }
     Keys.onEscapePressed: hide()
     Keys.onReturnPressed: go(at)

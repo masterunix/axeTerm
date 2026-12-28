@@ -1190,6 +1190,31 @@ def picturesComeBack(w):
     assert where(again) == where(got) and look(py) == look(px), (again, got)
 
 
+def agentsEverywhere(w):
+    """Windows are often an axeTerm each. Whoever needs somebody is found in all of them."""
+    a, b, c = w.start(), w.start(), w.start()
+    one, two, three = a.first(), b.first(), c.first()
+    for t in (a, c):
+        t.act("split_right")  # so that the one with the agent is not the one in front
+    focused = lambda t: [p["pane"] for p in t.panes() if p["focused"]]
+    assert focused(a) != [one] and focused(c) != [three]
+    c.answer("status", pane=three, state="working", text="Builds", agent="claude")
+    b.act("next_agent")  # nobody needs anything
+    time.sleep(0.6)
+    assert focused(a) != [one] and focused(c) != [three]
+    a.answer("status", pane=one, state="waiting", text="May I?", agent="claude")
+    b.act("next_agent")
+    w.wait(lambda: focused(a) == [one], "the one that waits")
+    assert focused(c) != [three]
+    c.answer("status", pane=three, state="failed", text="No room", agent="claude")
+    a.p.send_signal(signal.SIGSTOP)  # one that does not answer holds up nobody
+    try:
+        b.act("next_agent")
+        w.wait(lambda: focused(c) == [three], "the one that failed", 4)
+    finally:
+        a.p.send_signal(signal.SIGCONT)
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1911,7 +1936,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

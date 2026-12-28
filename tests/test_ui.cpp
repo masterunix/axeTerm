@@ -197,7 +197,7 @@ private slots:
         QVERIFY(hook(R"({"hook_event_name":"Stop","last_assistant_message":"Written."})"));
         QTRY_COMPARE(js("page.agent.state").toString(), QString("done"));
         QCOMPARE(js("page.agent.unseen").toBool(), false); // we are looking at it
-        QCOMPARE(Api::instance()->nextAgent(), QString());
+        QVERIFY(Api::instance()->nextAgent().isEmpty());
 
         QVERIFY(hook(R"({"hook_event_name":"UserPromptSubmit","prompt":"Now the tests"})"));
         TerminalView *agent = term();
@@ -206,7 +206,7 @@ private slots:
         QMetaObject::invokeMethod(agent, [agent] { agent->agentHook("claude", {{"hook_event_name", "PermissionRequest"}, {"tool_name", "Bash"}}); });
         QTRY_COMPARE(js("tabModel.get(1).page.agent.state").toString(), QString("waiting"));
         QCOMPARE(js("tabModel.get(1).page.agent.unseen").toBool(), true);
-        QCOMPARE(Api::instance()->nextAgent(), pane);
+        QCOMPARE(Api::instance()->nextAgent()["pane"].toString(), pane);
         act("agents");
         QCOMPARE(js("agentList.list.length").toInt(), 1);
         key(Qt::Key_Return);
@@ -261,6 +261,8 @@ private slots:
         ctl({"text"}, {}, &code); // reading needs permission
         QCOMPARE(code, 1);
         ctl({"send", "x"}, {}, &code);
+        QCOMPARE(code, 1);
+        ctl({"call", "agents"}, {}, &code); // what the agents say is for other axeTerms
         QCOMPARE(code, 1);
         set("api", true);
         type("visible words");

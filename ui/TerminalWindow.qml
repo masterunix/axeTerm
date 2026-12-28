@@ -894,7 +894,7 @@ Window {
         case "ai_explain": aiPanel.explain(); break
         case "ai_fix": aiPanel.fix(); break
         case "agents": agentList.open ? agentList.hide() : agentList.show(); break
-        case "next_agent": { const id = Api.nextAgent(); if (id) Api.reveal(id); else toast.show("No agent needs you"); break }
+        case "next_agent": Api.visitNext(); break
         case "plugin": { const [name, id] = [arg.slice(0, arg.indexOf(":")), arg.slice(arg.indexOf(":") + 1)]; Api.runCommand(name, id, t ? t.paneId : ""); break }
         case "copy_mode": t.startCopyMode(); break
         case "adjust_selection": t.adjustSelection(arg); break

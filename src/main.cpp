@@ -21,8 +21,6 @@
 #include <cstdio>
 #include <map>
 #include <memory>
-#include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 static bool decodePng(void *, const GhosttyAllocator *a, const uint8_t *data, size_t len, GhosttySysImage *out)
@@ -56,20 +54,6 @@ static void bringOldSettings()
     copy(QDir::homePath() + "/.config/itcrt", QDir::homePath() + "/.config/axeterm");
     const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
     copy(state + "/itcrt", state + "/axeterm");
-}
-
-// The process at the other end, or nothing
-static qint64 answering(const QLocalSocket &s)
-{
-#ifdef Q_OS_MACOS
-    pid_t pid = 0;
-    socklen_t n = sizeof pid;
-    return getsockopt(int(s.socketDescriptor()), SOL_LOCAL, LOCAL_PEERPID, &pid, &n) == 0 ? pid : 0;
-#else
-    ucred other{};
-    socklen_t n = sizeof other;
-    return getsockopt(int(s.socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &other, &n) == 0 ? other.pid : 0;
-#endif
 }
 
 int main(int argc, char *argv[])
@@ -123,7 +107,7 @@ int main(int argc, char *argv[])
             auto s = std::make_unique<QLocalSocket>();
             s->connectToServer(main.dir().filePath(name));
             if (!s->waitForConnected(300)) continue;
-            const qint64 pid = answering(*s);
+            const qint64 pid = Platform::peer(*s);
             found.try_emplace(pid > 0 ? pid : --unknown, std::move(s));
         }
         for (const auto &[pid, s] : found) {

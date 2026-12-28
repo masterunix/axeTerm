@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
+#include <unistd.h>
 
 static Api *g_api = nullptr;
 Api *Api::instance() { return g_api; }
@@ -165,6 +166,11 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
             out["result"] = QJsonObject{{"ok", true}};
         } else error = "not a cookie of mine";
     }
+    else if (const QString what = in.value("method").toString(); what == "agents" || what == "visit") { // between axeTerms
+        if (Pty::processName(pid_t(Platform::peer(*s))) != Pty::processName(getpid())) error = "only another axeTerm may ask that";
+        else if (what == "agents") out["result"] = QJsonObject{{"process", qint64(getpid())}, {"agents", QJsonArray::fromVariantList(ownAgents())}};
+        else { reveal(in.value("params").toObject().value("pane").toString()); out["result"] = QJsonObject{{"ok", true}}; }
+    }
     else if (in.value("method").toString() == "subscribe") {
         if (trust != Full) error = "not allowed: set \"api = true\" in the configuration to let scripts do this";
         else {
@@ -262,9 +268,8 @@ void Api::adopt(TerminalView *t)
     });
 }
 
-QVariantList Api::agents() const
+QVariantList Api::ownAgents() const
 {
-    static const QStringList order = {"waiting", "failed", "done", "working", "idle"};
     QVariantList l;
     for (auto *t : TerminalView::panes()) {
         QVariantMap a = t->agent();
@@ -273,8 +278,17 @@ QVariantList Api::agents() const
         a["folder"] = t->folder();
         a["path"] = t->sshHost().isEmpty() ? t->currentDirectory() : QString();
         a["title"] = t->title();
+        a["focused"] = t->hasActiveFocus();
         l << a;
     }
+    return l;
+}
+
+QVariantList Api::agents() const
+{
+    static const QStringList order = {"waiting", "failed", "done", "working", "idle"};
+    QVariantList l = ownAgents();
+    for (const QVariantList &theirs : m_others) l << theirs;
     std::sort(l.begin(), l.end(), [&](const QVariant &x, const QVariant &y) {
         const QVariantMap a = x.toMap(), b = y.toMap();
         const auto i = order.indexOf(a["state"].toString()), j = order.indexOf(b["state"].toString());
@@ -283,15 +297,73 @@ QVariantList Api::agents() const
     return l;
 }
 
-QString Api::nextAgent() const
+QVariantMap Api::nextAgent() const
 {
     for (const QVariant &v : agents()) {
         const QVariantMap a = v.toMap();
-        auto *t = TerminalView::panes().value(a["pane"].toString());
         const QString s = a["state"].toString();
-        if (t && !t->hasActiveFocus() && (s == "waiting" || ((s == "done" || s == "failed") && a["unseen"].toBool()))) return t->paneId();
+        if (!a["focused"].toBool() && (s == "waiting" || ((s == "done" || s == "failed") && a["unseen"].toBool()))) return a;
     }
     return {};
+}
+
+void Api::ask(const std::function<void()> &then)
+{
+    struct Round { int left = 1; QMap<qint64, QVariantList> got; };
+    const auto round = std::make_shared<Round>();
+    const auto one = [this, round, then] {
+        if (--round->left) return;
+        if (round->got != m_others) { m_others = round->got; emit agentsChanged(); }
+        if (then) then();
+    };
+    const QFileInfo main(App::socketName());
+    for (const QString &name : main.dir().entryList({main.fileName() + '*'}, QDir::System | QDir::Files)) {
+        const QString path = main.dir().filePath(name);
+        if (path == App::ownSocket()) continue;
+        ++round->left;
+        auto *s = new QLocalSocket(this);
+        const auto done = [s, one] { if (s->property("done").toBool()) return; s->setProperty("done", true); s->deleteLater(); one(); };
+        connect(s, &QLocalSocket::connected, s, [s] { s->write(line({{"id", 1}, {"method", "agents"}})); });
+        connect(s, &QLocalSocket::readyRead, s, [s, path, round, done] {
+            if (!s->canReadLine()) return;
+            const QJsonObject r = QJsonDocument::fromJson(s->readLine()).object().value("result").toObject();
+            const qint64 process = qint64(r.value("process").toDouble()); // one may have several addresses, also we
+            if (process > 0 && process != getpid() && !round->got.contains(process)) {
+                QVariantList l;
+                for (const QJsonValue &v : r.value("agents").toArray()) { QVariantMap a = v.toObject().toVariantMap(); a["address"] = path; a["focused"] = false; l << a; }
+                round->got[process] = l;
+            }
+            done();
+        });
+        connect(s, &QLocalSocket::errorOccurred, s, done);
+        QTimer::singleShot(300, s, done); // one that hangs holds up nobody
+        s->connectToServer(path);
+    }
+    one();
+}
+
+void Api::forgetOthers() { if (!m_others.isEmpty()) { m_others.clear(); emit agentsChanged(); } }
+
+void Api::visit(const QVariantMap &agent)
+{
+    const QString pane = agent["pane"].toString(), path = agent["address"].toString();
+    if (path.isEmpty()) { reveal(pane); return; }
+    auto *s = new QLocalSocket(this);
+    connect(s, &QLocalSocket::connected, s, [s, pane] { s->write(line({{"id", 1}, {"method", "visit"}, {"params", QJsonObject{{"pane", pane}}}})); });
+    connect(s, &QLocalSocket::readyRead, s, &QObject::deleteLater);
+    connect(s, &QLocalSocket::errorOccurred, s, &QObject::deleteLater);
+    QTimer::singleShot(3000, s, &QObject::deleteLater);
+    s->connectToServer(path);
+}
+
+void Api::visitNext()
+{
+    ask([this] {
+        const QVariantMap a = nextAgent();
+        if (a.isEmpty()) emit said(tr("No agent needs you"));
+        else visit(a);
+        forgetOthers();
+    });
 }
 
 void Api::reveal(const QString &pane) { if (auto *t = TerminalView::panes().value(pane)) emit revealPane(t); }

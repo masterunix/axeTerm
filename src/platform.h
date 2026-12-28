@@ -1,6 +1,7 @@
 // axeTerm - the few things that differ between Linux and macOS. GPL-3.0-or-later.
 #pragma once
 #include <QHash>
+#include <QLocalSocket>
 #include <QObject>
 #include <QStringList>
 #include <QtQml/qqmlregistration.h>
@@ -17,4 +18,5 @@ void injectShellIntegration(const QString &shell, QStringList &args, QHash<QStri
 QString claudePlugin(); // the folder with the plugin for Claude Code
 QString python(); // the folder of our module
 void notify(const QString &title, const QString &body);
+qint64 peer(const QLocalSocket &socket); // the process at the other end, or 0
 }
