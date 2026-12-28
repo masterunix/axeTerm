@@ -273,7 +273,10 @@ void TerminalView::focusInEvent(QFocusEvent *e)
 void TerminalView::focusOutEvent(QFocusEvent *e)
 {
     QQuickItem::focusOutEvent(e);
-    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && !barred("focus") && m_tmuxPane.isEmpty()) writePty("\x1b[O");
+    if (mode(GHOSTTY_MODE_FOCUS_EVENT) && !barred("focus") && m_tmuxPane.isEmpty()) {
+        m_disturbed.start();
+        writePty("\x1b[O");
+    }
     m_blink.stop();
     m_blinkOn = true;
     damage(true);

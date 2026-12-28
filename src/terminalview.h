@@ -289,6 +289,7 @@ signals:
     void finished(int code);
     void bell();
     void painted();
+    void printed(); // by the program, and not because of something we did: news for whoever is not looking
     void takenUp(); // what runs in here went on without us
     void typed(const QByteArray &bytes);
     void captured(const QString &line);
@@ -460,7 +461,8 @@ private:
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
     struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; QByteArray rest, tail, unsent, slow; QVariantMap agent; } m_before; // of a program that is taken over
-    QElapsedTimer m_savedAt, m_printedAt;
+    QElapsedTimer m_savedAt, m_printedAt, m_disturbed; // the last: a new size, the keyboard gone. Programs draw again then
+    bool m_news = false;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;
     bool m_exited = false, m_waitKey = false, m_commandRunning = false;

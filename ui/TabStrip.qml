@@ -19,7 +19,7 @@ Item {
     readonly property string expand: Config.opts.tabExpand
     readonly property int rail: 46
     readonly property int full: Math.max(120, Config.opts.tabWidth)
-    readonly property bool open: vertical && (expand === "always" || renaming !== null || (expand === "hover" && (hover.hovered || linger.running)))
+    readonly property bool open: vertical && (expand === "always" || renaming !== null || (expand === "hover" && (hover.hovered && hover.meant || linger.running)))
     // Space taken from the terminal. Expanding on hover never changes it.
     readonly property int reserved: !visible ? 0 : vertical ? (expand === "always" ? full : rail) : 34
     property var renaming: null // the page whose name is being typed
@@ -48,7 +48,21 @@ Item {
     Behavior on implicitWidth { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     // Leaving for a moment should not slam it shut.
-    HoverHandler { id: hover; onHoveredChanged: hovered ? linger.stop() : linger.restart() }
+    HoverHandler {
+        id: hover
+        property bool meant: false // not if the mouse rests where the bar opens to for a name that is being typed
+        property var from: null
+        readonly property point at: point.scenePosition
+        onHoveredChanged: {
+            if (hovered) { from = null; meant = strip.renaming === null; linger.stop() }
+            else { if (meant) linger.restart(); meant = false }
+        }
+        onAtChanged: {
+            if (!hovered || meant) return
+            if (!from) from = at // known only now
+            else if (Math.abs(at.x - from.x) + Math.abs(at.y - from.y) > 3) meant = true
+        }
+    }
     Timer { id: linger; interval: 180 }
 
     Rectangle {

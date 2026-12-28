@@ -183,7 +183,7 @@ if(AXETERM_TESTS)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # What only goes wrong when something is really drawn. Mesa draws without a GPU as well.
         set(draw ${CMAKE_CURRENT_SOURCE_DIR}/tests/draw.sh $<TARGET_FILE:test_ui>)
-        add_test(NAME drawing COMMAND ${draw} controlsLeaveNoAfterglow linkColorOnScreen afterglowSurvivesResizing)
+        add_test(NAME drawing COMMAND ${draw} controlsLeaveNoAfterglow linkColorOnScreen overviewShowsHiddenTabs afterglowSurvivesResizing)
         # The same resizing with an allocator that notices writes to freed memory.
         add_library(guard SHARED tests/guard.c)
         target_link_libraries(guard PRIVATE ${CMAKE_DL_LIBS})

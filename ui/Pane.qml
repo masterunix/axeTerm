@@ -102,7 +102,7 @@ FocusScope {
         y: pane.head
         height: enlarged ? Math.max(1, Math.floor(pane.room / pixelZoom)) : pane.room
         transform: Scale { xScale: term.width > 0 ? pane.width / term.width : 1; yScale: term.height > 0 ? pane.room / term.height : 1 }
-        layer.enabled: enlarged
+        layer.enabled: enlarged && visible // Qt draws no layer of a hidden tab, not even for the overview
         layer.smooth: true
         layer.textureSize: Qt.size(term.width * Math.floor(term.pixelZoom), term.height * Math.floor(term.pixelZoom))
         onActiveFocusChanged: if (activeFocus) pane.activated()

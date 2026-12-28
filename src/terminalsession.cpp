@@ -333,6 +333,7 @@ void TerminalView::feed(const char *data, size_t len)
     m_unsaved = true;
     m_unechoed = false;
     m_printedAt.start();
+    m_news |= !m_disturbed.isValid() || m_disturbed.hasExpired(1000);
     if (m_search && !m_searchTimer.isActive()) m_searchTimer.start(); // there may be more to find, or less
     if (auto *s = Session::instance()) s->stir();
     static const QByteArray intro = "\x1b]1337;", control = "\x1bP1000p";

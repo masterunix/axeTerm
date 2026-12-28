@@ -1673,6 +1673,74 @@ for line in sys.stdin:
         type("!");
         QTRY_VERIFY(term()->screenText().contains("travels!"));
     }
+    void aRestingMouseHoldsNoBar_data()
+    {
+        QTest::addColumn<QString>("edge");
+        QTest::newRow("left") << "left";
+        QTest::newRow("right") << "right";
+    }
+    void aRestingMouseHoldsNoBar()
+    {
+        QFETCH(QString, edge);
+        set("tab-position", edge);
+        const auto moveMouse = [&](QPoint p) { this->moveMouse(edge == "left" ? p : QPoint(m_win->width() - p.x(), p.y())); };
+        moveMouse({500, 300});
+        QTRY_COMPARE(strip()->width(), 46.0);
+        moveMouse({120, 300}); // over the text, where the bar opens to
+        QTest::qWait(300);
+        QCOMPARE(strip()->width(), 46.0);
+        act("rename_tab");
+        QTRY_COMPARE(strip()->width(), 220.0);
+        QTest::qWait(100);
+        type("work");
+        key(Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(strip()->width(), 46.0, 1500);
+        QTest::qWait(300);
+        QCOMPARE(strip()->width(), 46.0);
+        act("rename_tab");
+        QTRY_COMPARE(strip()->width(), 220.0);
+        moveMouse({130, 320}); // one that moves has come for it
+        moveMouse({135, 330});
+        key(Qt::Key_Escape);
+        QTest::qWait(500);
+        QCOMPARE(strip()->width(), 220.0);
+        moveMouse({500, 300});
+        QTRY_COMPARE(strip()->width(), 46.0);
+        moveMouse({20, 300});
+        QTRY_COMPARE(strip()->width(), 220.0);
+        moveMouse({500, 300});
+        QTRY_COMPARE(strip()->width(), 46.0);
+    }
+    void theDotMeansNewOutput()
+    {
+        const auto dot = [&](int i) { return js(QString("tabModel.get(%1).page.attention").arg(i)).toBool(); };
+        // Draws again at every new size, as shells do with their prompt
+        set("command", script("drawer.sh", "#!/bin/sh\ntrap 'echo again' WINCH\necho ready\nwhile :; do sleep 0.05; done\n"));
+        act("new_tab");
+        TerminalView *hidden = term();
+        QTRY_VERIFY(hidden->screenText().contains("ready"));
+        QTest::qWait(1100);
+        act("new_tab");
+        QTest::qWait(300);
+        QVERIFY(!dot(1)); // left, and nothing else
+        set("cursor-style", "bar"); // drawn anew, by us
+        QTest::qWait(200);
+        QVERIFY(!dot(1));
+        m_win->resize(900, 560);
+        QTRY_VERIFY(hidden->screenText().contains("again"));
+        QTest::qWait(200);
+        QVERIFY(!dot(1));
+        QTest::qWait(1300);
+        QMetaObject::invokeMethod(hidden, "printForTest", Q_ARG(QByteArray, "news\r\n"));
+        QTRY_VERIFY(dot(1));
+        act("goto_tab:2");
+        QVERIFY(!dot(1));
+        act("goto_tab:3");
+        QTest::qWait(300);
+        QVERIFY(!dot(1));
+        m_cfg->unset("command");
+        m_cfg->unset("cursor-style");
+    }
     void renamingIsLeftAlone()
     {
         print("\x1b]0;before\x07");
@@ -3841,6 +3909,31 @@ for line in sys.stdin:
         QTest::keyRelease(m_win, Qt::Key_Control);
         m_cfg->unset("link-color");
         m_cfg->unset("effects");
+    }
+    void overviewShowsHiddenTabs()
+    {
+        const auto api = m_win->rendererInterface()->graphicsApi();
+        if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        if (qEnvironmentVariableIsSet("NO_PIXELS")) QSKIP("the picture cannot be read here");
+        m_win->resize(600, 400);
+        act("look:plain");
+        set("font-pixels", 8); // drawn through a layer, like the soft text on a scaled screen
+        print("\x1b[48;2;208;64;160m" + QByteArray(1500, ' ') + "\x1b[0m");
+        QTest::qWait(100);
+        act("new_tab");
+        act("tab_overview");
+        auto count = [&] {
+            const QImage i = m_win->grabWindow();
+            int n = 0;
+            for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) {
+                const QColor c = i.pixelColor(x, y);
+                n += std::abs(c.red() - 208) < 12 && std::abs(c.green() - 64) < 12 && std::abs(c.blue() - 160) < 12;
+            }
+            return n;
+        };
+        QTRY_VERIFY2(count() > 1000, qPrintable(QString::number(count())));
+        js("overview.hide()");
+        m_cfg->unset("font-pixels");
     }
     void tabPlacement()
     {

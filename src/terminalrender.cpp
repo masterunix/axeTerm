@@ -437,6 +437,7 @@ void TerminalView::updateGrid()
     m_cols = cols;
     m_rows = rows;
     ghostty_terminal_resize(m_term, uint16_t(cols), uint16_t(rows), uint32_t(m_font->cellWidth()), uint32_t(m_font->cellHeight()));
+    m_disturbed.start();
     if (m_pty) m_pty->resize(cols, rows, cols * m_font->cellWidth(), rows * m_font->cellHeight());
     else if (!m_exited) start();
     damage(true);
@@ -1005,7 +1006,9 @@ void TerminalView::updatePolish()
     }
     m_geometryDirty = true;
     update();
+    const bool news = std::exchange(m_news, false);
     if (changed) { tellAccess(); emit painted(); }
+    if (changed && news) emit printed();
 }
 
 void TerminalView::readImages()

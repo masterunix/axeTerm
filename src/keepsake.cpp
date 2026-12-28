@@ -454,6 +454,7 @@ void TerminalView::takeUp(int fd, pid_t pid)
     showReports();
     emit agentChanged();
     QMetaObject::invokeMethod(this, &TerminalView::takenUp, Qt::QueuedConnection);
+    m_disturbed.start();
     if (m_direct && m_command.isEmpty()) m_command = m_before.command; // to offer it, or to start it again
     m_later.clear();
     // The one before us stopped reading and writing in the middle of whatever it was
