@@ -95,7 +95,11 @@ Item {
         }
         readonly property int pins: { strip.win.groupStamp; strip.tabs.count; return strip.win.pins() }
         readonly property int pinWidth: 48
-        readonly property real tabWidth: Math.max(60, Math.min(230, (width - pins * pinWidth) / Math.max(1, strip.tabs.count - pins)))
+        FontMetrics { id: little; font.family: strip.cfg.opts.fontFamily; font.pixelSize: 11 }
+        function nameWidth(label) { return Math.min(120, Math.ceil(little.advanceWidth("- " + label)) + 18) }
+        // What the names of groups take. Folding one does not change how wide the others are.
+        readonly property int named: { strip.win.groupStamp; strip.tabs.count; return strip.vertical ? 0 : strip.win.groups().reduce((sum, g) => sum + nameWidth(strip.win.labelOf(g)), 0) }
+        readonly property real tabWidth: Math.max(60, Math.min(230, (width - pins * pinWidth - named) / Math.max(1, strip.tabs.count - pins)))
         displaced: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
         move: Transition { NumberAnimation { properties: "x,y"; duration: 140; easing.type: Easing.OutCubic } }
         // Tabs on their way go where it was right to go when they left. If the size changes meanwhile, as when another
@@ -114,17 +118,25 @@ Item {
             readonly property bool editing: strip.renaming === page
             readonly property bool small: page.pinned && !strip.vertical && !editing // only its number
             readonly property bool roomy: !small && (!strip.vertical || strip.width > strip.rail + 2)
-            // The first of a group carries its name; a folded group is only that.
+            // The first of a group carries its name, and that of the one around it; a folded group is only that.
             readonly property string group: page.group
-            readonly property bool first: { strip.win.groupStamp; strip.tabs.count; return group !== "" && (index === 0 || strip.tabs.get(index - 1)?.page?.group !== group) }
-            readonly property bool away: group !== "" && strip.win.folded.includes(group)
-            readonly property int head: !first ? 0 : strip.vertical ? 22 : Math.min(120, groupWidth.width + 18)
+            readonly property string shut: { strip.win.folded; return strip.win.shutBy(group) }
+            readonly property var heads: {
+                strip.win.groupStamp; strip.tabs.count
+                const before = index > 0 ? strip.tabs.get(index - 1)?.page?.group ?? "" : "", l = strip.win.chain(group)
+                return l.slice(0, shut ? l.indexOf(shut) + 1 : l.length).filter(g => !strip.win.inside(before, g))
+            }
+            readonly property bool away: shut !== ""
+            readonly property int head: strip.vertical ? 22 * heads.length : names.width
             readonly property int bodyWidth: strip.vertical ? list.width : away ? 0 : small ? list.pinWidth : editing ? Math.max(200, list.tabWidth) : list.tabWidth
             readonly property int bodyHeight: !strip.vertical ? list.height : away ? 0 : told && strip.expand !== "never" ? 50 : 34
             readonly property alias body: body
             // Not the colors that say how things are going.
-            readonly property color groupColor: { strip.win.groupStamp; strip.cfg.opts; return strip.cfg.signal([6, 5, 14, 13][Math.max(0, strip.win.groups().indexOf(group)) % 4]) }
-            TextMetrics { id: groupWidth; text: "- " + tab.group; font: groupName.font }
+            function toneOf(g) {
+                const all = strip.win.groups(), at = x => Math.max(0, all.indexOf(x)) % 4, out = strip.win.outer(g)
+                return strip.cfg.signal([6, 5, 14, 13][(at(g) + (out && at(out) === at(g) ? 1 : 0)) % 4])
+            }
+            readonly property color groupColor: { strip.win.groupStamp; strip.cfg.opts; return toneOf(group) }
             width: strip.vertical ? bodyWidth : bodyWidth + head
             height: strip.vertical ? bodyHeight + head : bodyHeight
             // What an AI agent in here is up to takes the place of the number.
@@ -145,21 +157,32 @@ Item {
             readonly property bool numbered: strip.cfg.opts.tabNumbers || !roomy
             readonly property bool busy: told ? agent.state === "working" : strip.cfg.opts.tabActivity && page.running
 
-            Rectangle { // name of the group
-                visible: tab.first
-                width: strip.vertical ? tab.width : tab.head; height: strip.vertical ? tab.head : tab.height
-                color: "transparent"
-                readonly property color own: tab.groupColor
-                Rectangle { x: strip.vertical ? 6 : 4; y: strip.vertical ? parent.height - 2 : parent.height - 6; width: parent.width - 2 * x; height: 1; color: parent.own }
-                Letters {
-                    id: groupName
-                    anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 9; right: parent.right; rightMargin: 6 }
-                    text: (tab.away ? "+" : "-") + (tab.roomy ? " " + tab.group : tab.group.slice(0, 2))
-                    elide: Text.ElideRight
-                    font.pixelSize: 11
-                    color: parent.own
+            Grid { // names of the groups that begin here
+                id: names
+                columns: strip.vertical ? 1 : 2
+                Repeater {
+                    model: 2
+                    Item {
+                        id: name
+                        required property int index
+                        readonly property string group: tab.heads[index] ?? ""
+                        readonly property string label: strip.win.labelOf(group)
+                        readonly property int step: strip.vertical && tab.roomy && strip.win.outer(group) ? 10 : 0
+                        readonly property color own: { strip.win.groupStamp; strip.cfg.opts; return tab.toneOf(group) }
+                        visible: group !== ""
+                        width: strip.vertical ? tab.bodyWidth : list.nameWidth(label); height: strip.vertical ? 22 : tab.height
+                        Rectangle { x: strip.vertical ? 6 + name.step : 4; y: strip.vertical ? parent.height - 2 : parent.height - 6; width: parent.width - x - (strip.vertical ? 6 : 4); height: 1; color: name.own }
+                        Letters {
+                            id: letters
+                            anchors { verticalCenter: parent.verticalCenter; left: parent.left; leftMargin: 9 + name.step; right: parent.right; rightMargin: 6 }
+                            text: (strip.win.folded.includes(name.group) ? "+" : "-") + (tab.roomy ? " " + name.label : name.label.slice(0, 2))
+                            elide: Text.ElideRight
+                            font.pixelSize: 11
+                            color: name.own
+                        }
+                        MouseArea { anchors.fill: parent; onClicked: strip.win.fold(name.group, !strip.win.folded.includes(name.group)) }
+                    }
                 }
-                MouseArea { anchors.fill: parent; onClicked: strip.win.fold(tab.group, !tab.away) }
             }
             Rectangle { // who belongs to it
                 visible: tab.group !== "" && !tab.away

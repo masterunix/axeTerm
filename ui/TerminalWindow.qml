@@ -61,7 +61,7 @@ Window {
         ["Zoom pane", "toggle_zoom"], ["Equalize panes", "equalize_panes"],
         ["Move divider left", "resize_split:left"], ["Move divider right", "resize_split:right"],
         ["Move divider up", "resize_split:up"], ["Move divider down", "resize_split:down"], ["Float pane, or put it back", "float_pane"], ["New floating pane", "new_float"], ["Show or hide floating panes", "toggle_floats"],
-        ["Put tab into a group…", "group_tab"], ["Take tab out of its group", "ungroup_tab"], ["Fold or unfold group", "fold_group"], ["Type in all panes at once", "toggle_broadcast"], ["Type in all tabs at once", "toggle_broadcast_all"],
+        ["Put tab into a group…", "group_tab"], ["Take tab out of its group", "ungroup_tab"], ["Put group into another group…", "nest_group"], ["Take group out of the other one", "unnest_group"], ["Fold or unfold group", "fold_group"], ["Type in all panes at once", "toggle_broadcast"], ["Type in all tabs at once", "toggle_broadcast_all"],
         ["Type in this pane together with others", "toggle_hears"], ["Move tab to a new window", "tab_to_new_window"], ["Bring all windows together", "merge_windows"], ["Next tab group", "next_group"],
         ["Move pane to a new tab", "pane_to_new_tab"], ["Move pane to a new window", "pane_to_new_window"], ["Move pane to another tab…", "pane_to_tab"],
         ["Swap pane with the one to the left", "swap_pane:left"], ["Swap pane with the one to the right", "swap_pane:right"], ["Swap pane with the one above", "swap_pane:up"], ["Swap pane with the one below", "swap_pane:down"],
@@ -112,33 +112,60 @@ Window {
         for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; l.push({ title: p.title, current: i === current, group: p.group, panes: p.panes.map(q => q.term.paneId) }) }
         return { active: active, tabs: l }
     }
-    function groups() { const l = []; for (let i = 0; i < tabs.count; ++i) { const g = tabs.get(i).page.group; if (g && !l.includes(g)) l.push(g) } return l }
+    // "work/api" is the group "api" inside the group "work". No deeper than that.
+    function chain(g) { const i = g.indexOf("/"); return !g ? [] : i > 0 && i < g.length - 1 ? [g.slice(0, i), g] : [g] }
+    function inside(g, name) { return chain(g).includes(name) }
+    function shared(a, b) { const l = chain(a).filter(g => inside(b, g)); return l.length ? l[l.length - 1] : "" }
+    function outer(g) { const l = chain(g); return l.length > 1 ? l[0] : "" }
+    function labelOf(g) { const o = outer(g); return o ? g.slice(o.length + 1) : g }
+    function shutBy(g) { return chain(g).find(x => folded.includes(x)) || "" }
+    function groups() { const l = []; for (let i = 0; i < tabs.count; ++i) for (const g of chain(tabs.get(i).page.group)) if (!l.includes(g)) l.push(g); return l }
     // Tabs of a group stay together.
     function setGroup(i, name) {
         const p = tabs.get(i).page
+        name = name.split("/").map(s => s.trim()).filter(s => s).join("/")
         if (name && p.pinned) { setPinned(i, false); i = indexOf(p) }
         p.group = name
-        let last = -1
-        for (let k = 0; k < tabs.count; ++k) if (k !== i && tabs.get(k).page.group === name) last = k
+        let last = -1, near = -1
+        for (let k = 0; k < tabs.count; ++k) if (k !== i) {
+            if (groupAt(k) === name) last = k
+            if (inside(groupAt(k), outer(name))) near = k
+        }
+        if (last < 0) last = near // the first of its kind in there
         if (name && last >= 0) moveTab(i, i < last ? last : last + 1)
         else stepOut(p)
         ++groupStamp
-        if (page && page.group && folded.includes(page.group)) fold(page.group, false) // the tab in front stays in sight
+        showFront()
     }
+    function showFront() { if (page && shutBy(page.group)) folded = folded.filter(g => !inside(page.group, g)) } // the tab in front stays in sight
     function groupAt(i) { return i >= 0 && i < tabs.count ? tabs.get(i).page.group : "" }
     // From the middle of another group to behind it
     function stepOut(p) {
-        const i = indexOf(p), g = groupAt(i - 1)
-        if (!g || g === p.group || g !== groupAt(i + 1)) return
+        const i = indexOf(p), g = chain(shared(groupAt(i - 1), groupAt(i + 1))).find(x => !inside(p.group, x))
+        if (!g) return
         let last = i
-        while (groupAt(last + 1) === g) ++last
+        while (inside(groupAt(last + 1), g)) ++last
         moveTab(i, last)
+    }
+    function renameGroup(from, to) {
+        const shut = folded.includes(from)
+        for (const p of allPages().filter(q => q.group === from)) setGroup(indexOf(p), to)
+        folded = folded.filter(g => g !== from)
+        if (shut && !inside(page.group, to) && !folded.includes(to)) folded = folded.concat([to])
+    }
+    function nest(name) {
+        const g = page.group
+        if (!g) say("This tab is in no group")
+        else if (outer(g)) say("This group is inside another one already")
+        else if (groups().some(x => outer(x) === g)) say("This group has groups inside")
+        else if (outer(name) || name === g) say("Not into that one")
+        else renameGroup(g, name + "/" + g)
     }
     function fold(name, on) {
         if (!on) { folded = folded.filter(g => g !== name); return }
-        if (page.group === name) { // go somewhere that stays in sight
+        if (inside(page.group, name)) { // go somewhere that stays in sight
             let to = -1
-            for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.group !== name && (to < 0 || Math.abs(i - current) < Math.abs(to - current))) to = i
+            for (let i = 0; i < tabs.count; ++i) if (!inside(groupAt(i), name) && (to < 0 || Math.abs(i - current) < Math.abs(to - current))) to = i
             if (to < 0) { say("There is no tab outside this group"); return }
             selectTab(to)
         }
@@ -367,8 +394,8 @@ Window {
     // A new tab: behind the pinned ones, and between two of a group it belongs to them
     function addNear(at) {
         at = Math.max(at, pins())
-        const p = addPage(at), g = groupAt(at - 1)
-        if (g && g === groupAt(at + 1)) { p.group = g; ++groupStamp }
+        const p = addPage(at), g = shared(groupAt(at - 1), groupAt(at + 1))
+        if (g) { p.group = g; ++groupStamp }
         return p
     }
     function newTab(dir, cmd, profile) {
@@ -564,8 +591,7 @@ Window {
         if (page && tabs.get(i).page !== page) before = page
         current = i
         tabs.get(i).page.used = Date.now()
-        const g = tabs.get(i).page.group
-        if (g && folded.includes(g)) fold(g, false)
+        showFront()
         if (tabs.get(i).page.tmux) tabs.get(i).page.tmux.run("select-window -t " + tabs.get(i).page.tmuxWindow)
         for (let k = 0; k < tabs.count; ++k) tabs.get(k).page.visible = k === i
         refocus()
@@ -580,9 +606,11 @@ Window {
         else if (from < current && to >= current) --current
         else if (from > current && to <= current) ++current
         // Between two of a group it joins them; away from its own it leaves.
-        const p = tabs.get(to).page, near = i => i >= 0 && i < tabs.count ? tabs.get(i).page.group : ""
-        if (near(to - 1) && near(to - 1) === near(to + 1)) p.group = near(to - 1)
-        else if (p.group && near(to - 1) !== p.group && near(to + 1) !== p.group && groups().length && allPages().filter(q => q.group === p.group).length > 1) p.group = ""
+        const p = tabs.get(to).page, both = shared(groupAt(to - 1), groupAt(to + 1))
+        if (both && !inside(p.group, both)) p.group = both
+        else for (const g of chain(p.group).reverse())
+            if (!inside(groupAt(to - 1), g) && !inside(groupAt(to + 1), g) && allPages().some(q => q !== p && inside(q.group, g))) p.group = outer(g)
+        showFront()
         ++groupStamp
     }
     function cover() { for (const o of [dialog, colors, reader, replay, overview, agentList, composer]) if (o.open) return o; return null } // nobody types into what is behind it
@@ -699,7 +727,7 @@ Window {
             selectTab(tabs.count - 1)
             break
         case "next_group": {
-            const l = groups()
+            const l = groups().filter(g => allPages().some(p => p.group === g))
             if (!l.length) { toast.show("There are no groups"); break }
             const g = l[(l.indexOf(page.group) + 1) % l.length]
             for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.group === g) { selectTab(i); break }
@@ -751,13 +779,15 @@ Window {
         case "group_tab": if (arg) setGroup(current, arg); else palette.choose("Name of the group", [], q => (q.trim() && !groups().includes(q.trim()) ? [q.trim()] : []).concat(groups().filter(g => g.toLowerCase().includes(q.trim().toLowerCase()))).map(g => ({ title: g, hint: groups().includes(g) ? "" : "new", run: () => setGroup(current, g) }))); break
         case "ungroup_tab": {
             const g = page.group
-            page.group = ""
+            page.group = outer(g)
             let last = -1
-            for (let k = 0; k < tabs.count; ++k) if (g && tabs.get(k).page.group === g) last = k
+            for (let k = 0; k < tabs.count; ++k) if (inside(groupAt(k), g)) last = k
             if (last > current) moveTab(current, last)
             ++groupStamp
             break
         }
+        case "nest_group": if (arg) nest(arg); else palette.choose("Into which group", [], q => (q.trim() && !groups().includes(q.trim()) ? [q.trim()] : []).concat(groups().filter(g => !outer(g) && g !== page.group && g.toLowerCase().includes(q.trim().toLowerCase()))).map(g => ({ title: g, hint: groups().includes(g) ? "" : "new", run: () => nest(g) }))); break
+        case "unnest_group": { const g = page.group; if (outer(g)) renameGroup(g, labelOf(g)); else say("This group is not inside another one"); break }
         case "fold_group": { const g = arg || page.group; if (g) fold(g, !folded.includes(g)); else toast.show("This tab is in no group"); break }
         case "toggle_broadcast_all": broadcastAll = !broadcastAll; toast.show(broadcastAll ? "Typing goes to every pane of every tab" : "Typing goes to one pane"); break
         case "pane_to_new_tab": movePane(null); break

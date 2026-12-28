@@ -2134,6 +2134,89 @@ for line in sys.stdin:
         QCOMPARE(heads(), 2);
         QCOMPARE(js("groups().length").toInt(), 2);
     }
+    void movingIntoAFoldedGroup()
+    {
+        for (int i = 0; i < 2; ++i) act("new_tab");
+        for (int i : {1, 2}) { act(QString("goto_tab:%1").arg(i)); act("group_tab:web"); }
+        act("goto_tab:3");
+        act("fold_group:web");
+        QCOMPARE(js("folded.length").toInt(), 1);
+        js("moveTab(2, 1)"); // between the two, out of sight
+        QCOMPARE(js("page.group").toString(), QString("web"));
+        QCOMPARE(js("folded.length").toInt(), 0); // the tab in front is always seen
+    }
+    void groupsInsideGroups()
+    {
+        for (int i = 0; i < 5; ++i) act("new_tab");
+        for (int i = 0; i < 6; ++i) js(QString("tabModel.get(%1).page.customTitle = 't%1'").arg(i));
+        const auto order = [&] { return js("outline().tabs.map(t => t.title + (t.group ? ':' + t.group : '')).join(' ')").toString(); };
+        const auto put = [&](const char *title, const char *group) { js(QString("setGroup(outline().tabs.findIndex(t => t.title === '%1'), '%2')").arg(title, group)); };
+        put("t0", "work"); put("t1", "work"); put("t4", "work / api"); put("t2", "work/api");
+        QCOMPARE(order(), QString("t0:work t1:work t4:work/api t2:work/api t3 t5"));
+        put("t5", "work"); // to the others that are only in the outer one
+        QCOMPARE(order(), QString("t0:work t1:work t5:work t4:work/api t2:work/api t3"));
+        put("t3", "work/db"); // a second one inside, behind everything of the outer one
+        QCOMPARE(order(), QString("t0:work t1:work t5:work t4:work/api t2:work/api t3:work/db"));
+        js("moveTab(0, 3)"); // between two of the inner one
+        QCOMPARE(order(), QString("t1:work t5:work t4:work/api t0:work/api t2:work/api t3:work/db"));
+        js("moveTab(3, 1)"); // out of the inner one, still in the outer one
+        QCOMPARE(order(), QString("t1:work t0:work t5:work t4:work/api t2:work/api t3:work/db"));
+        act("goto_tab:4");
+        act("ungroup_tab"); // one step out
+        QCOMPARE(order(), QString("t1:work t0:work t5:work t2:work/api t4:work t3:work/db"));
+        act("ungroup_tab"); // and all the way
+        QCOMPARE(order(), QString("t1:work t0:work t5:work t2:work/api t3:work/db t4"));
+        for (const char *edge : {"top", "left"}) {
+            set("tab-position", edge);
+            const auto size = [&](int i) { auto *t = js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>(); return !t ? -1. : edge == QString("top") ? t->width() : t->height(); };
+            act("goto_tab:6");
+            const double plain = size(5);
+            QTRY_VERIFY(size(0) > plain && size(3) > plain && size(4) > plain); // each with a name
+            QCOMPARE(size(1), plain);
+            if (edge == QString("top")) { // the names do not push anything out of sight
+                double all = 0;
+                for (int i = 0; i < 6; ++i) all += size(i);
+                const double room = js("strip.rowAt(0)").value<QQuickItem *>()->parentItem()->parentItem()->width();
+                QVERIFY2(all <= room + 1, qPrintable(QString("%1 in %2").arg(all).arg(room)));
+            }
+            act("fold_group:work/api");
+            QTRY_VERIFY(size(3) > 0 && size(3) < plain);
+            QCOMPARE(size(1), plain);
+            QVERIFY(size(4) > plain);
+            act("fold_group:work"); // hides the names inside as well
+            QTRY_COMPARE(size(3), 0.);
+            QCOMPARE(size(4), 0.);
+            QVERIFY(size(0) > 0 && size(0) < plain);
+            QCOMPARE(js("current").toInt(), 5);
+            act("goto_tab:4"); // opens both
+            QCOMPARE(js("folded.length").toInt(), 0);
+            QTRY_VERIFY(size(3) > plain);
+        }
+        // Round through those that have tabs
+        act("goto_tab:6");
+        QStringList seen;
+        for (int i = 0; i < 4; ++i) { act("next_group"); seen << js("page.group").toString(); }
+        QCOMPARE(seen.join(' '), QString("work work/api work/db work"));
+        // A whole group into another one and out again
+        put("t4", "home");
+        act("goto_tab:6");
+        act("nest_group:work");
+        QCOMPARE(js("page.group").toString(), QString("work/home"));
+        act("unnest_group");
+        QCOMPARE(order(), QString("t1:work t0:work t5:work t2:work/api t3:work/db t4:home"));
+        act("goto_tab:1");
+        act("nest_group:home"); // has groups of its own
+        QCOMPARE(order(), QString("t1:work t0:work t5:work t2:work/api t3:work/db t4:home"));
+        act("goto_tab:4");
+        act("unnest_group");
+        QCOMPARE(order(), QString("t1:work t0:work t5:work t3:work/db t2:api t4:home"));
+        // A new tab belongs to what is on both sides of it
+        set("tab-new-position", "current");
+        act("goto_tab:3");
+        act("new_tab");
+        QCOMPARE(js("page.group").toString(), QString("work"));
+        m_cfg->unset("tab-new-position");
+    }
     void pinnedTabsComeFirst()
     {
         for (int i = 0; i < 3; ++i) act("new_tab");
