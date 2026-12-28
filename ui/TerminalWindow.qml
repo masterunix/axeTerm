@@ -1158,7 +1158,11 @@ Window {
     }
     Component { id: pageComponent; TabPage { host: win; anchors.fill: parent; visible: false; opaque: effects.glassy; soft: effects.soft; res: effects.res; ratio: effects.ratio } }
 
-    Effects { id: effects; width: stage.width; height: stage.height; content: stage; cfg: win.cfg; still: strip; still2: status }
+    Effects {
+        id: effects
+        width: stage.width; height: stage.height; content: stage; cfg: win.cfg; still: strip; still2: status
+        plains: win.page ? win.page.plains.map(r => Qt.rect(area.x + r.x, area.y + r.y, r.width, r.height)) : []
+    }
     }
     Loader {
         anchors.fill: parent

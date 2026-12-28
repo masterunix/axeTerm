@@ -17,6 +17,13 @@ Item {
         if (!item || !item.visible || width <= 0 || height <= 0) return Qt.vector4d(-1, -1, -1, -1)
         return Qt.vector4d(item.x / width, item.y / height, (item.x + item.width) / width, (item.y + item.height) / height)
     }
+    // Up to four web pages in panes: white is what they are written on, and would be the brightest light there is. They are shown as they are.
+    property var plains: []
+    readonly property matrix4x4 plain: {
+        const at = i => { const r = plains[i]; return r && width > 0 && height > 0 ? [r.x / width, r.y / height, (r.x + r.width) / width, (r.y + r.height) / height] : [-1, -1, -1, -1] }
+        const [a, b, c, d] = [0, 1, 2, 3].map(at)
+        return Qt.matrix4x4(a[0], b[0], c[0], d[0], a[1], b[1], c[1], d[1], a[2], b[2], c[2], d[2], a[3], b[3], c[3], d[3])
+    }
     readonly property var o: fx.cfg.opts
     readonly property bool on: o.effects && (o.bloom > 0 || o.persistence > 0 || o.scanlines > 0 || o.noise > 0
         || o.glowLine > 0 || o.flicker > 0 || o.jitter > 0 || o.horizontalSync > 0 || o.rgbShift > 0
@@ -93,13 +100,26 @@ Item {
                 textureSize: fx.soft ? Qt.size(root.width * fx.res, root.height * fx.res) : Qt.size(0, 0)
             }
 
+            ShaderEffect {
+                id: veil
+                visible: fx.plains.length > 0 && fx.o.bloom > 0
+                width: root.width; height: root.height
+                blending: false
+                property var source: raw
+                property color ground: fx.cfg.background
+                property matrix4x4 plain: fx.plain
+                vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"
+                fragmentShader: "qrc:/axeterm/shaders/veil.frag.qsb"
+            }
+            ShaderEffectSource { id: veiled; sourceItem: veil.visible ? veil : null; hideSource: true; visible: false; smooth: true }
+
             FastBlur {
                 id: blur
                 visible: fx.o.bloom > 0
                 width: root.width * 0.5
                 height: root.height * 0.5
                 radius: Math.max(0, Math.min(100, fx.o.glowRadius))
-                source: raw
+                source: veil.visible ? veiled : raw
                 transparentBorder: true
             }
             ShaderEffectSource {
@@ -125,6 +145,8 @@ Item {
                 property color beam: fx.cfg.foreground
                 property vector4d still: fx.part(fx.still)
                 property vector4d still2: fx.part(fx.still2)
+                property real full: 1 + fx.o.bloom * 2.5 // as in the picture itself
+                property matrix4x4 plain: fx.plain
                 vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"
                 fragmentShader: "qrc:/axeterm/shaders/persist.frag.qsb"
             }
@@ -201,6 +223,7 @@ Item {
                 property color beam: fx.cfg.foreground
                 property vector4d still: fx.part(fx.still)
                 property vector4d still2: fx.part(fx.still2)
+                property matrix4x4 plain: fx.plain
                 vertexShader: "qrc:/axeterm/shaders/screen.vert.qsb"
                 fragmentShader: "qrc:/axeterm/shaders/screen.frag.qsb"
             }

@@ -68,7 +68,7 @@ if(NOT APPLE) # blur behind see-through windows on Wayland
 endif()
 
 qt_add_shaders(axetermcore shaders PREFIX "/axeterm" GLSL "300es,330" HLSL 50 MSL 12 FILES
-    shaders/cells.vert shaders/cells.frag shaders/screen.vert shaders/screen.frag shaders/blur.frag shaders/persist.frag)
+    shaders/cells.vert shaders/cells.frag shaders/screen.vert shaders/screen.frag shaders/blur.frag shaders/persist.frag shaders/veil.frag)
 
 file(GLOB ui RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS ui/*.qml)
 qt_add_resources(axetermcore ui PREFIX "/axeterm" FILES ${ui})
@@ -183,7 +183,7 @@ if(AXETERM_TESTS)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # What only goes wrong when something is really drawn. Mesa draws without a GPU as well.
         set(draw ${CMAKE_CURRENT_SOURCE_DIR}/tests/draw.sh $<TARGET_FILE:test_ui>)
-        add_test(NAME drawing COMMAND ${draw} controlsLeaveNoAfterglow linkColorOnScreen overviewShowsHiddenTabs afterglowSurvivesResizing)
+        add_test(NAME drawing COMMAND ${draw} controlsLeaveNoAfterglow afterglowKeepsItsColor webPagesKeepTheirColors linkColorOnScreen overviewShowsHiddenTabs afterglowSurvivesResizing)
         # The same resizing with an allocator that notices writes to freed memory.
         add_library(guard SHARED tests/guard.c)
         target_link_libraries(guard PRIVATE ${CMAKE_DL_LIBS})

@@ -43,6 +43,7 @@ layout(std140, binding = 0) uniform buf {
     vec4 beam;
     vec4 still;
     vec4 still2;
+    mat4 plain; // web pages, a column each
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D glow;
@@ -55,7 +56,14 @@ float rand2(vec2 v) { return fract(sin(dot(v, vec2(12.9898, 78.233))) * 43758.54
 // Everything a pixel adds to the background.
 vec3 light(sampler2D s, vec2 at) { vec4 c = texture(s, at); return c.rgb - ground.rgb * c.a; }
 
+// Light fades in its own color. With each channel at the pace of the beam's, yellow turned green on an amber screen, and white blue.
+vec3 dim(vec3 c, vec3 full, float fade) {
+    vec3 r = c / max(full, vec3(0.25 * max(full.r, max(full.g, full.b)) + 0.0001));
+    return c * max(0.0, 1.0 - fade / clamp(max(r.r, max(r.g, r.b)), 0.0001, 1.0));
+}
+
 void main() {
+    if (within(plain[0]) || within(plain[1]) || within(plain[2]) || within(plain[3])) { fragColor = texture(source, uv) * qt_Opacity; return; }
     vec3 span = beam.rgb - ground.rgb;
     vec3 way = mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), span)); // paper-like looks run downwards
     float reach = length(vec2(0.5) - uv);
@@ -103,7 +111,7 @@ void main() {
     if (burnIn > 0.0 && !within(still) && !within(still2)) {
         vec4 old = texture(trail, uv);
         float fade = clamp((time - burnInLastUpdate) * burnInTime, 0.0, 1.0);
-        vec3 lag = 0.65 * ((old.rgb - ground.rgb) * way - abs(span) * fade) * (1.0 - old.a);
+        vec3 lag = 0.65 * dim((old.rgb - ground.rgb) * way, abs(span), fade) * (1.0 - old.a);
         c = max(c * way, lag) * way;
     }
     c += span * add;

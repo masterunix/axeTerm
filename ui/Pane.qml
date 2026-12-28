@@ -383,6 +383,7 @@ FocusScope {
             }
         }
     }
+    readonly property rect sheet: web.item ? Qt.rect(web.x, web.y + web.item.view.y, web.item.view.width, web.item.view.height) : Qt.rect(0, 0, 0, 0) // where a web page is
     Loader {
         id: web
         anchors.fill: parent

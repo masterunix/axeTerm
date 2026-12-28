@@ -46,6 +46,7 @@ Item {
     readonly property bool inView: visible && Window.active
     onInViewChanged: look()
     function look() { if (!inView) return; finished = false; if (current) current.term.agentSeen() }
+    readonly property var plains: panes.filter(p => p.visible && p.sheet.height > 0).map(p => Qt.rect(p.x + p.sheet.x, p.y + p.sheet.y, p.sheet.width, p.sheet.height)) // web pages, see Effects.qml
     readonly property int title_: 22 // of a floating pane
     property int moved: 0
     property int revision: 0

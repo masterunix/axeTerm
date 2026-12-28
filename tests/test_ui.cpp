@@ -764,7 +764,9 @@ for line in sys.stdin:
         QTRY_COMPARE(term()->busyProcess(), QString());
         run("MINE=yes; echo it-is-$MINE-");
         QTRY_VERIFY(term()->screenText().contains("it-is-yes-"));
+        QTRY_COMPARE(term()->unfinished(), QStringList()); // tmux tells once a second; until then it asks first
         act("restart");
+        QVERIFY(!js("dialog.open").toBool());
         QTest::qWait(300);
         run("echo now-$MINE-");
         QTRY_VERIFY(term()->screenText().contains("now--"));
@@ -1145,6 +1147,76 @@ for line in sys.stdin:
             const double now = light();
             QVERIFY2(now < dark + 15, qPrintable(QString("%1 after %2").arg(now).arg(dark)));
         }
+        act("look:neon-cyan");
+    }
+    void webPagesKeepTheirColors()
+    {
+        // White, which most pages are written on, was a glaring yellow on an amber screen and lit up what was beside it.
+        const auto api = m_win->rendererInterface()->graphicsApi();
+        if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        if (qEnvironmentVariableIsSet("NO_PIXELS")) QSKIP("the picture cannot be read here");
+        act("look:amber");
+        for (const char *k : {"noise", "flicker", "jitter", "glow-line", "horizontal-sync"}) set(k, 0);
+        set("bloom", 1);
+        m_cfg->setListed("trigger", "highlight-line:#ffffff ^WHITE", true);
+        m_win->resize(760, 500);
+        QTest::qWait(300);
+        QByteArray lines = "\x1b[2J\x1b[H";
+        for (int i = 0; i < 8; ++i) lines += "WHITE\r\n";
+        print(lines);
+        const double bottom = std::ceil(term()->mapToScene({0, term()->rowTop(8)}).y());
+        const auto color = [&](double x, double y) { const QImage f = m_win->grabWindow(); const double k = m_win->effectiveDevicePixelRatio(); return f.pixelColor(int(x * k), int(y * k)); };
+        QTRY_VERIFY(color(600, bottom - 30).red() > 200);
+        const QColor tube = color(600, bottom - 30);
+        QVERIFY2(tube.blue() < 120, qPrintable(tube.name())); // amber, whatever is written
+        const int lit = qGray(color(600, bottom + 12).rgb());
+        // As if a page were there
+        js("effects.plains = [Qt.rect(400, 0, 360, " + QString::number(bottom) + ")]");
+        QTRY_COMPARE(color(600, bottom - 30).name(), QString("#ffffff"));
+        const QColor beside = color(200, bottom - 30); // everything is as before
+        QVERIFY2(qAbs(beside.red() - tube.red()) + qAbs(beside.green() - tube.green()) + qAbs(beside.blue() - tube.blue()) < 25, qPrintable(beside.name() + " was " + tube.name()));
+        QTRY_VERIFY_WITH_TIMEOUT(qGray(color(600, bottom + 12).rgb()) < lit - 10, 3000); // and it gives no light
+        m_cfg->setListed("trigger", "highlight-line:#ffffff ^WHITE", false);
+        for (const char *k : {"noise", "flicker", "jitter", "glow-line", "horizontal-sync", "bloom"}) m_cfg->unset(k);
+        act("look:neon-cyan");
+    }
+    void afterglowKeepsItsColor()
+    {
+        // Every channel faded at the pace of the beam's own: on an amber screen what had been yellow left a green ghost, and white a blue one.
+        const auto api = m_win->rendererInterface()->graphicsApi();
+        if (api == QSGRendererInterface::Null || api == QSGRendererInterface::Software) QSKIP("nothing is drawn here");
+        if (qEnvironmentVariableIsSet("NO_PIXELS")) QSKIP("the picture cannot be read here");
+        act("look:amber");
+        const QStringList off = {"noise", "flicker", "jitter", "glow-line", "bloom", "ambient", "scanlines", "rgb-shift", "horizontal-sync", "vignette"};
+        for (const QString &k : off) set(k.toLatin1(), 0);
+        set("persistence", 1);
+        m_cfg->setListed("trigger", "highlight-line:#ffee00 ^YELLOW", true);
+        m_cfg->setListed("trigger", "highlight-line:#ffffff ^WHITE", true);
+        m_win->resize(760, 500);
+        QTest::qWait(300);
+        const auto at = [&](int row) { // the middle of an empty part of the line
+            const QImage f = m_win->grabWindow();
+            const double k = m_win->effectiveDevicePixelRatio();
+            const QPointF p = term()->mapToScene({term()->width() * 0.8, (row + 0.5) * term()->cellSize().height() + 4});
+            return f.pixelColor(int(p.x() * k), int(p.y() * k));
+        };
+        const auto name = [](const QColor &c) { return qPrintable(c.name()); };
+        const QColor dark = at(1);
+        print("\x1b[2J\x1b[H\r\nYELLOW\r\nWHITE\r\n");
+        QTRY_VERIFY(at(1).red() > 180 && at(2).red() > 180);
+        const QColor yellow = at(1), white = at(2);
+        print("\x1b[2J\x1b[H");
+        QTest::qWait(500); // about a third of the way
+        const QColor was = at(1), and_ = at(2);
+        QVERIFY2(was.red() > dark.red() + 15, name(was)); // still there
+        QVERIFY2(was.red() >= was.green() && was.green() > was.blue() + 8, name(was));
+        const auto hue = [&](const QColor &c, const QColor &of) { return (c.green() - dark.green()) / qMax(1.0, double(c.red() - dark.red())) / ((of.green() - dark.green()) / double(of.red() - dark.red())); };
+        QVERIFY2(hue(was, yellow) > 0.75 && hue(was, yellow) < 1.3, qPrintable(was.name() + " after " + yellow.name()));
+        QVERIFY2(hue(and_, white) > 0.75 && hue(and_, white) < 1.3 && and_.blue() < and_.red() + 12, qPrintable(and_.name() + " after " + white.name()));
+        m_cfg->setListed("trigger", "highlight-line:#ffee00 ^YELLOW", false);
+        m_cfg->setListed("trigger", "highlight-line:#ffffff ^WHITE", false);
+        for (const QString &k : off) m_cfg->unset(k);
+        m_cfg->unset("persistence");
         act("look:neon-cyan");
     }
     // Qt freed the afterglow's texture while the frame still used it whenever the

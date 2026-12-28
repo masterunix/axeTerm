@@ -1275,6 +1275,7 @@ def allInOne(w):
     a.shows("from-b", two)
     a.send("\x03echo here-$((40+2))\r", two)
     a.shows("here-42", two)
+    w.wait(lambda: a.text(two).rstrip().endswith("box$"), "the prompt")  # after which no agent is there any more
     # Programs know the address they were started with
     for t in (a, b, c):
         assert w.answers(t.path), t.path
