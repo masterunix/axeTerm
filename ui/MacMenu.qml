@@ -23,6 +23,8 @@ QtObject {
         sub("axeTerm", [
             { title: "About axeTerm", native: "orderFrontStandardAboutPanel:" },
             null,
+            i("Check for Updates…", "check_updates"),
+            null,
             i("Settings…", "settings"),
             i("Edit Configuration File", "open_config"),
             i("Reload Configuration", "reload_config"),

@@ -295,6 +295,15 @@ agents, folders and the list of jobs work there too. Closing the window only det
 
 More in [ai.md](ai.md) and [plugins.md](plugins.md).
 
+## Updates
+
+"Check for updates…" in the command palette, or in the axeTerm menu on a Mac, asks GitHub what is new since your version and shows it. *Update* then brings it into the folder that yours was
+built from, builds it there, runs all the tests and installs it, in a tab where you can watch. If anything goes wrong the version you have stays. Afterwards it changes over when you
+press Enter, and what runs in your tabs goes on. `check-for-updates = true` looks once a day by itself and only says so. Otherwise axeTerm never asks anybody.
+
+If a window ever stands still for more than two seconds, axeTerm writes down which of its functions it was in, in `~/.local/state/axeterm/standstills`. There is no text of yours in it, and it
+goes nowhere; it is what a bug report needs.
+
 ## Shortcuts
 
 Settings, Keys: click a shortcut and press the new one, which replaces all the action had. Or in the file:
@@ -346,7 +355,7 @@ Without a default (on a Mac most of these have the key iTerm2 gives them): `sett
 `broadcast_off`, `toggle_hears`, `new_tab_beside`, `new_tab_same`, `new_window_same`, `duplicate_window`, `split_with:right` (`down`; asks for a profile), `previous_group`, `tmux_window`, `ssh_disconnect`,
 `save_selection:file`, `open_selection`, `select_output`, `select_command`, `next_match`, `previous_match`, `clear_search`, `jump_to_mark`, `clear_scrollback`, `reset_charset`, `reset_size`, `edit:undo` (`redo` `cut`), `toggle:cursor-guide` (any option that is on or off),
 `toggle_tool:notes`, `mode:Bracketed paste`, `rename_window:title`, `minimize`, `bring_all_to_front`, `save_window:name`, `load_arrangement`, `window_style:centered` (`normal` `fullscreen` `maximized` `plain` `top` `bottom` `left` `right`, `full-top` and so on; `-plain` after it for no
-title bar), `arrange_windows:row` (`cascade`), `resize_window:wider` (`narrower` `taller` `shorter`), `connect_claude`, `about`, `help`, `tab_to_new_window`, `tab_to_window` (`tab_to_window:pane` to the window that has this one), `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
+title bar), `arrange_windows:row` (`cascade`), `resize_window:wider` (`narrower` `taller` `shorter`), `connect_claude`, `check_updates`, `about`, `help`, `tab_to_new_window`, `tab_to_window` (`tab_to_window:pane` to the window that has this one), `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all` `color`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
 `find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `nest_group:name`, `unnest_group`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,

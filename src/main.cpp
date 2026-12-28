@@ -6,6 +6,7 @@
 #include "fonts.h"
 #include "session.h"
 #include "terminalview.h"
+#include "watch.h"
 #include <QCommandLineParser>
 #include <QDir>
 #include <QDirIterator>
@@ -100,7 +101,7 @@ int main(int argc, char *argv[])
     App::heed();
     Platform::completeEnvironment();
     QCoreApplication::setApplicationName("axeTerm");
-    QCoreApplication::setApplicationVersion(AXETERM_VERSION);
+    QCoreApplication::setApplicationVersion(App::version());
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QQuickWindow::setDefaultAlphaBuffer(true); // for background-opacity
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts); // for web pages in panes, should there be any
@@ -195,6 +196,11 @@ int main(int argc, char *argv[])
     if (cli.isSet(revive) && (!cfg.value("restore-at-once").toBool() || !Session::left(cli.value(revive)) || Session::peek(cli.value(revive)).isEmpty())) return 0;
     axeterm.listen();
     Session::heedSignals();
+    Watch::begin(QFileInfo(App::sessionFile()).absolutePath() + "/standstills");
+    QTimer often; // it asks once a day at most, and only if the settings want that
+    QObject::connect(&often, &QTimer::timeout, &axeterm, &App::lookForUpdates);
+    often.start(3600'000);
+    QTimer::singleShot(60'000, &axeterm, &App::lookForUpdates);
 
     QTimer::singleShot(500, &axeterm, [] { Api::instance()->autostart(); });
     if (heir && axeterm.takeOver(cli.value(adopt))) return QGuiApplication::exec();

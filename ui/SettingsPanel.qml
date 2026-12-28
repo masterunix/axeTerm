@@ -741,6 +741,7 @@ Rectangle {
                 Field { text: "Command took (s)"; key: "notify-after"; prop: "notifyAfter"; number: true }
                 Toggle { text: "Also tell me about the tab in view"; key: "notify-focused"; prop: "notifyFocused" }
                 Toggle { text: "Programs may notify"; key: "desktop-notifications"; prop: "desktopNotifications" }
+                Toggle { text: "Look for a newer axeTerm once a day (asks GitHub)"; key: "check-for-updates"; prop: "checkForUpdates" }
                 Field { text: "Except those with"; key: "ignore-notifications"; prop: "ignoreNotifications"; hint: "a pattern, such as ^Build" }
                 Toggle { text: "Flash on bell"; key: "visual-bell"; prop: "visualBell" }
                 Toggle { text: "Ask for attention on bell"; key: "bell-attention"; prop: "bellAttention" }

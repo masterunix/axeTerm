@@ -28,9 +28,20 @@ qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/fonts.cpp src/fonts.h src/bidi.cpp src/bidi.h src/blur.cpp src/blur.h src/glyphs.cpp src/glyphs.h
     src/extras.cpp src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
-    src/tmux.cpp src/tmux.h src/writer.cpp src/writer.h
+    src/tmux.cpp src/tmux.h src/updates.cpp src/watch.cpp src/watch.h src/writer.cpp src/writer.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
-target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}")
+target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}" PRIVATE "${CMAKE_BINARY_DIR}/generated")
+# What this is built from, and where, for "Check for updates". Only the files that use it are compiled again when it changes.
+set(commit "")
+set(changed false)
+if(EXISTS "${CMAKE_SOURCE_DIR}/.git")
+    execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    execute_process(COMMAND git status --porcelain --untracked-files=no WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE changes ERROR_QUIET)
+    if(NOT "${changes}" STREQUAL "")
+        set(changed true)
+    endif()
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/built.h" CONTENT "#pragma once\n#define AXETERM_COMMIT \"@commit@\"\n#define AXETERM_CHANGED @changed@\n#define AXETERM_SOURCE \"@CMAKE_SOURCE_DIR@\"\n#define AXETERM_BUILD \"@CMAKE_BINARY_DIR@\"\n" @ONLY)
 target_compile_definitions(axetermcore PUBLIC AXETERM_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
 target_compile_options(axetermcore PRIVATE -Wall -Wextra)
 # The Qt headers are most of what there is to compile.
@@ -192,6 +203,8 @@ if(AXETERM_TESTS)
     endif()
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND)
+        add_test(NAME selfupdate COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/selfupdate.sh)
+        set_tests_properties(selfupdate PROPERTIES TIMEOUT 60)
         add_test(NAME client COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/client.py)
         set_tests_properties(client PROPERTIES TIMEOUT 60)
     endif()

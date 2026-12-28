@@ -220,6 +220,7 @@ const QList<Def> &defs()
         {"link-url", true},
         {"link-previews", true},
         {"clipboard-read", false},
+        {"check-for-updates", false},     // once a day, by itself
         {"desktop-notifications", true},
         {"ignore-notifications", QString()}, // a pattern: those of programs that match it are not shown
         {"bell-sound", QString()},        // system, or a sound file

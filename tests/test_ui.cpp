@@ -6,9 +6,12 @@
 #include "glyphs.h"
 #include "session.h"
 #include "terminalview.h"
+#include "watch.h"
 #include "writer.h"
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonDocument>
 #include <QMimeData>
 #include <QProcess>
@@ -24,6 +27,8 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <chrono>
+#include <thread>
 #include <QtTest>
 
 // Qt swaps the two on a Mac: there its Control is the command key.
@@ -214,7 +219,7 @@ private slots:
         const auto now = menusNow(menus.get());
         // Every entry of iTerm2's is there, at the same place. These are left out, because axeTerm does not have it, or does it by itself.
         const QStringList without = {
-            "axeTerm > Show Tip of the Day", "axeTerm > Companion Device Settings", "axeTerm > Suppressed Alerts…", "axeTerm > Check for Updates…", "axeTerm > Toggle Debug Logging", "axeTerm > Save Retrospective Debug Logs",
+            "axeTerm > Show Tip of the Day", "axeTerm > Companion Device Settings", "axeTerm > Suppressed Alerts…", "axeTerm > Toggle Debug Logging", "axeTerm > Save Retrospective Debug Logs",
             "axeTerm > Copy Performance Stats", "axeTerm > Capture GPU Frame", "axeTerm > Check Settings Control Truncation", "axeTerm > Make axeTerm Default Term", "axeTerm > Make Terminal Default Term", "axeTerm > Install Shell Integration",
             "axeTerm > Reinstall Claude Code Integration", "axeTerm > Uninstall Claude Code Integration", "axeTerm > Remove Recent Profiles from Dock Menu", "axeTerm > Install Claude Code Integration",
             "Shell > Archives", "Shell > Workgroups", "Shell > Broadcast Input > Show Background Pattern Indicator", "Shell > Broadcast Input > Current Session is Broadcast Source", "Shell > Toggle Buffer Input",
@@ -297,6 +302,89 @@ private slots:
         key(Qt::Key_Escape);
         choose("Shell > Close");
         QTRY_COMPARE(tabs(), 1);
+    }
+    void updatesAreFound()
+    {
+        const auto from = [&](const char *name, const QByteArray &answer) { QFile f(m_dir.filePath(name)); if (f.open(QIODevice::WriteOnly)) f.write(answer); return QUrl::fromLocalFile(f.fileName()); };
+        const auto back = qScopeGuard([&] { m_app->updatesFrom({}, {}); });
+        const auto heading = [&] { return js("dialog.open").toBool() ? js("dialog.heading").toString() : QString(); };
+        const auto body = [&] { return js("dialog.body").toString(); };
+        // One that is there already
+        m_app->updatesFrom(from("same.json", R"({"status":"identical","ahead_by":0,"commits":[]})"), m_dir.path());
+        act("check_updates");
+        QTRY_COMPARE(heading(), QString("axeTerm is up to date"));
+        key(Qt::Key_Escape);
+        // Newer ones: the latest first, and what they say is text and nothing else
+        QJsonArray commits;
+        for (int i = 1; i <= 9; ++i) commits << QJsonObject{{"commit", QJsonObject{{"message", QString("Change <b>%1</b>\n\nand more about it").arg(i)}}}};
+        const QUrl newer = from("newer.json", QJsonDocument(QJsonObject{{"status", "ahead"}, {"ahead_by", 9}, {"commits", commits}}).toJson());
+        m_app->updatesFrom(newer, m_dir.filePath("nowhere"));
+        act("check_updates");
+        QTRY_COMPARE(heading(), QString("9 changes since your version"));
+        QVERIFY2(body().startsWith("• Change <b>9</b>\n• Change <b>8</b>\n") && body().contains("… and 2 more"), qPrintable(body()));
+        QCOMPARE(js("dialog.verb").toString(), QString("Open the page")); // the folder it was built from is gone
+        key(Qt::Key_Escape);
+        // With the folder it is done in a tab, which stays until somebody has read it
+        const QString source = m_dir.filePath("source it is from");
+        QVERIFY(QDir().mkpath(source + "/.git") && QDir().mkpath(source + "/scripts"));
+        QFile script(source + "/scripts/self-update.sh");
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("echo updating \"$1\" > " + m_dir.filePath("updated").toUtf8() + "; echo that was all\n");
+        script.close();
+        m_app->updatesFrom(newer, source);
+        act("check_updates");
+        QTRY_COMPARE(js("dialog.verb").toString(), QString("Update"));
+        QTRY_VERIFY(js("dialog.open").toBool());
+        const int before = tabs();
+        key(Qt::Key_Return);
+        QCOMPARE(tabs(), before + 1);
+        QTRY_VERIFY(term()->screenText().contains("that was all"));
+        QFile done(m_dir.filePath("updated"));
+        QVERIFY(done.open(QIODevice::ReadOnly) && done.readAll().startsWith("updating /"));
+        QTest::qWait(100);
+        QCOMPARE(tabs(), before + 1);
+        // And what can go wrong is said
+        for (const QByteArray &nonsense : {QByteArray("<html>"), QByteArray("{}"), QByteArray(R"({"status":7,"ahead_by":"x"})")}) {
+            m_app->updatesFrom(from("nonsense.json", nonsense), source);
+            act("check_updates");
+            QTRY_COMPARE(heading(), QString("Check for updates"));
+            QCOMPARE(body(), QString("GitHub's answer made no sense."));
+            key(Qt::Key_Escape);
+        }
+        m_app->updatesFrom(QUrl::fromLocalFile(m_dir.filePath("not-there.json")), source);
+        act("check_updates");
+        QTRY_VERIFY(body().startsWith("GitHub could not be reached"));
+        key(Qt::Key_Escape);
+        // By itself only when somebody wants that, and once a day
+        m_app->updatesFrom(newer, source);
+        QSignalSpy said(Api::instance(), &Api::said);
+        m_app->lookForUpdates();
+        QTest::qWait(150);
+        QCOMPARE(said.size(), 0);
+        set("check-for-updates", true);
+        m_app->lookForUpdates();
+        QTRY_COMPARE(said.size(), 1);
+        m_app->lookForUpdates();
+        QTest::qWait(150);
+        QCOMPARE(said.size(), 1);
+        m_cfg->unset("check-for-updates");
+    }
+    void standstillsAreWrittenDown()
+    {
+        // A window of the user's stood still twice, and nobody could say why (28 and 29 December 2026).
+        const QString folder = m_dir.filePath("standstills");
+        const auto files = [&] { return QDir(folder).entryList({"*.txt"}, QDir::Files); };
+        Watch::begin(folder, 300);
+        QTest::qWait(700); // nothing to do is no standstill
+        QCOMPARE(files(), QStringList());
+        QTimer::singleShot(0, [] { const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(900); while (std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(400)); });
+        QTest::qWait(1500);
+        Watch::end();
+        QCOMPARE(files().size(), 1);
+        QFile f(folder + '/' + files()[0]);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString all = QString::fromUtf8(f.readAll());
+        QVERIFY2(all.contains("nothing has moved for") && all.contains("It went on after") && all.contains("test_ui+0x") && all.contains(QRegularExpression("nanosleep|_nanosleep|__semwait|clock_nanosleep")), qPrintable(all));
     }
     void whatCameWithTheMenus()
     {
@@ -4890,7 +4978,7 @@ for line in sys.stdin:
     void everyActionInTheListWorks()
     {
         // The rest open programs, write files, or close what we test with.
-        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "close_chosen_tabs", "ai_explain", "ai_fix", "tmux", "new_window_same", "duplicate_window", "minimize", "connect_claude", "load_arrangement"};
+        const QStringList skip = {"open_config", "open_folder", "save_output", "toggle_logging", "new_window", "close_window", "close_tab", "close_pane", "close_chosen_tabs", "ai_explain", "ai_fix", "tmux", "new_window_same", "duplicate_window", "minimize", "connect_claude", "load_arrangement", "check_updates"};
         for (const QVariant &a : js("actions.map(a => a[1])").toList()) {
             if (skip.contains(a.toString())) continue;
             act(a.toString());

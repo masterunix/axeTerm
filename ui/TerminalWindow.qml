@@ -101,7 +101,7 @@ Window {
         ["Type in one pane only", "broadcast_off"], ["Previous tab group", "previous_group"], ["New window in tmux", "tmux_window"], ["Log out of the server", "ssh_disconnect"],
         ["Title of the window…", "rename_window"], ["Minimize", "minimize"], ["All windows to the front", "bring_all_to_front"], ["Windows side by side", "arrange_windows:row"], ["Cascade windows", "arrange_windows:cascade"], ["Window in the middle", "window_style:centered"],
         ["Text and window in their usual size", "reset_size"], ["Save this window as…", "save_window"], ["Open saved windows from a file…", "load_arrangement"], ["Line at the cursor", "toggle:cursor-guide"], ["Suggestions while typing", "toggle:suggest-commands"],
-        ["Connect Claude Code, or end that", "connect_claude"], ["About axeTerm", "about"], ["Help", "help"],
+        ["Connect Claude Code, or end that", "connect_claude"], ["Check for updates…", "check_updates"], ["About axeTerm", "about"], ["Help", "help"],
         ["Settings", "settings"], ["Keyboard shortcuts…", "settings:keys"], ["Edit configuration file", "open_config"], ["Reload configuration", "reload_config"]]
 
     ListModel { id: tabs; dynamicRoles: true }
@@ -825,8 +825,25 @@ Window {
             break
         }
         case "reset_size": t.resetFont(); if (visibility === Window.Windowed && !locked.width) { width = Config.opts.windowWidth; height = Config.opts.windowHeight } break
-        case "about": ask("axeTerm " + Qt.application.version, "A fast, modern terminal with the glow of a CRT.\nFree software under the GPL, version 3 or later.", "Web page", () => App.openOutside("https://github.com/masterunix/axeTerm")); break
+        case "about": ask("axeTerm " + App.version(), "A fast, modern terminal with the glow of a CRT.\nFree software under the GPL, version 3 or later.", "Web page", () => App.openOutside("https://github.com/masterunix/axeTerm")); break
         case "help": App.openOutside("https://github.com/masterunix/axeTerm/" + (arg === "licenses" ? "#license" : "blob/master/docs/configuration.md" + (arg ? "#" + arg : ""))); break
+        case "check_updates": {
+            const page = "https://github.com/masterunix/axeTerm/commits/master"
+            toast.show("Asking GitHub…")
+            App.checkForUpdates(r => {
+                if (r.wrong) { ask("Check for updates", r.wrong, "Open the page", () => App.openOutside(page)); return }
+                if (r.state === "current") { ask("axeTerm is up to date", "You have version " + App.version() + ", and there is nothing newer.", "OK", () => {}); return }
+                const cmd = App.updateCommand(), shown = r.changes.slice(0, 7), more = r.count - shown.length
+                ask(r.count > 1 ? r.count + " changes since your version" : "One change since your version", shown.map(c => "• " + (c.length > 58 ? c.slice(0, 57) + "…" : c)).join("\n") + (more > 0 ? "\n… and " + more + " more" : "")
+                    + (cmd ? "\n\nAn update is built and tested in a tab, and installed if all is well." : ""), cmd ? "Update" : "Open the page", () => {
+                    if (!cmd) { App.openOutside(page); return }
+                    newTab("", cmd)
+                    term.hold = true // what it says has to be read
+                    win.page.customTitle = "update"
+                })
+            })
+            break
+        }
         case "connect_claude": Api.connectClaude(!Api.claudeConnected); break
         case "ssh": if (arg) newTab("", App.sshCommand(arg)); else palette.choose("Which server? A name, or user@server", [], q => (q.trim() && !App.sshHosts().includes(q.trim()) ? [q.trim()] : []).concat(App.sshHosts().filter(h => h.includes(q.trim()))).map(h => ({ title: h, hint: "", run: () => perform("ssh:" + h) }))); break
         case "new_window": App.newWindow(t && Config.opts.windowInheritDirectory ? t.currentDirectory() : ""); break
