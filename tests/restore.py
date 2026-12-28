@@ -625,6 +625,57 @@ def wildNumbers(w):
         assert most(a) < usual + 90, f"{wild}: {most(a)} MB instead of {usual}"
 
 
+def commandGoesOn(w):
+    """A command has run as long as it has, whoever wanted to hear of its end does, a pane that keeps the mouse to itself still does, and lines keep their times."""
+    os.mkdir(w.home + "/bin")
+    with open(w.home + "/bin/notify-send", "w") as f:
+        f.write(f'#!/bin/sh\necho "$@" >> {w.home}/told\n')
+    os.chmod(w.home + "/bin/notify-send", 0o755)
+    w.env["PATH"] = w.home + "/bin:" + w.env["PATH"]
+
+    def record(pane):
+        """What is on the disk about a pane: its entry, and what comes with its text"""
+        d = max((f"{w.sessions}/{d}" for d in os.listdir(w.sessions) if os.path.exists(f"{w.sessions}/{d}/{pane}")), key=os.path.getmtime)
+        with open(f"{d}/{pane}", "rb") as f:
+            return json.loads(cat(d + "/state.json"))["windows"][0]["tabs"][0]["tree"], json.loads(zlib.decompress(f.read()[4:]).split(b"\n", 1)[0])
+    a = w.start()
+    one = a.first()
+    a.send("printf ear; sleep 1.2; printf ly; sleep 1.2; echo\r", one)  # a line that has several times: the last one counts
+    a.shows("\nearly\nbox$", one)
+    time.sleep(1.2)
+    began = time.time()
+    a.send("echo late; sleep 12\r", one)
+    a.shows("\nlate", one)
+    a.act("alert_when_done", one)
+    a.act("toggle_mouse_reporting", one)
+    a.saved()
+    old = record(one)[1].get("times")
+    printed = time.time() * 1000
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    assert time.time() - began < 11, "too slow to tell"
+    w.wait(lambda: not b.answer("last_run", pane=one)["running"], "its end", 15)
+    wrong = []
+    try:
+        w.wait(lambda: "Command finished" in cat(w.home + "/told"), "word of its end", 3)
+    except (AssertionError, OSError) as e:
+        wrong.append(f"nobody was told: {e}")
+    b.saved()
+    tree, head = record(one)
+    ms = [m["ms"] for m in head["marks"] if "sleep 12" in m["command"]]
+    if len(ms) != 1 or not 11500 < ms[0] < 20000:
+        wrong.append(f"it ran 12 seconds, not {ms} ms")
+    if tree.get("noMouse") is not True:
+        wrong.append("programs get the mouse again")
+    if not old or (head.get("times") or [])[:len(old) - 1] != old[:-1]:
+        wrong.append(f"lines lost their times: {old} {head.get('times')}")
+    elif len({t[0] for t in old}) != len(old) or sorted(old) != old or old[-1][1] > printed:
+        wrong.append(f"one line, one time: {old}")
+    assert not wrong, wrong
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1346,7 +1397,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

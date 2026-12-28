@@ -50,7 +50,7 @@ bool TerminalView::harmless(const QString &command)
 void TerminalView::setBefore(const QVariantMap &pane)
 {
     m_hold = pane["hold"].toBool();
-    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool()};
+    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool()};
 }
 
 void TerminalView::typeWhenReady(const QString &text)
@@ -114,13 +114,19 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     QMultiMap<uint32_t, const Mark *> marks;
     for (const Mark &m : m_marks)
         if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) marks.insert(c.y, &m);
-    QJsonArray list;
+    // And when each was printed, the last time if several
+    QMap<uint32_t, qint64> stamps;
+    if (!lineOf) for (const Stamp &t : m_times)
+        if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(t.ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) stamps[c.y] = t.at;
+    QJsonArray list, times;
     int line = 0, cut = -1;
-    if (!marks.isEmpty() || lineOf) {
+    if (!marks.isEmpty() || !stamps.isEmpty() || lineOf) {
         // Where the output of each begins, or it could not be told from the prompt afterwards
         QHash<uint32_t, QList<qsizetype>> outputs;
         auto it = marks.cbegin();
-        for (uint32_t y = from; y < total && (it != marks.cend() || !outputs.isEmpty() || lineOf); ++y) {
+        auto when = stamps.cbegin();
+        for (uint32_t y = from; y < total && (it != marks.cend() || when != stamps.cend() || !outputs.isEmpty() || lineOf); ++y) {
+            for (; when != stamps.cend() && when.key() == y; ++when) times << QJsonArray{line, double(when.value())};
             for (; it != marks.cend() && it.key() == y; ++it) {
                 const Mark &m = *it.value();
                 if (!m.manual) cut = line;
@@ -147,6 +153,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
         }
     }
     h["marks"] = list;
+    if (!times.isEmpty()) h["times"] = times;
     // Where the last prompt begins: if nothing was typed there, or what it runs is started again, it is not worth keeping.
     h["cut"] = cut;
     h["idle"] = !m_commandRunning && cut >= 0 && typedCommand().isEmpty();
@@ -231,6 +238,8 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
     m_commandRunning = h.value("running").toBool();
     m_lastCommand = h.value("command").toString();
     m_commandTimer.start();
+    const Mark *began = m_commandRunning ? lastPrompt() : nullptr;
+    m_ranBefore = began && began->at > 0 ? qMax<qint64>(0, QDateTime::currentMSecsSinceEpoch() - began->at) : 0;
     if (const QString host = h.value("ssh").toString(); !host.isEmpty()) {
         QStringList args;
         for (const QJsonValue &a : h.value("sshArgs").toArray()) args << a.toString();
@@ -290,7 +299,10 @@ void TerminalView::takeUp(int fd, pid_t pid)
     const int w = m_cols * m_font->cellWidth(), h = m_rows * m_font->cellHeight();
     m_pty->resize(m_cols, m_rows, w, h);
     updateMeta();
-    if (m_before.readOnly) { m_readOnly = true; emit flagsChanged(); }
+    m_readOnly = m_readOnly || m_before.readOnly;
+    m_alertWhenDone = m_alertWhenDone || m_before.alert;
+    m_mouseReporting = m_mouseReporting && !m_before.noMouse;
+    emit flagsChanged();
     setShellJobs(m_before.jobs); // it only tells what has changed
     if (!m_before.log.isEmpty()) openLog(m_before.log); // it was being recorded, and nobody stopped that
     if (leadsToTmux()) { openGate(); m_gate->resume(); return; } // or what is typed would be a command to it
@@ -311,6 +323,8 @@ QVariantMap TerminalView::keepsake() const
     if (m_direct) m["direct"] = true;
     if (m_hold) m["hold"] = true;
     if (m_readOnly) m["readOnly"] = true;
+    if (m_alertWhenDone) m["alert"] = true;
+    if (!m_mouseReporting) m["noMouse"] = true;
     if (m_gate) m["gate"] = true;
     if (!m_shellJobs.isEmpty()) { QStringList l; for (int n : m_shellJobs) l << QString::number(n); m["jobs"] = l.join(','); }
     if (m_log.isOpen()) m["log"] = QFileInfo(m_log.fileName()).absolutePath();
@@ -369,6 +383,13 @@ QByteArray TerminalView::lastLines(const QByteArray &contents, int most)
         marks << m;
     }
     t.head["marks"] = marks;
+    QJsonArray times;
+    for (const QJsonValue &v : t.head.value("times").toArray()) {
+        const int l = v[0].toInt() - drop;
+        if (l <= 0) times = {}; // only the last of these counts for the first line
+        times << QJsonArray{qMax(0, l), v[1]};
+    }
+    if (!times.isEmpty()) t.head["times"] = times;
     if (const int cut = t.head.value("cut").toInt(-1); cut >= 0) t.head["cut"] = qMax(-1, cut - drop);
     return QJsonDocument(t.head).toJson(QJsonDocument::Compact) + '\n' + t.lines.join('\n');
 }
@@ -462,7 +483,15 @@ void TerminalView::replay(const Text &t)
     int output = -1; // the line where that of the last prompt begins
     bool inOutput = false;
     QByteArray chunk;
+    const QJsonArray times = t.head.value("times").toArray();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    qsizetype s = 0;
     for (qsizetype i = 0; i < t.lines.size(); ++i) {
+        for (; s < times.size() && times[s][0].toInt() <= i; ++s) {
+            put(std::exchange(chunk, {}));
+            Stamp stamp{nullptr, qMin(now, qint64(times[s][1].toDouble()))};
+            if (stamp.at > 0 && m_times.size() < 3000 && here(&stamp.ref)) m_times.push_back(stamp);
+        }
         if (i == t.watch) {
             put(std::exchange(chunk, {}));
             if (m_watched) ghostty_tracked_grid_ref_free(m_watched);

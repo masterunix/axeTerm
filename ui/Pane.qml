@@ -31,7 +31,7 @@ FocusScope {
     readonly property int head: cfg.opts.paneTitles && !alone && !untitled ? 20 : 0
     readonly property int foot: cfg.opts.statusBar && cfg.opts.statusBarPanes && !alone && !untitled ? 24 : 0
     readonly property real room: Math.max(1, height - head - foot)
-    property bool alertWhenDone: false
+    property alias alertWhenDone: term.alertWhenDone
     property bool hears: false     // typing goes to all that do
     function findCursor() { ring.restart() }
     readonly property bool lit: pane.cfg.opts.backgroundImage !== ""

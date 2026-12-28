@@ -43,6 +43,7 @@ class TerminalView : public QQuickItem {
     Q_PROPERTY(bool hold MEMBER m_hold)
     Q_PROPERTY(bool readOnly MEMBER m_readOnly NOTIFY flagsChanged)
     Q_PROPERTY(bool mouseReporting MEMBER m_mouseReporting NOTIFY flagsChanged)
+    Q_PROPERTY(bool alertWhenDone MEMBER m_alertWhenDone NOTIFY flagsChanged)
     Q_PROPERTY(bool copyMode MEMBER m_copyMode NOTIFY flagsChanged)
     Q_PROPERTY(QString stickyCommand READ stickyCommand NOTIFY stickyChanged) // whose output the top of the view is in
     Q_PROPERTY(double zoomedTo READ zoomedTo NOTIFY fontSizeChanged) // by the user; 0 if it is the size of its profile
@@ -443,12 +444,13 @@ private:
     QTimer m_asking;
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;
     bool m_exited = false, m_waitKey = false, m_commandRunning = false;
     QElapsedTimer m_age, m_commandTimer, m_holdTimer, m_lastInput;
+    qint64 m_ranBefore = 0; // how long the command had run when it was taken over
     QList<GhosttyTerminalSemanticPrompt> m_prompts;
     std::deque<Mark> m_marks;
     bool m_held = false, m_metaDirty = false;
@@ -509,7 +511,7 @@ private:
     QElapsedTimer m_agentBurst, m_agentOutput, m_agentAge;
     bool m_agentAsked = false;          // somebody typed something into it
     QTimer m_agentQuiet;
-    bool m_readOnly = false, m_mouseReporting = true, m_bare = false;
+    bool m_readOnly = false, m_mouseReporting = true, m_alertWhenDone = false, m_bare = false;
     QFile m_log;
     QByteArray m_line;           // the line of output that triggers wait for
     QHash<QString, qint64> m_pulled; // when each trigger last did something

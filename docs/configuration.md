@@ -352,7 +352,8 @@ use the mouse, Ctrl+wheel zooms.
 ## Windows come back
 
 Close axeTerm, let it crash, or restart the computer: the next start opens your windows as they were, with tabs, groups, splits, folders,
-sizes, the text in every pane and the marks beside the prompts. On Hyprland, several windows return to their workspaces.
+sizes, the text in every pane and the marks beside the prompts. On Hyprland, several windows return to their workspaces. Pictures in the
+text do not come back.
 
 - **After a crash, or when axeTerm is killed,** the programs in the panes have kept running, and the new windows show them. The action
   `restart_axeterm` does the same on purpose, for example to change to a newer version, and `axeterm --restart` does it for all windows.

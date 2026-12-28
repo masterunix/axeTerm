@@ -658,18 +658,20 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         if (!m_lastCommand.isEmpty())
             QMetaObject::invokeMethod(this, [this, command = m_lastCommand] { emit commandStarted(command); }, Qt::QueuedConnection);
         m_commandTimer.start();
+        m_ranBefore = 0;
         if (Mark *now = lastPrompt()) { now->at = QDateTime::currentMSecsSinceEpoch(); now->command = m_lastCommand; }
         break;
     case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: {
         if (!was) break; // an empty line at the prompt
         m_commandRunning = false;
         const int code = p.has_exit_code ? p.exit_code : 0;
+        const qint64 ran = m_ranBefore + m_commandTimer.elapsed();
         m_lastExit = code & 0xff;
         if (Mark *now = lastPrompt()) {
             now->exit = code & 0xff;
-            now->ms = int(qMin<qint64>(m_commandTimer.elapsed(), INT_MAX));
+            now->ms = int(qMin<qint64>(ran, INT_MAX));
         }
-        const int secs = int(m_commandTimer.elapsed() / 1000);
+        const int secs = int(ran / 1000);
         QMetaObject::invokeMethod(this, [this, code, secs, command = m_lastCommand] { emit commandFinished(code, secs, command); }, Qt::QueuedConnection);
         break;
     }
