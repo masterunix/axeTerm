@@ -402,12 +402,22 @@ FocusScope {
     }
     Timer { interval: 120; running: pane.url !== ""; onTriggered: web.due = true }
     signal noBrowser()
-    Text { // what is unusual about this pane
-        visible: text !== ""
-        anchors { right: parent.right; bottom: parent.bottom; margins: 8 }
-        text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", term.coprocess ? "coprocess" : "", pane.hears ? "hears typing" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
-        color: pane.cfg.accent
-        font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
+    Rectangle { // what is unusual about this pane
+        visible: unusual.text !== ""
+        anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+        width: Math.min(parent.width - 12, unusual.implicitWidth + 12)
+        height: unusual.implicitHeight + 6
+        radius: 4
+        color: Qt.tint(pane.cfg.background, Qt.alpha(pane.cfg.foreground, 0.12)) // there may be text behind it
+        Text {
+            id: unusual
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, pane.width - 24)
+            elide: Text.ElideRight
+            text: [term.copyMode ? "copy mode: move, v selects, y copies, Esc ends" : "", term.readOnly ? "read-only" : "", term.logging ? "● log" : "", term.coprocess ? "coprocess" : "", pane.hears ? "hears typing" : "", pane.alertWhenDone ? "alert when done" : ""].filter(s => s).join("  ")
+            color: pane.cfg.accent
+            font { family: pane.cfg.opts.fontFamily; pixelSize: 12 }
+        }
     }
 
     Rectangle { // where a link leads, before you follow it
