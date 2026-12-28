@@ -133,6 +133,22 @@ void App::alsoListen(const QStringList &sockets)
     }
 }
 
+void App::trimAddresses()
+{
+    QSet<QString> known{socketName()}; // the desktop asks there
+    for (const TerminalView *t : std::as_const(TerminalView::panes())) {
+        if (!t->tmuxPane().isEmpty() || t->ended()) continue;
+        if (!t->alive() || t->address().isEmpty()) return; // it has yet to begin, or is from before anybody wrote that down
+        known << t->address();
+    }
+    m_moreServers.removeIf([&](QLocalServer *s) {
+        if (known.contains(s->fullServerName())) return false;
+        s->close();
+        s->deleteLater();
+        return true;
+    });
+}
+
 QString App::socketName()
 {
     const QString over = qEnvironmentVariable("AXETERM_SOCKET");
@@ -559,6 +575,7 @@ void App::gather(QQuickWindow *into, bool alone)
         return;
     }
     m_gathering = true;
+    trimAddresses();
     Api::instance()->askAll("hand_over", {{"config", Config::instance()->path()}}, 6000, [this, say, alone, into = QPointer(into)](QList<Api::Answer> all) {
         m_gathering = false;
         std::sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.process < b.process; });
@@ -638,6 +655,7 @@ void App::join(const QString &address, const QJSValue &then)
     if (m_gathering || m_retired) { done(tr("Not now: windows are on their way")); return; }
     if (!m_session->on()) { done(tr("Windows of other axeTerms come here only with restore-session = true")); return; }
     m_gathering = true;
+    trimAddresses();
     Api::instance()->askOne(address, "hand_over", {{"config", Config::instance()->path()}}, 6000, {}, [this, done](const Api::Answer &a) {
         m_gathering = false;
         QVariantList windows;

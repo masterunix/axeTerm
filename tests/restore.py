@@ -1373,6 +1373,26 @@ def gatheredHalfway(w):
     left[0].shows("43-after", one)
 
 
+def addressesGo(w):
+    """Whoever takes in others answers where their programs expect it, for as long as there are any."""
+    a, b = w.start(), w.start()
+    one, two = a.first(), b.first()
+    a.act("merge_windows")
+    b.ends()
+    w.wait(lambda: len(a.panes()) == 2, "both")
+    assert w.answers(b.path)
+    a.act("close_pane", two)
+    w.wait(lambda: len(a.panes()) == 1, "the pane to go")
+    c = w.start()
+    three = c.first()
+    a.act("merge_windows")
+    c.ends()
+    w.wait(lambda: len(a.panes()) == 2, "the third")
+    assert w.answers(c.path) and w.answers(a.path) and not w.answers(b.path)
+    c.send("echo here-$((40+2))\r", three)
+    c.shows("here-42", three)
+
+
 def killedInBetween(w):
     """Whoever takes over writes that down first, then takes the programs, then clears the old record away. Killed in between, the windows are where it
     is written, once: neither does the old axeTerm go on with them, nor do they come back twice."""
@@ -2307,7 +2327,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

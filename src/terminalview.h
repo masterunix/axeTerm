@@ -113,6 +113,7 @@ public:
     void park(bool on); // only the picture stays: nothing is read, written or told about its size
     void holdAgain();
     bool alive() const { return m_pty && !m_exited; }
+    QString address() const { return m_address; } // where its programs expect us
     static QByteArray lastLines(const QByteArray &contents, int most);
     bool ended() const { return m_exited && m_tmuxPane.isEmpty(); }
     // most: how many lines, by the configuration if 0. lineOf: which line of the text each row on the screen is in

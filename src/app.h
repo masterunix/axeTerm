@@ -66,6 +66,7 @@ public:
     QStringList sockets() const;             // every one we answer on
     void remember();                         // from now on, without bringing anything back
     void alsoListen(const QStringList &sockets); // where programs we took over expect us
+    void trimAddresses();                    // no longer where none does
     QVariantList allWindows() const { QVariantList l; for (const auto &w : m_windows) if (w) l << QVariant::fromValue(w.data()); return l; }
     QJsonObject waitingDropDown() const { return m_dropState; }
     void forget(QQuickWindow *w) { m_windows.removeIf([&](const auto &p) { return !p || p == w; }); }
