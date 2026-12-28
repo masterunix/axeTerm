@@ -43,8 +43,9 @@ public:
     int underlineY() const { return m_underline; }
     int lineThickness() const { return m_thick; }
 
-    // `cells` holds the cell index of every UTF-16 unit of `text`.
-    const ShapedRun &shape(const QString &text, const QList<quint16> &cells, int style, bool wide);
+    // `cells` holds the cell index of every UTF-16 unit of `text`. back: it runs from right to left, so that the next cell is to
+    // the left; where a glyph stands is still counted from the left edge of its cell.
+    const ShapedRun &shape(const QString &text, const QList<quint16> &cells, int style, bool wide, bool back = false);
     // Box drawing, blocks, braille and powerline shapes that must tile exactly.
     static bool isSprite(char32_t c);
     bool mapped(char32_t c);

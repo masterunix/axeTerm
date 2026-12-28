@@ -359,6 +359,7 @@ void TerminalView::applyConfig()
     m_look.cursorThickness = qMax(0, cfg->value("cursor-thickness").toInt());
     m_look.boldBright = cfg->value("bold-is-bright").toBool();
     m_look.guide = cfg->value("cursor-guide").toBool();
+    m_look.bidi = cfg->value("right-to-left").toBool();
     m_look.hideUnfocused = cfg->value("cursor-hide-unfocused").toBool();
     m_look.times = cfg->value("command-times").toBool();
     m_look.bold = cfg->colorOption("bold-color");
@@ -449,7 +450,8 @@ QSizeF TerminalView::cellSize() const
 QRectF TerminalView::cursorRect() const
 {
     const QSizeF c = cellSize();
-    return {m_padX / m_dpr + m_cursor.viewport_x * c.width(), m_padY / m_dpr + m_cursor.viewport_y * c.height(), c.width(), c.height()};
+    const int x = m_cursor.viewport_y < m_lines.size() ? m_lines[m_cursor.viewport_y].order.shown(m_cursor.viewport_x) : m_cursor.viewport_x;
+    return {m_padX / m_dpr + x * c.width(), m_padY / m_dpr + m_cursor.viewport_y * c.height(), c.width(), c.height()};
 }
 
 void TerminalView::damage(bool all)
@@ -548,9 +550,27 @@ QVariantMap TerminalView::drawnForTest(int column, int row)
     return {{"back", back}, {"glyph", glyph}};
 }
 
-void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, bool)
+Bidi TerminalView::orderOf(int y) const
+{
+    const Line l = lineText(y, y);
+    QList<Bidi::Cell> row(m_cols);
+    for (qsizetype i = 0; i < l.text.size();) {
+        const auto [first, last] = l.cells[i];
+        const bool pair = l.text[i].isHighSurrogate() && i + 1 < l.text.size();
+        const int x = first % m_cols;
+        row[x] = {pair ? QChar::surrogateToUcs4(l.text[i], l.text[i + 1]) : char32_t(l.text[i].unicode()), last - first + 1};
+        if (last > first && x + 1 < m_cols) row[x + 1] = {U' ', 0};
+        while (i < l.text.size() && l.cells[i].first == first) ++i;
+    }
+    return Bidi(row);
+}
+
+bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, bool ordered)
 {
     Row &row = m_lines[y];
+    row.order = ordered ? orderOf(y) : Bidi();
+    const Bidi &order = row.order;
+    const bool turned = !order.plain();
     row.back.clear();
     row.front.clear();
     row.blinks = false;
@@ -590,8 +610,8 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     int runStart = 0, runStyle = 0, runLen = 0;
     auto flush = [&](bool wide = false) {
         if (run.isEmpty()) return;
-        for (const ShapedGlyph &g : m_font->shape(run, runCells, runStyle, wide)) {
-            const double x = m_padX + (runStart + g.cell) * cw + std::lround(double(g.dx)) + g.rect.dx;
+        for (const ShapedGlyph &g : m_font->shape(run, runCells, runStyle, wide, order.back(runStart))) {
+            const double x = m_padX + order.shown(runStart + g.cell) * cw + std::lround(double(g.dx)) + g.rect.dx;
             quad(row.front, x, top + m_font->baseline() + std::lround(double(g.dy)) + g.rect.dy, g.rect, runColors.value(g.cell, q(col.foreground)));
         }
         run.clear();
@@ -608,7 +628,8 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         if (bgRun.isValid() && to > bgFrom) {
             // Reach into the padding at the edges, as full-screen apps expect.
             const bool reach = !bgIsCursor && m_look.reach;
-            const int x0 = bgFrom == 0 && reach ? 0 : m_padX + bgFrom * cw, x1 = to == m_cols && reach ? int(width() * m_dpr) : m_padX + to * cw;
+            const int from = order.shown(bgFrom), until = turned ? from + 1 : to; // cell by cell then
+            const int x0 = from == 0 && reach ? 0 : m_padX + from * cw, x1 = until == m_cols && reach ? int(width() * m_dpr) : m_padX + until * cw;
             const int y0 = y == 0 && reach ? 0 : top, y1 = y == m_rows - 1 && reach ? int(height() * m_dpr) : top + ch;
             if (!bgIsCursor && m_look.cellOpacity < 1 && !m_opaque) bgRun.setAlphaF(float(m_look.cellOpacity));
             rect(row.back, x0, y0, x1 - x0, y1 - y0, bgRun);
@@ -677,7 +698,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             f = b.lightnessF() > 0.45 ? QColor(16, 16, 16) : QColor(245, 245, 245);
             ownBg = true;
         }
-        if (hasText) { f = readable(f, b); lastText = x; }
+        if (hasText) { f = readable(f, b); lastText = qMax(lastText, order.shown(x)); }
         if (st.flags & GHOSTTY_STYLE_FLAG_FAINT) f = mixed(b, f, m_look.faint);
 
         for (const Span &s : std::as_const(m_matchSpans)) {
@@ -710,7 +731,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         }
 
         const QColor want = ownBg ? b : QColor();
-        if (want != bgRun || solid != bgIsCursor) { flushBg(x); bgRun = want; bgIsCursor = solid; }
+        if (want != bgRun || solid != bgIsCursor || turned) { flushBg(x); bgRun = want; bgIsCursor = solid; }
 
         const int style = (st.flags & GHOSTTY_STYLE_FLAG_BOLD ? GlyphCache::Bold : 0) | (st.flags & GHOSTTY_STYLE_FLAG_ITALIC ? GlyphCache::Italic : 0);
         const bool blinks = m_look.textBlink && (st.flags & GHOSTTY_STYLE_FLAG_BLINK);
@@ -720,28 +741,30 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             GhosttyCodepointBuffer g{cps, 16, 0};
             ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &g);
             const size_t n = qMin(g.len, g.cap);
+            if (!ordered && n && m_look.bidi && Bidi::matters(cps[0])) return false;
             if (n == 1 && GlyphCache::isSprite(cps[0]) && !m_font->mapped(cps[0])) {
                 flush();
-                quad(row.front, m_padX + x * cw, top, m_font->sprite(cps[0]), f);
+                quad(row.front, m_padX + order.shown(x) * cw, top, m_font->sprite(cps[0]), f);
             } else if (n == 0 || (n == 1 && cps[0] == ' ') || cps[0] == 0x10EEEE) {
                 flush(); // U+10EEEE holds a place for a Kitty image
             } else {
                 const bool isWide = wide == GHOSTTY_CELL_WIDE_WIDE;
-                if (isWide || style != runStyle || underCursor) flush();
+                const bool alone = isWide || (underCursor && !order.back(x)); // letters that join do so under the cursor, too
+                if (alone || style != runStyle || order.level(x) != order.level(runStart)) flush();
                 if (run.isEmpty()) { runStart = x; runStyle = style; }
                 const QString s = QString::fromUcs4(reinterpret_cast<const char32_t *>(cps), qsizetype(n));
                 run += s;
                 for (qsizetype i = 0; i < s.size(); ++i) runCells << quint16(x - runStart);
                 runColors << f;
                 ++runLen;
-                if (isWide || underCursor) flush(isWide);
+                if (alone) flush(isWide);
             }
         } else if (wide != GHOSTTY_CELL_WIDE_SPACER_TAIL) {
             flush();
         }
 
         // Lines
-        const int ul = GHOSTTY_STYLE_UNDERLINE(st), lx = m_padX + x * cw, t = m_font->lineThickness(), uy = top + m_font->underlineY();
+        const int ul = GHOSTTY_STYLE_UNDERLINE(st), lx = m_padX + order.shown(x) * cw, t = m_font->lineThickness(), uy = top + m_font->underlineY();
         bool link = false;
         for (const Span &s : std::as_const(m_linkSpans)) link |= s.row == y && x >= s.x0 && x <= s.x1;
         if (ul || link) {
@@ -761,12 +784,12 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     }
     flush();
     flushBg(m_cols);
-    for (const auto &[x, c] : std::as_const(veils)) rect(row.back, m_padX + x * cw, top, cw, ch, c);
+    for (const auto &[x, c] : std::as_const(veils)) rect(row.back, m_padX + order.shown(x) * cw, top, cw, ch, c);
 
     if (cursorHere && !block && (hasActiveFocus() || !m_look.hideUnfocused) && (m_blinkOn || !m_cursor.blinking || !hasActiveFocus())) {
         QColor c = col.cursor_has_value ? q(col.cursor) : q(col.foreground);
         c.setAlphaF(float(m_look.cursorOpacity));
-        const int x = m_padX + m_cursor.viewport_x * cw;
+        const int x = m_padX + order.shown(m_cursor.viewport_x) * cw;
         const int t = qMin(cw, qMax(1, int(std::lround((m_look.cursorThickness > 0 ? m_look.cursorThickness : 1.5) * m_dpr))));
         if (!hasActiveFocus() || m_cursor.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW) {
             const int h = qMax(1, int(m_dpr));
@@ -799,6 +822,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         for (const ShapedGlyph &g : m_font->shape(when, at, 0, false))
             quad(row.front, m_padX + (from + g.cell) * cw + std::lround(double(g.dx)) + g.rect.dx, top + m_font->baseline() + g.rect.dy, g.rect, c);
     }
+    return true;
 }
 
 void TerminalView::updatePolish()
@@ -957,8 +981,10 @@ void TerminalView::updatePolish()
         auto sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
         const bool selected = ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
         if (ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cellIt) != GHOSTTY_SUCCESS) continue;
-        buildRow(y, m_cellIt, selected ? &sel : nullptr, false);
+        if (!buildRow(y, m_cellIt, selected ? &sel : nullptr, false) && ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cellIt) == GHOSTTY_SUCCESS)
+            buildRow(y, m_cellIt, selected ? &sel : nullptr, true);
     }
+    if (const QRectF now = cursorRect(); now != m_cursorShown) { m_cursorShown = now; emit cursorRectChanged(); } // the order of its row may be another one
     if (const bool blink = isVisible() && std::any_of(m_lines.cbegin(), m_lines.cend(), [](const Row &r) { return r.blinks; }); blink != m_textBlink.isActive()) {
         blink ? m_textBlink.start() : m_textBlink.stop();
         if (!blink) m_textBlinkOn = true;

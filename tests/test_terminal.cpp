@@ -1,6 +1,7 @@
 // axeTerm - behaviour tests against real child processes. GPL-3.0-or-later.
 #include "alone.h"
 #include "ai.h"
+#include "bidi.h"
 #include "config.h"
 #include "fonts.h"
 #include "glyphs.h"
@@ -887,6 +888,117 @@ private slots:
             QVERIFY2(middle > cw * 0.2 && middle < cw * 0.9, qPrintable(QString("U+%1 at %2 of %3").arg(uint(accent), 4, 16).arg(middle).arg(cw)));
         }
         if (!looked) QSKIP("no fonts for these here");
+    }
+    void orderOfMixedText_data()
+    {
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QString>("shown");
+        const auto row = [](const char *name, const char16_t *typed, const char16_t *shown) { QTest::newRow(name) << QString::fromUtf16(typed) << QString::fromUtf16(shown); };
+        row("none", u"abc def", u"abc def");
+        row("a word", u"abc \u05d0\u05d1\u05d2 def", u"abc \u05d2\u05d1\u05d0 def");
+        row("two words", u"\u05d0\u05d1 \u05d2\u05d3", u"\u05d3\u05d2 \u05d1\u05d0");
+        row("a number", u"\u05d0\u05d1 12.5 \u05d2", u"\u05d2 12.5 \u05d1\u05d0");
+        row("percent", u"\u05d0 50% \u05d1", u"\u05d1 50% \u05d0");
+        row("arabic numbers", u"\u0627 \u0661\u0662 \u0628", u"\u0628 \u0661\u0662 \u0627");
+        row("brackets", u"\u0645 (\u062a\u0647) \u0634", u"\u0634 (\u0647\u062a) \u0645"); // each faces its text
+        row("brackets around latin", u"\u0645 (Go) \u0634", u"\u0645 (Go) \u0634"); // they are latin as well, and part the two words
+        row("quotes at the edge", u"\u00ab\u0645\u062a\u00bb", u"\u00ab\u062a\u0645\u00bb");
+        row("end of a sentence", u"\u05d0\u05d1.", u"\u05d1\u05d0.");
+        row("a table", u"\u2502 \u05d0\u05d1 \u2502 \u05d2\u05d3 \u2502", u"\u2502 \u05d1\u05d0 \u2502 \u05d3\u05d2 \u2502"); // its columns stay
+        row("two columns", u"\u05d0\u05d1  \u05d2\u05d3", u"\u05d1\u05d0  \u05d3\u05d2");
+        row("a wide one", u"\u05d0\u6f22\u05d1", u"\u05d0\u6f22\u05d1"); // from left to right itself, so it parts them
+        row("a face", u"\u05d0\u263a\u05d1", u"\u05d1\u263a\u05d0");
+    }
+    void orderOfMixedText()
+    {
+        QFETCH(QString, typed);
+        QFETCH(QString, shown);
+        QList<Bidi::Cell> row;
+        QList<uint> chars;
+        for (const uint c : typed.toUcs4()) {
+            const int width = c == 0x6f22 || c == 0x263a ? 2 : 1;
+            row << Bidi::Cell{char32_t(c), width};
+            chars << c;
+            if (width == 2) { row << Bidi::Cell{U' ', 0}; chars << 0; }
+        }
+        const Bidi b(row);
+        QList<uint> out(row.size(), '?');
+        for (int i = 0; i < row.size(); ++i) {
+            out[b.shown(i)] = b.back(i) && QChar::hasMirrored(chars[i]) ? QChar::mirroredChar(chars[i]) : chars[i];
+            QCOMPARE(b.meant(b.shown(i)), i);
+        }
+        out.removeAll(0);
+        QCOMPARE(QString::fromUcs4(reinterpret_cast<const char32_t *>(out.constData()), out.size()), shown);
+    }
+    void textFromRightToLeft()
+    {
+        auto *t = record("");
+        const QByteArray line = QString::fromUtf16(u"abc \u05d0\u05d1\u05d2 def").toUtf8();
+        const auto print = [&](const QByteArray &b) { t->printForTest("\x1b[0m\x1b[2J\x1b[H" + b); QCoreApplication::processEvents(); t->drawnForTest(0, 0); };
+        const auto glyph = [&](int x) { return t->drawnForTest(x, 0)["glyph"].toRectF(); };
+        const auto back = [&](int x) { return t->drawnForTest(x, 0)["back"].value<QColor>(); };
+        QList<QRectF> alone;
+        for (const char16_t c : {u'\u05d0', u'\u05d1', u'\u05d2'}) { print(QString(QChar(c)).toUtf8()); alone << glyph(0); }
+        QVERIFY(alone[0] != alone[1] && alone[1] != alone[2]);
+        print(line + "\x1b[1;20H");
+        QCOMPARE((QList<QRectF>{glyph(6), glyph(5), glyph(4)}), alone);
+        // Its color goes with the letter
+        print("abc \x1b[41m" + line.mid(4, 2) + "\x1b[0m" + line.mid(6) + "\x1b[1;20H");
+        const QColor red = back(6);
+        QVERIFY(red != back(4) && back(4) == back(5));
+        // The cursor is on the letter that it stands before
+        print(line + "\x1b[1;5H");
+        const double cw = t->cellSize().width(), left = t->cursorRect().x();
+        print("\x1b[1;1H");
+        QCOMPARE(qRound((left - t->cursorRect().x()) / cw), 6);
+        // What is marked is what was meant, in the order it was written
+        print(line + "\x1b[1;20H");
+        const auto at = [&](double column) { return cell(t, column, 0.5); };
+        for (int i = 0; i < 2; ++i) QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, at(5.5));
+        QCOMPARE(t->selectedText(), QString::fromUtf16(u"\u05d0\u05d1\u05d2"));
+        QVERIFY(back(4) != back(1) && back(4) == back(6));
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        QTest::mousePress(m_win.get(), Qt::LeftButton, {}, at(6.9));
+        QTest::mouseMove(m_win.get(), at(6.5));
+        QTest::mouseMove(m_win.get(), at(5.1));
+        QTest::mouseRelease(m_win.get(), Qt::LeftButton, {}, at(5.1));
+        QCOMPARE(t->selectedText(), QString::fromUtf16(u"\u05d0\u05d1"));
+        // A program is told of its own columns
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+        t->clearSelection();
+        QFile::resize(m_dir.filePath("keys"), 0);
+        t->printForTest("\x1b[?1000h\x1b[?1006h");
+        QTest::mouseClick(m_win.get(), Qt::LeftButton, {}, at(6.5));
+        QTRY_VERIFY(keys().contains("\x1b[<0;5;1M"));
+        // And it can be switched off
+        m_cfg->set("right-to-left", false);
+        print(line + "\x1b[1;20H");
+        QCOMPARE((QList<QRectF>{glyph(4), glyph(5), glyph(6)}), alone);
+        m_cfg->unset("right-to-left");
+    }
+    void joinedLettersReachEachOther()
+    {
+        if (QFontDatabase::families(QFontDatabase::Arabic).isEmpty()) QSKIP("no font for it here");
+        GlyphCache::Key k;
+        k.family = m_cfg->value("font-family").toString();
+        k.pixelSize = 60;
+        GlyphCache cache(k);
+        const double cw = cache.cellWidth();
+        const auto word = [&](const QString &s) { QList<quint16> cells; for (int i = 0; i < s.size(); ++i) cells << quint16(i); return cache.shape(s, cells, 0, false, true); };
+        // From the left edge of the whole word to its right one there is no gap where letters join
+        const QString s = QString::fromUtf16(u"\u0628\u0633\u0645"); // three that all join
+        QList<std::pair<double, double>> parts;
+        for (const ShapedGlyph &g : word(s)) { const double x = (2 - g.cell) * cw + g.dx + g.rect.dx; if (g.rect.h > 4) parts << std::pair(x + 1, x + g.rect.w - 1); } // cells are counted from the right
+        std::sort(parts.begin(), parts.end());
+        QVERIFY(!parts.isEmpty());
+        double reached = parts[0].second;
+        for (const auto &p : std::as_const(parts)) { QVERIFY2(p.first <= reached + 1.5, qPrintable(QString("a gap from %1 to %2").arg(reached).arg(p.first))); reached = qMax(reached, p.second); }
+        QVERIFY2(parts[0].first > -cw * 0.3 && reached < cw * 3.3, qPrintable(QString("from %1 to %2 of %3").arg(parts[0].first).arg(reached).arg(3 * cw)));
+        // Lam and alef are one sign for two cells
+        const auto both = word(QString::fromUtf16(u"\u0644\u0627"));
+        double from = 1e9, to = -1e9;
+        for (const ShapedGlyph &g : both) { const double x = (1 - g.cell) * cw + g.dx + g.rect.dx; from = qMin(from, x); to = qMax(to, x + g.rect.w); }
+        QVERIFY2(from > -cw * 0.3 && to < cw * 2.3 && to - from > cw * 0.7, qPrintable(QString("%1 to %2").arg(from).arg(to)));
     }
     void joinedCharactersTakeOnePlace()
     {

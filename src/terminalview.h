@@ -1,6 +1,7 @@
 // axeTerm - one terminal pane: shell, screen state, input and drawing. GPL-3.0-or-later.
 #pragma once
 #include "agent.h"
+#include "bidi.h"
 #include "config.h"
 #include "glyphs.h"
 #include "shellpty.h"
@@ -325,7 +326,7 @@ protected:
     void dropEvent(QDropEvent *e) override;
 
 private:
-    struct Row { QList<Vertex> back, front; bool blinks = false; };
+    struct Row { QList<Vertex> back, front; bool blinks = false; Bidi order; };
     struct Placement { quint32 image; int layer, z; QRectF target, source; };
     struct Image { quint64 generation = 0; QImage pixels; };
     struct Mark { GhosttyTrackedGridRef ref = nullptr; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; QByteArray fold; }; // fold: the lines this one stands for
@@ -426,7 +427,9 @@ private:
     void searchTick();
     // drawing
     void damage(bool all = false);
-    void buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, bool prompt);
+    bool buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, bool ordered); // false: some of it runs from right to left, once more please
+    Bidi orderOf(int y) const;
+    QPointF meant(QPointF pos) const; // where that would be if all text ran from left to right
     void readImages();
     QColor phosphor(const GhosttyColorRgb &c, bool text, double against) const;
     void rect(QList<Vertex> &out, double x, double y, double w, double h, QColor c) const;
@@ -557,7 +560,7 @@ private:
         GhosttyCursorStyle cursorStyle = GHOSTTY_CURSOR_STYLE_BLOCK;
         double strike = 0, cellOpacity = 1;
         bool reach = true, trail = false;
-        bool boldBright = false, guide = false, hideUnfocused = false, times = false, lineTimes = false;
+        bool bidi = true, boldBright = false, guide = false, hideUnfocused = false, times = false, lineTimes = false;
         QColor bold, search, searchSelected, searchText, searchSelectedText, link, underline, guideColor;
         QList<Trigger> highlights;
     } m_look;

@@ -168,15 +168,38 @@ const AtlasRect &GlyphCache::glyph(const QRawFont &font, quint32 index, double s
     return *m_glyphs.insert(key, blit(img, box.x(), box.y(), color));
 }
 
-const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &cells, int style, bool wide)
+// Arabic and others are written in one go: does this character reach the one after it?
+static bool reaches(const QString &text, qsizetype end)
 {
-    const QString key = text + QChar(style | (wide ? 8 : 0));
+    const auto at = [&](qsizetype &i, int step) { // the next one that is not a mark
+        for (; i >= 0 && i < text.size(); i += step) {
+            const bool pair = step > 0 ? text[i].isHighSurrogate() && i + 1 < text.size() : text[i].isLowSurrogate() && i > 0;
+            const char32_t c = !pair ? text[i].unicode() : step > 0 ? QChar::surrogateToUcs4(text[i], text[i + 1]) : QChar::surrogateToUcs4(text[i - 1], text[i]);
+            if (const auto how = QChar::joiningType(c); how != QChar::Joining_Transparent) return how;
+            if (pair) i += step;
+        }
+        return QChar::Joining_None;
+    };
+    qsizetype before = end - 1, after = end;
+    const auto one = at(before, -1), next = at(after, 1);
+    return (one == QChar::Joining_Dual || one == QChar::Joining_Causing || one == QChar::Joining_Left)
+        && (next == QChar::Joining_Dual || next == QChar::Joining_Right || next == QChar::Joining_Causing);
+}
+
+const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &cells, int style, bool wide, bool back)
+{
+    const QString key = text + QChar(style | (wide ? 8 : 0) | (back ? 16 : 0));
     if (auto it = m_runs.constFind(key); it != m_runs.cend()) return *it;
     if (m_runs.size() > 20000) m_runs.clear();
 
     ShapedRun out;
     QTextLayout layout(text, m_fonts[style & 3]);
     layout.setCacheEnabled(false);
+    if (back) {
+        QTextOption o(Qt::AlignLeft | Qt::AlignAbsolute);
+        o.setTextDirection(Qt::RightToLeft);
+        layout.setTextOption(o);
+    }
     if (!m_ranges.isEmpty()) {
         QList<QTextLayout::FormatRange> own;
         for (qsizetype i = 0; i < text.size();) {
@@ -202,47 +225,68 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
     layout.endLayout();
     const auto runs = line.glyphRuns(-1, -1, QTextLayout::RetrieveGlyphIndexes | QTextLayout::RetrieveGlyphPositions
                                                  | QTextLayout::RetrieveStringIndexes);
+    // Which cell each glyph belongs to
+    QList<QList<int>> all;
+    QSet<int> owned;
     for (const QGlyphRun &run : runs) {
-        const QRawFont font = run.rawFont();
-        const auto idx = run.glyphIndexes();
         const auto pos = run.positions();
         const auto str = run.stringIndexes();
-        const auto adv = font.advancesForGlyphIndexes(idx);
-        const bool fallback = font.familyName() != m_primary;
         int last = 0;
-        // Behind a character from another font Qt 6.12 calls everything the first character of the text.
-        // Where a glyph is says it as well.
-        auto character = [&](qsizetype i) {
-            if (runs.size() < 2) return int(str.value(i));
-            int at = line.xToCursor(pos[i].x() + 0.25, QTextLine::CursorOnCharacter);
-            if (!run.isRightToLeft()) at = qMax(at, last); // an accent may reach back over the one before
-            return last = qBound(0, at, int(text.size()) - 1);
-        };
-        QList<int> where(idx.size());
-        for (qsizetype i = 0; i < idx.size(); ++i) where[i] = cells.value(character(i), 0);
+        QList<int> where(pos.size());
+        for (qsizetype i = 0; i < pos.size(); ++i) {
+            int at = int(str.value(i));
+            // Behind a character from another font Qt 6.12 calls everything the first character of the text.
+            // Where a glyph is says it as well.
+            if (runs.size() > 1) {
+                at = line.xToCursor(pos[i].x() + 0.25, QTextLine::CursorOnCharacter);
+                if (!run.isRightToLeft()) at = qMax(at, last); // an accent may reach back over the one before
+                last = at = qBound(0, at, int(text.size()) - 1);
+            }
+            where[i] = cells.value(at, 0);
+            owned << where[i];
+        }
+        all << where;
+    }
+    for (qsizetype r = 0; r < runs.size(); ++r) {
+        const QRawFont font = runs[r].rawFont();
+        const auto idx = runs[r].glyphIndexes();
+        const auto pos = runs[r].positions();
+        const auto adv = font.advancesForGlyphIndexes(idx);
+        const QList<int> &where = all[r];
+        const bool fallback = font.familyName() != m_primary;
         for (qsizetype i = 0, end = 0; i < idx.size(); i = end) {
             const int cell = where[i];
             double origin = pos[i].x(), over = origin, start = 0, scale = 1, across = 1;
             bool stands = false;
             for (end = i; end < idx.size() && where[end] == cell; ++end) {
-                if (fallback) origin = qMin(origin, pos[end].x());
+                if (fallback || back) origin = qMin(origin, pos[end].x());
                 over = qMax(over, pos[end].x() + adv[end].x());
                 stands |= adv[end].x() > 1;
             }
-            const double room = m_cw * (wide ? 2 : 1), size = over - origin;
-            if (fallback && stands) {
+            const qsizetype first = std::lower_bound(cells.cbegin(), cells.cend(), quint16(cell)) - cells.cbegin();
+            qsizetype behind = std::upper_bound(cells.cbegin(), cells.cend(), quint16(cell)) - cells.cbegin();
+            int span = 1; // lam and alef are one sign for two cells
+            while (back && stands && behind < cells.size() && !owned.contains(cells[behind])) {
+                const int more = cells[behind];
+                while (behind < cells.size() && cells[behind] == more) ++behind;
+                ++span;
+            }
+            const double room = m_cw * (wide ? 2 : 1) * span, size = over - origin;
+            const bool pair = first + 1 < text.size() && text[first].isHighSurrogate();
+            const char32_t begins = pair ? QChar::surrogateToUcs4(text[first], text[first + 1]) : first < text.size() ? text[first].unicode() : U' ';
+            const auto script = QChar::script(begins);
+            const bool written = back && QChar::joiningType(begins) != QChar::Joining_None; // in one go
+            if ((fallback || written) && stands) {
                 // Borrowed glyphs rarely match the grid: shrink wide ones, center narrow ones, and all parts of a character
                 // together. Letters only get narrower. Where a line on top connects them it has to reach the next one.
-                const auto first = std::lower_bound(cells.cbegin(), cells.cend(), quint16(cell));
-                const qsizetype at = first == cells.cend() ? 0 : first - cells.cbegin();
-                const bool pair = at + 1 < text.size() && text[at].isHighSurrogate();
-                const auto script = QChar::script(pair ? QChar::surrogateToUcs4(text[at], text[at + 1]) : text[at].unicode());
                 const bool joined = script == QChar::Script_Devanagari || script == QChar::Script_Bengali || script == QChar::Script_Gurmukhi;
-                const bool letters = script >= QChar::Script_Devanagari && script <= QChar::Script_Khmer;
+                const bool letters = back || (script >= QChar::Script_Devanagari && script <= QChar::Script_Khmer);
                 if (size > room * 1.02) (letters ? across : scale) = room / size;
-                else if (joined) across = qMin(1.3, room / size);
-                if (!joined) start = (room - size * scale * across) / 2;
+                else if (joined || written) across = qMin(1.3, room / size);
+                if (written) start = room - size * across;
+                else if (!joined) start = (room - size * scale * across) / 2;
             }
+            if (back) start -= m_cw * (span - 1);
             for (; i < end; ++i) {
                 ShapedGlyph g;
                 g.cell = cell;
@@ -251,6 +295,19 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
                 g.dy = float((pos[i].y() - line.y() - line.ascent()) * scale);
                 g.rect = glyph(font, idx[i], scale, across);
                 if (g.rect.w) out.append(g);
+            }
+            // What is missing up to the next letter is the stroke that connects them.
+            const double from = -m_cw * (span - 1), gap = start - from;
+            if (written && gap > 0.5 && reaches(text, behind)) {
+                const auto stroke = font.glyphIndexesForString(QString(QChar(0x640)));
+                const auto length = font.advancesForGlyphIndexes(stroke);
+                if (stroke.size() == 1 && stroke[0] && length[0].x() > 0) {
+                    ShapedGlyph g;
+                    g.cell = cell;
+                    g.dx = float(from - 0.5);
+                    g.rect = glyph(font, stroke[0], 1, (gap + 1) / length[0].x());
+                    if (g.rect.w) out.append(g);
+                }
             }
         }
     }

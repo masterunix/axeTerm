@@ -64,6 +64,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `font-width` | `1` | Stretch |
 | `font-pixels` | `0` | For pixel fonts: their real height (Terminess 12, VGA 8x16 16...), enlarged to `font-size` |
 | `ligatures` | `true` | |
+| `right-to-left` | `true` | Hebrew, Arabic and the like as they are read, with joined letters. Lines still begin at the left, and the columns of a table stay in place |
 | `bold-is-bright` | by look | Bold text takes the bright version of its color |
 | `font-family-bold` `font-family-italic` `font-family-bold-italic` | | Other families for these; empty uses `font-family` |
 | `font-feature` | | OpenType features: `ss01, cv02=3, -calt` |

@@ -281,8 +281,20 @@ void TerminalView::focusOutEvent(QFocusEvent *e)
 
 // ---- mouse -----------------------------------------------------------------
 
+QPointF TerminalView::meant(QPointF pos) const
+{
+    const double cw = m_font->cellWidth(), at = pos.x() * m_dpr - m_padX;
+    const int x = int(std::floor(at / cw)), y = int(std::floor((pos.y() * m_dpr - m_padY) / m_font->cellHeight()));
+    if (x < 0 || x >= m_cols || y < 0 || y >= m_lines.size() || m_lines[y].order.plain()) return pos;
+    const Bidi &order = m_lines[y].order;
+    const int column = order.meant(x);
+    const double in = at - x * cw;
+    return {(m_padX + column * cw + (order.back(column) ? qMax(0., cw - in - 0.01) : in)) / m_dpr, pos.y()};
+}
+
 QPoint TerminalView::cellAt(QPointF pos, bool clamp) const
 {
+    pos = meant(pos);
     int x = int(std::floor((pos.x() * m_dpr - m_padX) / m_font->cellWidth()));
     int y = int(std::floor((pos.y() * m_dpr - m_padY) / m_font->cellHeight()));
     if (clamp) return {qBound(0, x, m_cols - 1), qBound(0, y, m_rows - 1)};
@@ -321,6 +333,7 @@ bool TerminalView::sendMouse(GhosttyMouseAction action, int button, QPointF pos,
     if (button) ghostty_mouse_event_set_button(m_mouseEv, GhosttyMouseButton(button));
     else ghostty_mouse_event_clear_button(m_mouseEv);
     ghostty_mouse_event_set_mods(m_mouseEv, toMods(mods));
+    pos = meant(pos);
     ghostty_mouse_event_set_position(m_mouseEv, {float(pos.x() * m_dpr), float(pos.y() * m_dpr)});
     uint8_t buf[128];
     size_t n = 0;
@@ -344,6 +357,7 @@ bool TerminalView::gestureEvent(GhosttySelectionGestureEventType type, QPointF p
     pt.value.coordinate = {uint16_t(c.x()), uint32_t(c.y())};
     GhosttyGridRef ref{};
     if (ghostty_terminal_grid_ref(m_term, pt, &ref) != GHOSTTY_SUCCESS) return false;
+    pos = meant(pos);
     const GhosttySurfacePosition p{pos.x() * m_dpr, pos.y() * m_dpr};
     if (type != GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK)
         ghostty_selection_gesture_event_set(ev, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref);

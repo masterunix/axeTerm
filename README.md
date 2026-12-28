@@ -36,7 +36,7 @@ same server, dropped files are uploaded, and a lost connection is one key away. 
 **Made to be extended.** Write plugins in any language, automate it with a few lines of Python, control panes from scripts, or connect AI apps through the built-in MCP server.
 [More](docs/plugins.md)
 
-There are also profiles, a command palette, keyboard selection, triggers, inline images, ligatures, session restore, and a settings panel with a
+There are also profiles, a command palette, keyboard selection, triggers, inline images, ligatures, right-to-left text, session restore, and a settings panel with a
 search field. All settings live in one text file and apply as you save it.
 
 ## Install

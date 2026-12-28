@@ -47,6 +47,7 @@ const QList<Def> &defs()
         {"letter-spacing", 0.0},
         {"baseline-shift", 0.0},
         {"ligatures", true},
+        {"right-to-left", true},          // Hebrew, Arabic and the like as they are read
         {"font-width", 1.0},
         {"font-pixels", 0},  // pixel fonts: their real height, enlarged to font-size
         {"bold-is-bright", false},

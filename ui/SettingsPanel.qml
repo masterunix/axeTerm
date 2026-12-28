@@ -602,6 +602,7 @@ Rectangle {
                 Amount { text: "Line height"; key: "line-height"; prop: "lineHeight"; from: 0.8; to: 1.8 }
                 Toggle { text: "Bold text uses bright colors"; key: "bold-is-bright"; prop: "boldIsBright" }
                 Toggle { text: "Ligatures"; key: "ligatures"; prop: "ligatures" }
+                Toggle { text: "Right-to-left text"; key: "right-to-left"; prop: "rightToLeft" }
                 Toggle { text: "Thicker strokes"; key: "font-thicken"; prop: "fontThicken" }
                 Field { text: "Weight or style"; key: "font-style"; prop: "fontStyle"; hint: "Medium" }
                 Field { text: "Variable font"; key: "font-variation"; prop: "fontVariation"; hint: "wght=450" }
