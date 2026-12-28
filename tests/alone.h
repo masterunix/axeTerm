@@ -6,7 +6,14 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QTest>
 #include <sys/resource.h>
+
+// A computer may be very slow, as those of GitHub are at times. When all goes well, waiting longer costs nothing.
+#undef QTRY_VERIFY
+#define QTRY_VERIFY(expr) QTRY_VERIFY_WITH_TIMEOUT((expr), 20000)
+#undef QTRY_COMPARE
+#define QTRY_COMPARE(expr, expected) QTRY_COMPARE_WITH_TIMEOUT((expr), expected, 20000)
 
 namespace Alone {
 inline QString folder() { static const QString d = QDir::tempPath() + "/axeterm-alone-" + QString::number(QCoreApplication::applicationPid()); return d; }

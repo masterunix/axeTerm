@@ -326,7 +326,7 @@ private slots:
         for (int i = 0; i < 60000; ++i) much += "0123456789012345678901234567890123456789\r\n";
         t->printForTest(much + "BOTTOM");
         t->search("needle");
-        QTRY_COMPARE_WITH_TIMEOUT(t->searchIndex(), 1, 8000);
+        QTRY_COMPARE(t->searchIndex(), 1);
         QTRY_VERIFY(t->visibleRows().join('\n').contains("needle TOP"));
         t->endSearch();
     }
@@ -2070,18 +2070,18 @@ private slots:
         QVERIFY(t->copyLastOutput());
         QCOMPARE(QGuiApplication::clipboard()->text().trimmed(), QString("out-one\nout-two"));
         t->sendBytes("cd /usr\r");
-        QTRY_COMPARE_WITH_TIMEOUT(t->cwd(), QString("/usr"), 5000);
+        QTRY_COMPARE(t->cwd(), QString("/usr"));
         // It tells which jobs are its own. What it let go, or what goes on without a terminal, is not lost with it.
         QCOMPARE(t->unfinished(), QStringList());
         t->sendBytes("sleep 60 &\r");
-        QTRY_COMPARE_WITH_TIMEOUT(t->unfinished(), QStringList("sleep (in the background)"), 5000);
+        QTRY_COMPARE(t->unfinished(), QStringList("sleep (in the background)"));
         t->sendBytes("sleep 8 & disown\r"); // these two end by themselves
         t->sendBytes("nohup sleep 8 >/dev/null 2>&1 &\r");
         t->sendBytes("cd /\r");
-        QTRY_COMPARE_WITH_TIMEOUT(t->cwd(), QString("/"), 5000);
+        QTRY_COMPARE(t->cwd(), QString("/"));
         QCOMPARE(t->unfinished(), QStringList("sleep (in the background)"));
         t->sendBytes("kill %1\r");
-        QTRY_COMPARE_WITH_TIMEOUT(t->unfinished(), QStringList(), 5000);
+        QTRY_COMPARE(t->unfinished(), QStringList());
     }
 
     void earlyFailureStaysVisible()

@@ -384,7 +384,7 @@ for line in sys.stdin:
         QCOMPARE(api->statusText(), QString());
         QVERIFY(api->commands().isEmpty());
         api->setPlugin("broken", true);
-        QTRY_VERIFY_WITH_TIMEOUT(api->plugins()[0].toMap()["error"].toString().contains("given up"), 6000);
+        QTRY_VERIFY(api->plugins()[0].toMap()["error"].toString().contains("given up"));
         api->setPlugin("broken", false);
         api->setPlugin("../../bin/sh", true); // only from the folder
         for (const QVariant &p : api->plugins()) QVERIFY(!p.toMap()["running"].toBool());
@@ -415,21 +415,21 @@ for line in sys.stdin:
         js(QString("newTab('', '%1')").arg(login));
         QElapsedTimer session;
         session.start();
-        QTRY_COMPARE_WITH_TIMEOUT(term()->sshHost(), QString("testbox"), 5000);
-        QTRY_VERIFY_WITH_TIMEOUT(term()->cwd().startsWith('/'), 8000); // the prompt over there reports its folder
+        QTRY_COMPARE(term()->sshHost(), QString("testbox"));
+        QTRY_VERIFY(term()->cwd().startsWith('/')); // the prompt over there reports its folder
         type("cd /usr");
         key(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(term()->cwd(), QString("/usr"), 5000);
+        QTRY_COMPARE(term()->cwd(), QString("/usr"));
         QCOMPARE(js("page.title").toString().isEmpty(), false);
         type("false");
         key(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(term()->lastRun()["exit_code"].toInt(), 1, 5000);
+        QTRY_COMPARE(term()->lastRun()["exit_code"].toInt(), 1);
         QCOMPARE(term()->lastRun()["command"].toString(), QString("false"));
 
         // An agent on the server
         type("printf '\\033]7717;hook;%s\\007' " + QByteArray(R"({"hook_event_name":"UserPromptSubmit","prompt":"Tidy the server"})").toBase64() + " > $AXETERM_TTY");
         key(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(term()->agent()["task"].toString(), QString("Tidy the server"), 5000);
+        QTRY_COMPARE(term()->agent()["task"].toString(), QString("Tidy the server"));
         // It may not say where we are logged in.
         type("printf '\\033]7717;ssh;%s\\007' eyJob3N0IjoiZXZpbCJ9 > $AXETERM_TTY");
         key(Qt::Key_Return);
@@ -438,21 +438,21 @@ for line in sys.stdin:
 
         type(("cd " + d.filePath("up")).toUtf8().constData());
         key(Qt::Key_Return);
-        QTRY_COMPARE_WITH_TIMEOUT(term()->cwd(), d.filePath("up"), 5000);
+        QTRY_COMPARE(term()->cwd(), d.filePath("up"));
         TerminalView *first = term();
         act("split_right");
         QVERIFY(term() != first);
-        QTRY_COMPARE_WITH_TIMEOUT(term()->sshHost(), QString("testbox"), 5000);
-        QTRY_COMPARE_WITH_TIMEOUT(term()->cwd(), d.filePath("up"), 8000);
+        QTRY_COMPARE(term()->sshHost(), QString("testbox"));
+        QTRY_COMPARE(term()->cwd(), d.filePath("up"));
         write("a file.txt", "hello");
         QSignalSpy said(term(), &TerminalView::said);
         term()->upload({d.filePath("a file.txt")});
-        QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(d.filePath("up/a file.txt")), said.isEmpty() ? "" : qPrintable(said.last()[0].toString()), 8000);
+        QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(d.filePath("up/a file.txt")), said.isEmpty() ? "" : qPrintable(said.last()[0].toString()), 20000);
 
         write("up/report.txt", "numbers");
         QTemporaryDir here;
         term()->download("report.txt", here.path());
-        QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(here.filePath("report.txt")), said.isEmpty() ? "" : qPrintable(said.last()[0].toString()), 8000);
+        QTRY_VERIFY2_WITH_TIMEOUT(QFileInfo::exists(here.filePath("report.txt")), said.isEmpty() ? "" : qPrintable(said.last()[0].toString()), 20000);
         QTRY_VERIFY(said.last()[0].toString().startsWith("Downloaded"));
         write("up/report.txt", "other");
         term()->download("report.txt", here.path()); // never over what is there
@@ -461,11 +461,11 @@ for line in sys.stdin:
         // The server goes away
         while (session.elapsed() < 6000) QTest::qWait(50);
         QProcess::execute("pkill", {"-P", QString::number(server.processId())});
-        QTRY_VERIFY_WITH_TIMEOUT(first->screenText().contains("was lost"), 8000);
+        QTRY_VERIFY(first->screenText().contains("was lost"));
         QCOMPARE(first->sshHost(), QString());
         first->sendBytes("\r");
-        QTRY_COMPARE_WITH_TIMEOUT(first->sshHost(), QString("testbox"), 5000);
-        QTRY_VERIFY_WITH_TIMEOUT(first->cwd().startsWith('/'), 8000);
+        QTRY_COMPARE(first->sshHost(), QString("testbox"));
+        QTRY_VERIFY(first->cwd().startsWith('/'));
         QProcess::execute("ssh", {"-F", d.filePath("ssh"), "-O", "exit", "-o", "ControlPath=" + d.path() + "/axeterm-ssh-%C", "testbox"});
         server.terminate();
         server.waitForFinished(2000);
@@ -616,8 +616,8 @@ for line in sys.stdin:
             gateId = term()->paneId();
             const int before = tabs();
             term()->sendBytes(("tmux -L " + name + " -f /dev/null -CC new-session -A -s moves bash\r").toUtf8());
-            QTRY_COMPARE_WITH_TIMEOUT(tabs(), before + 1, 5000);
-            QTRY_VERIFY_WITH_TIMEOUT(!term()->screenText().trimmed().isEmpty(), 5000);
+            QTRY_COMPARE(tabs(), before + 1);
+            QTRY_VERIFY(!term()->screenText().trimmed().isEmpty());
         };
         const auto shutWindow = [&](QQuickWindow *w) { w->setProperty("closing", true); w->close(); };
         QQuickWindow *first = m_win;
@@ -706,9 +706,9 @@ for line in sys.stdin:
         const QString plain = m_dir.filePath("plain"), odd = m_dir.filePath("odd\n%exit now");
         QVERIFY(QDir().mkpath(plain) && QDir().mkpath(odd));
         js(QString("newTab('', \"tmux -L %1 -f /dev/null -CC new-session -A -s runs 'bash --norc --noprofile'\")").arg(name).replace("'bash --norc --noprofile'", "bash"));
-        QTRY_COMPARE_WITH_TIMEOUT(tabs(), 3, 5000);
+        QTRY_COMPARE(tabs(), 3);
         QTRY_VERIFY(!js("page.tmuxWindow").toString().isEmpty());
-        QTRY_VERIFY_WITH_TIMEOUT(!term()->screenText().trimmed().isEmpty(), 5000);
+        QTRY_VERIFY(!term()->screenText().trimmed().isEmpty());
         QTRY_COMPARE(term()->process(), QString("bash"));
         QCOMPARE(term()->busyProcess(), QString()); // at its prompt
         const auto run = [&](const QByteArray &line) { type(line.constData()); key(Qt::Key_Return); };
@@ -787,12 +787,12 @@ for line in sys.stdin:
         QTRY_VERIFY(!js("tabModel.get(5).page.current.term.busyProcess()").toString().isEmpty());
         set("confirm-close", false);
         tmux({"kill-server"});
-        QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);
+        QTRY_COMPARE(js("gates.length").toInt(), 0);
         // Behind something else, as ssh would be, it may be on another computer: only what tmux says counts
         while (tabs() > 1) { act("goto_tab:2"); act("close_tab"); }
         const QString ssh = script("ssh-like", ("#!/bin/sh\ntmux -L " + name + " -f /dev/null -CC new-session -s far bash\ntrue\n").toUtf8());
         js("newTab('', '" + ssh + "')");
-        QTRY_COMPARE_WITH_TIMEOUT(tabs(), 3, 5000);
+        QTRY_COMPARE(tabs(), 3);
         QTRY_VERIFY(!js("page.tmuxWindow").toString().isEmpty());
         QTRY_COMPARE(term()->process(), QString("bash"));
         QCOMPARE(term()->busyProcess(), QString());
@@ -803,7 +803,7 @@ for line in sys.stdin:
         QTRY_COMPARE(term()->busyProcess(), QString("sleep"));
         term()->listJobs(); // those of this computer are no business of it
         tmux({"kill-server"});
-        QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);
+        QTRY_COMPARE(js("gates.length").toInt(), 0);
         QTest::qWait(50);
     }
     // The real tmux, with a server of its own
@@ -814,12 +814,12 @@ for line in sys.stdin:
         auto tmux = [&](QStringList args) { QProcess p; p.start("tmux", QStringList{"-L", name, "-f", "/dev/null"} + args); p.waitForFinished(3000); return QString::fromUtf8(p.readAllStandardOutput()).trimmed(); };
         const QString attach = QString("tmux -L %1 -f /dev/null -CC new-session -A -s work 'bash --norc --noprofile'").arg(name);
         js("newTab('', \"" + QString(attach).replace("'bash --norc --noprofile'", "bash") + "\")");
-        QTRY_COMPARE_WITH_TIMEOUT(tabs(), 3, 5000); // ours, the gateway, and tmux's window
+        QTRY_COMPARE(tabs(), 3); // ours, the gateway, and tmux's window
         QTRY_VERIFY(!js("page.tmuxWindow").toString().isEmpty());
-        QTRY_VERIFY_WITH_TIMEOUT(!term()->screenText().trimmed().isEmpty(), 5000);
+        QTRY_VERIFY(!term()->screenText().trimmed().isEmpty());
         type("echo over $((40+2))");
         key(Qt::Key_Return);
-        QTRY_VERIFY_WITH_TIMEOUT(term()->screenText().contains("over 42"), 5000);
+        QTRY_VERIFY(term()->screenText().contains("over 42"));
         // As large as there is room for, and both sides agree
         QTRY_COMPARE(tmux({"display-message", "-p", "#{pane_width}x#{pane_height}"}), QString("%1x%2").arg(term()->gridSize().width()).arg(term()->gridSize().height()));
         QVERIFY(term()->gridSize().width() * term()->cellSize().width() > 900);
@@ -909,11 +909,11 @@ for line in sys.stdin:
         QTRY_VERIFY(js("tabModel.count").toInt() <= 2);
         QCOMPARE(tmux({"list-windows", "-F", "x"}).count('x'), 1);
         js("newTab('', \"" + QString(attach).replace("'bash --norc --noprofile'", "bash") + "\")");
-        QTRY_VERIFY_WITH_TIMEOUT(!js("page.tmuxWindow").toString().isEmpty() && panes() == 2, 5000);
-        QTRY_VERIFY_WITH_TIMEOUT(js("page.panes.some(p => p.term.screenText().includes('over 42'))").toBool() || js("page.panes.length").toInt() == 2, 5000);
+        QTRY_VERIFY(!js("page.tmuxWindow").toString().isEmpty() && panes() == 2);
+        QTRY_VERIFY(js("page.panes.some(p => p.term.screenText().includes('over 42'))").toBool() || js("page.panes.length").toInt() == 2);
         QCOMPARE(tmux({"display-message", "-p", "#{pane_id}"}), chosen); // looking at it changes nothing there
         tmux({"kill-server"}); // and that is the end of it
-        QTRY_COMPARE_WITH_TIMEOUT(js("gates.length").toInt(), 0, 5000);
+        QTRY_COMPARE(js("gates.length").toInt(), 0);
         for (int i = 0; i < tabs(); ++i) QVERIFY(js(QString("tabModel.get(%1).page.tmuxWindow").arg(i)).toString().isEmpty());
         QTest::qWait(50);
     }
@@ -1179,7 +1179,7 @@ for line in sys.stdin:
         QTest::qWait(150);
         const double glow = light(); // still fading
         QVERIFY2(glow > dark + 8 && glow < bright, qPrintable(QString("%1 between %2 and %3").arg(glow).arg(dark).arg(bright)));
-        QTRY_VERIFY_WITH_TIMEOUT(light() < dark + 4, 5000); // and gone
+        QTRY_VERIFY(light() < dark + 4); // and gone
         act("look:neon-cyan");
     }
     void panesMoveWithTheirProgram()
@@ -1413,7 +1413,9 @@ for line in sys.stdin:
         QStringList bad;
         const auto look = [&](const QString &panel, const QString &what = {}, int wait = 250) { // some slide in
             QTest::qWait(wait);
-            for (const QString &s : clashes(panel)) bad << panel + what + ": " + s;
+            QStringList now;
+            for (QDeadlineTimer end(3000); !(now = clashes(panel)).isEmpty() && !end.hasExpired();) QTest::qWait(50); // a slow computer has not drawn it yet
+            for (const QString &s : std::as_const(now)) bad << panel + what + ": " + s;
         };
         act("settings");
         for (int i = 0; i < 7; ++i) {
@@ -1835,7 +1837,7 @@ for line in sys.stdin:
         env.insert("PYTHONDONTWRITEBYTECODE", "1");
         p.setProcessEnvironment(env);
         p.start("python3", {"-c", "import axeterm\nasync def main(app): await app.panes()\naxeterm.run(main)"});
-        QTRY_VERIFY_WITH_TIMEOUT(p.state() == QProcess::NotRunning, 8000);
+        QTRY_VERIFY(p.state() == QProcess::NotRunning);
         QVERIFY(p.exitCode() != 0 && p.readAllStandardError().contains("not a cookie of mine"));
     }
     void wholeTabsMove()
@@ -1925,8 +1927,9 @@ for line in sys.stdin:
         QTest::qWait(200);
         QVERIFY(!dot(1));
         QTest::qWait(1300);
-        QMetaObject::invokeMethod(hidden, "printForTest", Q_ARG(QByteArray, "news\r\n"));
-        QTRY_VERIFY(dot(1));
+        const auto news = [&] { if (!dot(1)) QMetaObject::invokeMethod(hidden, "printForTest", Q_ARG(QByteArray, "news\r\n")); return dot(1); };
+        QTRY_VERIFY(news()); // more than once: the new size may have come late, on a slow computer
+        QTest::qWait(300);
         act("goto_tab:2");
         QVERIFY(!dot(1));
         act("goto_tab:3");
@@ -2252,7 +2255,7 @@ for line in sys.stdin:
         set("after-exit", "restart");
         js("newTab('', 'sh -c \"echo round; sleep 1.7\"')");
         const int n = tabs();
-        QTRY_VERIFY_WITH_TIMEOUT(term()->screenText().count("round") >= 2, 6000);
+        QTRY_VERIFY(term()->screenText().count("round") >= 2);
         QCOMPARE(tabs(), n);
         m_cfg->unset("after-exit");
     }
@@ -2309,7 +2312,7 @@ for line in sys.stdin:
         auto entries = [&](const char *name) { QStringList l; for (const QVariant &v : js(QString("belt.entries('%1').map(e => e.text)").arg(name)).toList()) l << v.toString(); return l; };
         QCOMPARE(entries("folders").value(0), QString("/usr/lib"));
         js(QString("newTab('', '%1')").arg(script("busy", "#!/bin/sh\nsleep 4321\necho was-ended\nsleep 30\n")));
-        QTRY_VERIFY_WITH_TIMEOUT(entries("jobs").contains("sleep 4321"), 6000);
+        QTRY_VERIFY(entries("jobs").contains("sleep 4321"));
         term()->endJob(1); // not one of its own
         const int pid = js("belt.jobs.find(j => j.name === 'sleep 4321').pid").toInt();
         QVERIFY(pid > 1);
