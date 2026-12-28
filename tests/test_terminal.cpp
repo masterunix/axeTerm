@@ -1110,7 +1110,7 @@ private slots:
         QCOMPARE(right["a"].toMap()["pane"].toString(), QString("%2"));
         QCOMPARE(right["b"].toMap()["b"].toMap()["pane"].toString(), QString("%4"));
         QCOMPARE(right["b"].toMap()["a"].toMap()["rows"].toInt(), 9);
-        for (const char *junk : {"", "x", "1,", "1,2x3,0,0{", "1,2x3,0,0{{{{", "1,9x9,0,0[1x1", "%%%"}) Tmux::parseLayout(junk); // must only end
+        for (const char *junk : {"", "x", "1,", "1,2x3,0,0{", "1,2x3,0,0{{{{", "1,9x9,0,0[1x1", "%%%", "1,80x24,0,0", "1,80x24,0,0{40x24,0,0,1,39x24,41,0}"}) QCOMPARE(Tmux::parseLayout(junk), QVariantMap());
         QCOMPARE(Tmux::unescape("a\\033[1mb\\134c\\012"), QByteArray("a\x1b[1mb\\c\n"));
     }
     void secretsStayHere()

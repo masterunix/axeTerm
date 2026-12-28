@@ -577,6 +577,28 @@ for line in sys.stdin:
         QTRY_COMPARE(js("gates.length").toInt(), 0);
     }
     // A connection to tmux is in one tab, what tmux has in others. They need not be in the same window.
+    void tmuxInBetween()
+    {
+        // While a window comes or goes tmux may tell of it without its layout. A pane that has no number there was a shell of ours.
+        TerminalView *gate = term();
+        const auto say = [&](const QByteArray &b) { gate->printForTest(b); };
+        const auto theirs = [&] { return js("inBar().filter(p => p.tmux).map(p => p.panes.map(q => q.tmuxPane).join('+')).join()").toString(); };
+        say("\x1bP1000p%begin 1 1 0\r\n%end 1 1 0\r\n%begin 1 2 1\r\n%end 1 2 1\r\n%begin 1 3 1\r\n%end 1 3 1\r\n%begin 1 4 1\r\n@1  1 %0 bash\r\n%end 1 4 1\r\n");
+        QCOMPARE(js("gates.length").toInt(), 1);
+        QCOMPARE(tabs(), 1);
+        say("%layout-change @1 b25d,80x24,0,0,0 b25d,80x24,0,0,0 *\r\n%begin 1 5 1\r\n@1 b25d,80x24,0,0,0 1 %0 bash\r\n%end 1 5 1\r\n"); // we have asked again
+        QCOMPARE(tabs(), 2);
+        QCOMPARE(theirs(), QString("%0"));
+        for (const char *odd : {"", "b25d,80x24,0,0", "b25d,80x24,0,0{40x24,0,0,0,39x24,41,0}", "b25d,80x24,0,0["}) {
+            say("%layout-change @1 " + QByteArray(odd) + ' ' + odd + " *\r\n");
+            QCOMPARE(theirs(), QString("%0"));
+        }
+        say("%layout-change @1 b25d,80x24,0,0{40x24,0,0,0,39x24,41,0,1} b25d,80x24,0,0{40x24,0,0,0,39x24,41,0,1} *\r\n");
+        QCOMPARE(theirs(), QString("%0+%1"));
+        say("%exit\r\n\x1b\\");
+        QTRY_COMPARE(tabs(), 1);
+        QCOMPARE(js("gates.length").toInt(), 0);
+    }
     void tmuxAndItsConnection()
     {
         if (QStandardPaths::findExecutable("tmux").isEmpty()) QSKIP("tmux is not installed");

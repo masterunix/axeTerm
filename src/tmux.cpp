@@ -25,7 +25,7 @@ QByteArray Tmux::unescape(const QByteArray &t)
     return o;
 }
 
-// "b25f,80x24,0,0{40x24,0,0,1,39x24,41,0[39x12,41,0,2,39x11,41,13,3]}"
+// "b25f,80x24,0,0{40x24,0,0,1,39x24,41,0[39x12,41,0,2,39x11,41,13,3]}". Empty unless every pane has its number.
 static QVariantMap cell(const QByteArray &s, qsizetype &at, int depth)
 {
     auto number = [&] { int n = 0; while (at < s.size() && s[at] >= '0' && s[at] <= '9') n = n * 10 + (s[at++] - '0'); return n; };
@@ -38,7 +38,7 @@ static QVariantMap cell(const QByteArray &s, qsizetype &at, int depth)
     m["columns"] = w;
     m["rows"] = h;
     if (at < s.size() && s[at] == ',') { ++at; m["pane"] = '%' + QString::number(number()); return m; }
-    if (at >= s.size() || (s[at] != '{' && s[at] != '[')) return m;
+    if (at >= s.size() || (s[at] != '{' && s[at] != '[')) return {};
     const bool across = s[at] == '{';
     const char close = across ? '}' : ']';
     ++at;
@@ -50,7 +50,7 @@ static QVariantMap cell(const QByteArray &s, qsizetype &at, int depth)
         if (at == before) break; // that is no layout
     }
     if (at < s.size()) ++at;
-    if (parts.isEmpty()) return m;
+    if (parts.isEmpty() || parts.contains(QVariantMap())) return {};
     // Several side by side become pairs within pairs.
     const char *side = across ? "columns" : "rows";
     QVariantMap rest = parts.takeLast().toMap();
@@ -161,9 +161,10 @@ void Tmux::notice(const QByteArray &l)
         const auto w = rest.split(' ');
         const QByteArray layout = w.value(2).isEmpty() ? w.value(1) : w.value(2); // what is visible, for zoomed panes
         if (!m_windows.contains(first)) { listWindows(first); return; }
-        if (m_windows[first] == layout) return;
+        const QVariantMap now = parseLayout(layout);
+        if (m_windows[first] == layout || now.isEmpty()) return;
         m_windows[first] = layout;
-        emit windowChanged(first, parseLayout(layout));
+        emit windowChanged(first, now);
     } else if (what == "%subscription-changed") {
         const QString pane = QString::fromUtf8(rest.split(' ').value(4));
         const QList<QByteArray> v = rest.mid(rest.indexOf(" : ") + 3).split('\t');
@@ -222,8 +223,10 @@ void Tmux::listWindows(const QString &only)
             const auto w = l.split(' ');
             const QString id = QString::fromUtf8(w.value(0));
             if (w.size() < 5 || m_windows.contains(id) || (!only.isEmpty() && id != only)) continue;
+            const QVariantMap layout = parseLayout(w[1]);
+            if (layout.isEmpty()) continue; // it comes or goes just now: we hear of it when it has one
             m_windows.insert(id, w[1]);
-            emit windowAdded(id, QString::fromUtf8(l.mid(w[0].size() + w[1].size() + w[2].size() + w[3].size() + 4)), parseLayout(w[1]), w[2] == "1", QString::fromUtf8(w[3]));
+            emit windowAdded(id, QString::fromUtf8(l.mid(w[0].size() + w[1].size() + w[2].size() + w[3].size() + 4)), layout, w[2] == "1", QString::fromUtf8(w[3]));
         }
     });
 }
