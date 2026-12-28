@@ -5,7 +5,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=${AXETERM_BUILD:-$root/../build}
 cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-cmake --build "$build" --parallel
+# Without a number make starts every compiler at once, and the computer has no room left for anything else.
+nice cmake --build "$build" --parallel "$(getconf _NPROCESSORS_ONLN)"
 ctest --test-dir "$build" --output-on-failure --parallel 6
 if [ "$(uname)" = Darwin ]; then
     cmake --install "$build" --prefix "$HOME/Applications"
