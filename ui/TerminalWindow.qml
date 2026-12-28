@@ -43,7 +43,7 @@ Window {
     onActiveChanged: { if (active) { used = Date.now(); rung = 0 } App.touch(); settle() }
     function settle() { if (dropDown && !active && Config.opts.dropDownAutohide) leaving.restart(); else leaving.stop() }
     Timer { id: leaving; interval: 120; onTriggered: if (!win.active) win.hide() }
-    title: fixedTitle ? fixedTitle : (rung && Config.opts.bellCount ? "(" + (rung > 98 ? "99+" : rung) + ") " : "") + ownTitle
+    title: App.quiet ? "axeterm-next" : fixedTitle ? fixedTitle : (rung && Config.opts.bellCount ? "(" + (rung > 98 ? "99+" : rung) + ") " : "") + ownTitle
     readonly property string ownTitle: !page ? "axeTerm" : cfg.opts.windowTitle && page.current ? page.current.fill(cfg.opts.windowTitle) : page.title
     color: cfg.opts.backgroundOpacity < 1 ? "transparent" : cfg.background
     flags: dropDown ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint : Config.opts.windowDecoration ? Qt.Window : Qt.Window | Qt.FramelessWindowHint

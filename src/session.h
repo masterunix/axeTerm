@@ -77,6 +77,7 @@ public:
     void release();                         // the next one may have it
     bool resume();                          // nobody came. False if somebody did
     bool handsOver() const { return m_handsOver; } // to one that goes on at once: nothing is read or written until then
+    bool quietly();                         // new windows with the title "axeterm-next" do not take the keyboard. False if the desktop does not know how
     // False if the desktop does not let us; otherwise `done` is called when they are where they belong.
     bool arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly, const std::function<void()> &done = {});
 
@@ -106,7 +107,7 @@ private:
     QStringList addresses(const QJsonArray &all) const;
     void end(bool forget);
     void dropTexts();
-    bool m_begun = false, m_again = false, m_handsOver = false, m_released = false;
+    bool m_begun = false, m_again = false, m_handsOver = false, m_released = false, m_quiet = false;
     QString file(const QString &name) const { return m_dir + '/' + name; }
 
     static Session *s_self;

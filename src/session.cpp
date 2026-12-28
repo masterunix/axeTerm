@@ -920,6 +920,12 @@ QHash<QQuickWindow *, QJsonObject> Session::places() const
     return p;
 }
 
+// Several axeTerms may be renewed at the same time, and whose window came last would have the keyboard.
+bool Session::quietly()
+{
+    return m_quiet = hyprland("eval hl.window_rule({ name = \"axeterm-next\", match = { initial_title = \"^axeterm-next$\" }, no_initial_focus = true })").startsWith("ok");
+}
+
 // One window opens where you are. Several go back to where they were, and you to the one used last.
 // exactly: they were never really gone, so they go back and nothing else happens. The windows of the axeTerm before are
 // still there then: each of ours trades places with one of them, so that all others stay where they are, too.
@@ -930,7 +936,7 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
     QElapsedTimer age;
     age.start();
     const QList<QPointer<QQuickWindow>> guarded(windows.cbegin(), windows.cend());
-    connect(t, &QTimer::timeout, this, [t, age, guarded, states, exactly, done] {
+    connect(t, &QTimer::timeout, this, [this, t, age, guarded, states, exactly, done] {
         const QJsonArray all = clients();
         const QList<QJsonObject> l = ours(all);
         if (l.size() < guarded.size()) { if (age.elapsed() > 5000) { t->deleteLater(); if (done) done(); } return; }
@@ -995,7 +1001,7 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
             }
         }
         if (const QString front = exactly && !states.isEmpty() ? states.last().toMap()["place"].toMap()["front"].toString() : QString(); hex.match(front).hasMatch())
-            if (const QString now = instead.value(front, front); !known(now).isEmpty()) send("focuswindow address:" + now, QString("hl.dsp.focus({ %1 })").arg(window(now)));
+            if (const QString now = instead.value(front, m_quiet ? QString() : front); !known(now).isEmpty()) send("focuswindow address:" + now, QString("hl.dsp.focus({ %1 })").arg(window(now)));
         if (done) done();
     });
     t->start(exactly ? 15 : 100);

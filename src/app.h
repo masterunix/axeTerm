@@ -48,6 +48,7 @@ private:
 
 class App : public QObject {
     Q_OBJECT
+    Q_PROPERTY(bool quiet READ quiet NOTIFY quietChanged)
 public:
     App(QQmlEngine *engine, class Config *config);
     QVariantMap firstWindow; // what the command line says about it
@@ -72,6 +73,7 @@ public:
     Q_INVOKABLE void touch();                // something about windows, tabs or splits changed
     Q_INVOKABLE bool reopenWindow();
     Q_INVOKABLE bool restartApp();           // what runs in the panes goes on
+    bool quiet() const { return m_quiet; }
     Q_INVOKABLE void quitAll();
     Q_INVOKABLE void openConfig();
     Q_INVOKABLE QQuickWindow *frontWindow() const { return front(); }
@@ -133,6 +135,7 @@ public:
     Q_INVOKABLE void screenshot(QQuickWindow *w, const QString &path);
 
 signals:
+    void quietChanged();
     void changesSeen(const QString &dir);
     void recentChanged(const QString &kind);
     void notesChanged();
@@ -175,6 +178,8 @@ private:
     bool m_retired = false, m_taken = false;
     QStringList m_were;                      // where we answered until then
     bool m_arranged = false;                 // the desktop is putting our windows where they belong
+    bool m_quiet = false;                    // and they come without taking the keyboard
+    void setQuiet(bool on) { if (on != m_quiet) { m_quiet = on; emit quietChanged(); } }
     void serve(QLocalServer *server);
     bool m_remapping = false;
     QPointer<QQuickWindow> m_dropDown;

@@ -634,7 +634,7 @@ QList<QQuickWindow *> App::open(const QVariantList &states, bool exactly)
         newWindow({}, {}, w);
         if (m_windows.size() > before) l << m_windows.last();
     }
-    m_arranged = m_session->arrange(l, states, exactly, [] { tell('s'); });
+    m_arranged = m_session->arrange(l, states, exactly, [this] { setQuiet(false); tell('s'); });
     return l;
 }
 
@@ -672,11 +672,13 @@ bool App::takeOver(const QString &id)
     const QJsonObject start = record.value("start").toObject();
     firstWindow = {{"fixedTitle", start.value("title").toString()}, {"hold", start.value("hold").toBool()}};
     if (!found.windows.isEmpty() || !m_dropState.isEmpty()) tell('t');
+    if (g_word >= 0) setQuiet(m_session->quietly());
     const QList<QQuickWindow *> opened = open(found.windows, true);
     const bool any = !opened.isEmpty();
     firstWindow.clear();
     if (!any && !m_dropState.isEmpty()) toggleDropDown();
     m_session->touch();
+    if (!m_arranged) setQuiet(false);
     if (g_word >= 0 && !m_arranged) { // when each has drawn itself
         auto left = std::make_shared<qsizetype>(opened.size());
         for (QQuickWindow *w : opened) connect(w, &QQuickWindow::frameSwapped, this, [left] { if (--*left == 0) tell('s'); }, Qt::SingleShotConnection);
