@@ -1,7 +1,6 @@
 // axeTerm - screen effects over the whole window content. GPL-3.0-or-later.
 // The pipeline follows cool-retro-term's ShaderTerminal and BurnInEffect.
 import QtQuick
-import Qt5Compat.GraphicalEffects
 import AxeTerm
 
 Item {
@@ -112,14 +111,13 @@ Item {
             }
             ShaderEffectSource { id: veiled; sourceItem: veil.visible ? veil : null; hideSource: true; visible: false; smooth: true }
 
-            FastBlur {
+            Glow {
                 id: blur
                 visible: fx.o.bloom > 0
                 width: root.width * 0.5
                 height: root.height * 0.5
                 radius: Math.max(0, Math.min(100, fx.o.glowRadius))
                 source: veil.visible ? veiled : raw
-                transparentBorder: true
             }
             ShaderEffectSource {
                 id: glowSource

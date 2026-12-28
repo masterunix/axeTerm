@@ -68,7 +68,7 @@ if(NOT APPLE) # blur behind see-through windows on Wayland
 endif()
 
 qt_add_shaders(axetermcore shaders PREFIX "/axeterm" GLSL "300es,330" HLSL 50 MSL 12 FILES
-    shaders/cells.vert shaders/cells.frag shaders/screen.vert shaders/screen.frag shaders/blur.frag shaders/persist.frag shaders/veil.frag)
+    shaders/cells.vert shaders/cells.frag shaders/screen.vert shaders/screen.frag shaders/half.frag shaders/glow.frag shaders/persist.frag shaders/veil.frag)
 
 file(GLOB ui RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS ui/*.qml)
 qt_add_resources(axetermcore ui PREFIX "/axeterm" FILES ${ui})

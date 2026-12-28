@@ -2250,6 +2250,7 @@ def startsLight(w):
     heavy = ("libqtquickdialogsplugin", "libqtquickcontrols2basicstyleplugin")
     has = lambda: [h for h in heavy if h in cat(f"/proc/{a.p.pid}/maps")]
     assert not has(), has()
+    assert "graphicaleffects" not in cat(f"/proc/{a.p.pid}/maps").lower()  # of Qt 5, for the glow
     a.act("settings")
     w.wait(lambda: len(has()) == 2, "the settings")
 
