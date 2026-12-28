@@ -104,6 +104,7 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: 58
         Text {
+            id: when
             anchors { left: parent.left; leftMargin: 16; top: parent.top; topMargin: 8 }
             text: replay.shown.secs !== undefined ? replay.shown.secs.toFixed(1) + " s   " + (replay.at + 1) + " of " + replay.count : replay.shown.at ? replay.clock(replay.shown.at) + "   " + (replay.at + 1) + " of " + replay.count : ""
             color: replay.win.cfg.accent
@@ -111,6 +112,7 @@ Rectangle {
         }
         Text {
             anchors { right: parent.right; rightMargin: 16; top: parent.top; topMargin: 9 }
+            visible: x > when.x + when.width + 12
             text: "← → step, Space plays, Esc returns"
             color: replay.win.cfg.foreground; opacity: 0.6
             font { family: replay.win.cfg.opts.fontFamily; pixelSize: 11 }

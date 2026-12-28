@@ -58,7 +58,13 @@ Rectangle {
     }
     Keys.onReleased: e => { if (switching && (e.key === Qt.Key_Control || e.key === Qt.Key_Alt || e.key === Qt.Key_Meta)) { e.accepted = true; pick(at) } }
     color: Qt.alpha(overview.win.cfg.background, 0.94)
-    readonly property int across: Math.max(1, Math.ceil(Math.sqrt(win.tabModel.count)))
+    // As many beside each other as make the pictures largest
+    function cardWidth(columns) { return Math.min((width - 60) / columns - 20, ((height - 60) / Math.ceil(win.tabModel.count / columns) - 46) * width / Math.max(1, height)) }
+    readonly property int across: {
+        let best = 1
+        for (let c = 2; c <= win.tabModel.count; ++c) if (cardWidth(c) > cardWidth(best)) best = c
+        return best
+    }
     function show() { switching = false; pointer = Qt.point(-1, -1); at = win.current; target = win.page; open = true; forceActiveFocus() }
     function hide() { if (open) { open = false; target = null; recent = []; win.refocus() } }
     function pick(i) { open = false; target = null; recent = []; if (i >= 0 && i < win.tabModel.count) win.selectTab(i); else win.refocus() }
@@ -75,8 +81,7 @@ Rectangle {
         anchors.centerIn: parent
         columns: overview.across
         spacing: 20
-        readonly property int rows_: Math.ceil(overview.win.tabModel.count / overview.across)
-        readonly property real cellWidth: Math.min((overview.width - 60) / columns - spacing, ((overview.height - 60) / Math.max(1, rows_) - spacing - 26) * overview.width / Math.max(1, overview.height))
+        readonly property real cellWidth: overview.cardWidth(columns)
         Repeater {
             model: overview.open ? overview.win.tabModel : null
             Column {

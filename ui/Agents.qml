@@ -42,11 +42,12 @@ Item {
         color: agents.win.cfg.background
         border.color: Qt.tint(agents.win.cfg.background, Qt.alpha(agents.win.cfg.foreground, 0.5))
         MouseArea { anchors.fill: parent }
-        Text { anchors { right: parent.right; rightMargin: 18 } y: 18; visible: agents.list.length > 0; text: "Enter goes there   D shows its changes"; color: agents.win.cfg.foreground; opacity: 0.5; font { family: agents.win.cfg.opts.fontFamily; pixelSize: 11 } }
+        Text { anchors { right: parent.right; rightMargin: 18 } y: 18; visible: agents.list.length > 0 && x > 90; text: "Enter goes there   D shows its changes"; color: agents.win.cfg.foreground; opacity: 0.5; font { family: agents.win.cfg.opts.fontFamily; pixelSize: 11 } }
         Text { x: 18; y: 16; text: "Agents"; color: agents.win.cfg.foreground; font { family: agents.win.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
         Text {
             visible: !agents.list.length
-            x: 18; y: 52
+            x: 18; y: 52; width: parent.width - 36
+            wrapMode: Text.Wrap
             text: "No agent is running. Start claude or codex in any tab."
             color: agents.win.cfg.foreground; opacity: 0.6
             font { family: agents.win.cfg.opts.fontFamily; pixelSize: 13 }

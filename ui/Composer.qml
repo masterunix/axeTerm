@@ -45,7 +45,8 @@ Rectangle {
         }
     }
     Text {
-        anchors { left: parent.left; bottom: parent.bottom; margins: 12 }
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
+        elide: Text.ElideRight
         text: "Ctrl+Enter sends it, Esc keeps it for later"
         color: composer.win.cfg.foreground; opacity: 0.5
         font { family: composer.win.cfg.opts.fontFamily; pixelSize: 11 }

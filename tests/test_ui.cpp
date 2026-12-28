@@ -108,6 +108,36 @@ class TestUi : public QObject {
         return f.fileName();
     }
 
+    // What is written in a panel and can be seen: none of it may lie over something else, run out of its box or out of the window
+    QStringList clashes(const QString &panel)
+    {
+        QStringList out;
+        QList<std::pair<QString, QRectF>> seen;
+        const QRectF all(-1, -1, m_win->width() + 2, m_win->height() + 2);
+        const std::function<void(QQuickItem *, QRectF, QRectF)> walk = [&](QQuickItem *i, QRectF within, QRectF box) {
+            if (!i->isVisible() || i->opacity() <= 0) return;
+            const QRectF own = i->mapRectToScene(QRectF(0, 0, i->width(), i->height()));
+            if (i->clip()) within &= own;
+            if (i->inherits("QQuickRectangle") && own.width() > 20) box = own.adjusted(-1, -1, 1, 1);
+            if (const QString text = i->property("text").toString().simplified(); !text.isEmpty() && i->inherits("QQuickText")) {
+                const double w = i->property("contentWidth").toDouble(), h = i->property("contentHeight").toDouble();
+                const int how = i->property("effectiveHorizontalAlignment").toInt();
+                const QRectF full = i->mapRectToScene(QRectF(how & Qt::AlignRight ? i->width() - w : how & Qt::AlignHCenter ? (i->width() - w) / 2 : 0, 0, w, h)), at = full & within;
+                if (at.width() > 1 && at.height() > 1) {
+                    if (!all.contains(at)) out << "\"" + text + "\" runs out of the window";
+                    else if (at.left() < box.left() || at.right() > box.right()) out << "\"" + text + "\" runs out of its box";
+                    for (const auto &[other, there] : std::as_const(seen)) if (const QRectF both = at & there; both.width() > 2 && both.height() > 4) out << "\"" + text + "\" lies over \"" + other + "\"";
+                    seen << std::pair(text, at);
+                }
+            }
+            for (QQuickItem *c : i->childItems()) walk(c, within, box);
+        };
+        const QRectF everything(-1e5, -1e5, 2e5, 2e5);
+        auto *item = js(panel).value<QQuickItem *>();
+        if (item) walk(item, everything, everything);
+        if (seen.isEmpty()) out << "nothing is written in " + panel;
+        return out;
+    }
     void print(const QByteArray &b) { QMetaObject::invokeMethod(term(), "printForTest", Q_ARG(QByteArray, b)); }
     QStringList offered() { QStringList l; for (const QVariant &v : js("palette.hits.map(h => h.title)").toList()) l << v.toString(); return l; }
 
@@ -1323,6 +1353,66 @@ for line in sys.stdin:
         m_app->forgetPassword("server");
         QVERIFY(m_app->passwords().isEmpty());
         qputenv("PATH", path);
+    }
+    void panelsFitEveryWindow_data()
+    {
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("wide") << QSize(1000, 600);
+        QTest::newRow("thin") << QSize(340, 640);
+        QTest::newRow("small") << QSize(380, 340);
+        QTest::newRow("flat") << QSize(1000, 180);
+    }
+    void panelsFitEveryWindow()
+    {
+        QFETCH(QSize, size);
+        set("tab-position", "left");
+        moveMouse(QPoint(size.width() / 2, size.height() / 2));
+        m_win->resize(size);
+        type("early");
+        QTRY_VERIFY(term()->frames() > 0);
+        QStringList bad;
+        const auto look = [&](const QString &panel, const QString &what = {}, int wait = 250) { // some slide in
+            QTest::qWait(wait);
+            for (const QString &s : clashes(panel)) bad << panel + what + ": " + s;
+        };
+        act("settings");
+        for (int i = 0; i < 7; ++i) {
+            js("settings.section = " + QString::number(i));
+            QQuickItem *list = nullptr; // all of it, one screen after the other
+            for (QQuickItem *c : js("settings").value<QQuickItem *>()->childItems()) if (c->inherits("QQuickFlickable")) list = c;
+            QVERIFY(list);
+            const double end = list->property("contentHeight").toDouble() - list->height();
+            for (double y = 0;; y = qMin(end, y + qMax(60.0, list->height() - 40))) {
+                list->setProperty("contentY", qMax(0.0, y));
+                look("settings", " " + QString::number(i), i || y > 0 ? 20 : 250);
+                if (y >= end) break;
+            }
+            list->setProperty("contentY", 0);
+        }
+        key(Qt::Key_Escape);
+        const std::pair<const char *, const char *> panels[] = {{"command_palette", "palette"}, {"ai_ask", "aiPanel"}, {"search", "search"}, {"composer", "composer"},
+                                                                {"agents", "agentList"}, {"instant_replay", "replay"}, {"tab_overview", "overview"}};
+        for (const auto &[action, panel] : panels) {
+            act(action);
+            look(panel, {}, QByteArray(panel) == "aiPanel" ? 250 : 40);
+            key(Qt::Key_Escape);
+        }
+        act("inspector");
+        look("inspectorLazy.item", {}, 40);
+        act("inspector");
+        js("menu.popup(width - 5, height - 5)");
+        look("menu", {}, 40);
+        QVERIFY(js("menu.children[1].y + menu.children[1].height <= height").toBool());
+        js("menu.open = false");
+        js("ask('Close the window?', 'Something is still running in three of its tabs: make, vim and a server that has been up for days.', 'Close', () => 0)");
+        look("dialog", {}, 40);
+        key(Qt::Key_Escape);
+        print("some words that are longer than a thin window is wide, so that they have to go on in the next line\r\n");
+        term()->selectAll();
+        act("read");
+        look("reader", {}, 40);
+        key(Qt::Key_Escape);
+        QVERIFY2(bad.isEmpty(), qPrintable("\n  " + bad.join("\n  ")));
     }
     void replayShowsAllOfTheScreen()
     {

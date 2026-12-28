@@ -98,7 +98,9 @@ Rectangle {
         visible: when && (!panel.query || panel.hits(row2))
         width: parent ? parent.width : 0
         height: 32 + below
-        Label { id: rowLabel; y: (32 - height) / 2 }
+        // Up to what stands at the right in the same line
+        readonly property real until: { let x = width; for (const c of children) if (c !== rowLabel && c.visible && c.x > 0 && c.y < 30) x = Math.min(x, c.x); return x }
+        Label { id: rowLabel; y: (32 - height) / 2; width: Math.min(implicitWidth, Math.max(0, row2.until - 8)); elide: Text.ElideRight }
     }
     component Amount: Row2 {
         id: amount
@@ -179,7 +181,7 @@ Rectangle {
         height: 30; radius: 7
         width: buttonText.implicitWidth + 24
         color: Qt.alpha(panel.ink, buttonArea.containsMouse ? 0.18 : 0.09)
-        Label { id: buttonText; anchors.centerIn: parent; text: button.text; font.pixelSize: 12 }
+        Label { id: buttonText; anchors.centerIn: parent; width: Math.min(implicitWidth, button.width - 12); elide: Text.ElideRight; text: button.text; font.pixelSize: 12 }
         MouseArea { id: buttonArea; anchors.fill: parent; hoverEnabled: true; onClicked: button.clicked() }
     }
     component Toggle: Row2 {
@@ -374,8 +376,13 @@ Rectangle {
         onClicked: panel.chooseProfile()
     }
     Row {
+        id: sections
         x: 16; y: 46
         spacing: 2
+        // Each as wide as its name and an equal share of what is left over
+        readonly property real room: panel.width - 44
+        TextMetrics { id: names; font.family: panel.win.cfg.opts.fontFamily; font.pixelSize: 12; text: "LookTextWindowTerminalMouseAIKeys" }
+        readonly property int letters: Math.max(7, Math.min(12, Math.floor(12 * (room - 14) / Math.max(1, names.advanceWidth))))
         Repeater {
             model: ["Look", "Text", "Window", "Terminal", "Mouse", "AI", "Keys"]
             Rectangle {
@@ -383,9 +390,9 @@ Rectangle {
                 required property string modelData
                 required property int index
                 readonly property bool on: panel.section === index && !panel.query
-                width: (panel.width - 44) / 7; height: 28; radius: 7
+                width: sectionName.implicitWidth + Math.max(0, (sections.room - names.advanceWidth * sections.letters / 12) / 7); height: 28; radius: 7
                 color: on ? Qt.alpha(panel.accent, 0.25) : Qt.alpha(panel.ink, sectionArea.containsMouse ? 0.1 : 0)
-                Label { anchors.centerIn: parent; text: sectionTab.modelData; font.pixelSize: 12; opacity: sectionTab.on ? 1 : 0.65 }
+                Label { id: sectionName; anchors.centerIn: parent; text: sectionTab.modelData; font.pixelSize: sections.letters; opacity: sectionTab.on ? 1 : 0.65 }
                 MouseArea { id: sectionArea; anchors.fill: parent; hoverEnabled: true; onClicked: { panel.forceActiveFocus(); finder.text = ""; panel.section = sectionTab.index } }
             }
         }

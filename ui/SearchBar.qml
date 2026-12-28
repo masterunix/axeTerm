@@ -10,7 +10,7 @@ Rectangle {
     property bool open: false
     signal closed()
     visible: open
-    width: 330; height: 38; radius: 8
+    width: Math.min(330, (parent ? parent.width : 330) - 36); height: 38; radius: 8
     color: Qt.tint(bar.cfg.background, Qt.alpha(bar.cfg.foreground, 0.08))
     border.color: Qt.alpha(bar.cfg.foreground, 0.25)
 
