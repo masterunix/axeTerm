@@ -4497,6 +4497,13 @@ for line in sys.stdin:
         QCOMPARE(js("menu.open").toBool(), true);
         QTest::mouseClick(m_win, Qt::LeftButton, {}, {900, 595});
         QCOMPARE(js("menu.open").toBool(), false);
+        // Directions as they are on the screen
+        const auto moves = [&] { js("tabMenu(5, 5)"); return js("menu.items.filter(i => i && i[0].startsWith('Move')).map(i => i[0] + (i[2] ? '' : ' (no)')).join()").toString(); };
+        QCOMPARE(moves(), QString("Move left (no),Move right,Move to a new window,Move to another window…"));
+        set("tab-position", "left");
+        act("goto_tab:2");
+        QCOMPARE(moves(), QString("Move up,Move down (no),Move to a new window,Move to another window…"));
+        key(Qt::Key_Escape);
     }
     void splitsGoAnywhereAndResize()
     {

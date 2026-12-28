@@ -672,7 +672,8 @@ Window {
             return
         }
         menu.show(x, y, [["Rename", "rename_tab", true], ["Color…", "pick_tab_color", true], ["Remove color", "tab_color:", page.ownTint !== ""], ["Duplicate", "duplicate_tab", true], [page.pinned ? "Unpin" : "Pin", "pin_tab", true], null,
-            ["Move left", "move_tab_left", current > 0], ["Move right", "move_tab_right", current < tabs.count - 1], null,
+            [strip.vertical ? "Move up" : "Move left", "move_tab_left", current > 0], [strip.vertical ? "Move down" : "Move right", "move_tab_right", current < tabs.count - 1],
+            ["Move to a new window", "tab_to_new_window", tabs.count > 1 && !page.tmux], ["Move to another window…", "tab_to_window", !page.tmux], null,
             ["Reopen closed tab", "reopen_tab", closed.length + parted.length > 0], ["Close others", "close_other_tabs", tabs.count > 1],
             ["Close tabs after this one", "close_tabs_after", current < tabs.count - 1], ["Close", "close_tab", true]])
     }

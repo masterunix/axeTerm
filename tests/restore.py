@@ -1469,8 +1469,9 @@ def sameNumbers(w):
     was = json.loads(cat(f"{w.sessions}/{record}/state.json"))
     b = w.start()
     w.wait(lambda: [p["pane"] for p in b.panes()] == [one], "the window")
-    os.mkdir(f"{w.sessions}/{record}", 0o700)
-    with open(f"{w.sessions}/{record}/state.json", "w") as f:
+    copy = "0" * 32
+    os.mkdir(f"{w.sessions}/{copy}", 0o700)
+    with open(f"{w.sessions}/{copy}/state.json", "w") as f:
         json.dump(dict(was, keep=""), f)
     c = w.start()
     w.wait(lambda: [p["pane"] for p in c.panes()] == [one], "its copy")
