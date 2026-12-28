@@ -376,6 +376,9 @@ private:
     void remember();
     void stampTime();
     void lookForSticky();
+    void lookForMarks();
+    void holdPicture(bool on);
+    bool capture();
     void writeLog(const char *data, size_t len);
     void closeLog();
     void archive() const;
@@ -431,8 +434,9 @@ private:
     void searchTick();
     // drawing
     void damage(bool all = false);
-    bool buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, bool ordered); // false: some of it runs from right to left, once more please
-    Bidi orderOf(int y) const;
+    bool buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, Line line, bool ordered); // false: some of it runs from right to left, once more please
+    Bidi orderOf(const Line &l) const;
+    Line shownText(int y, GhosttyRenderStateRowCells cells) const;
     QPointF meant(QPointF pos) const; // where that would be if all text ran from left to right
     void readImages();
     QColor phosphor(const GhosttyColorRgb &c, bool text, double against) const;
@@ -471,7 +475,7 @@ private:
     qint64 m_ranBefore = 0; // how long the command had run when it was taken over
     QList<GhosttyTerminalSemanticPrompt> m_prompts;
     std::deque<Mark> m_marks;
-    bool m_held = false, m_metaDirty = false;
+    bool m_held = false, m_captured = false, m_metaDirty = false; // a program asked us to wait; what it had finished before is not drawn yet
 
     std::shared_ptr<GlyphCache> m_font;
     double m_fontOverride = 0, m_dpr = 1;
@@ -555,7 +559,7 @@ private:
     std::deque<Frame> m_frames;
     qsizetype m_framesSize = 0;
     size_t m_lastFrame = 0;
-    QTimer m_frameTimer;
+    QTimer m_frameTimer, m_holdEnds;
     struct Stamp { GhosttyTrackedGridRef ref; qint64 at; };
     std::deque<Stamp> m_times;       // what is printed below one, until the next, is as old as it says
     // Options the drawing code asks for in every row

@@ -428,6 +428,35 @@ private slots:
         f.close();
         m_cfg->reload();
     }
+    void finishedFramesAreSeen()
+    {
+        // A program that draws without a pause asks us to wait again right after it is done with a frame. If we never got to draw in between, nothing
+        // was seen for half a second, however fast one typed (29 December 2026). What it had finished has to be there, and nothing of the next one.
+        file("config", "look = plain\nconfirm-close = false\ntrigger = highlight:#ff0000 RED\n");
+        m_cfg->reload();
+        auto *t = record("");
+        t->printForTest("\x1b[2J\x1b[3;1HA B C\x1b[1;1HA");
+        const auto glyph = [&](int x, int y) { return t->drawnForTest(x, y)["glyph"].toRectF(); };
+        const QRectF a = glyph(0, 2), b = glyph(2, 2), c = glyph(4, 2);
+        QVERIFY(!a.isEmpty() && a != b && b != c);
+        QCOMPARE(glyph(0, 0), a);
+        t->printForTest("\x1b[?2026h\x1b[1;1HB\x1b[?2026l\x1b[?2026h\x1b[1;1HC");
+        QCOMPARE(glyph(0, 0), b);
+        t->printForTest("\x1b[?2026l\x1b[?2026h\x1b[2J"); // and so on; colors and the order of letters belong to the same frame
+        QCOMPARE(glyph(0, 0), c);
+        const QString hebrew = QString::fromUtf8("\u05d0\u05d1\u05d2");
+        t->printForTest("\x1b[1;1HRED " + hebrew.toUtf8() + "\x1b[5;1H\u05d0 \u05d1 \u05d2\x1b[?2026l\x1b[?2026h\x1b[2J\x1b[1;1Hnothing");
+        QCOMPARE(t->drawnForTest(1, 0)["back"].value<QColor>(), QColor("#ff0000"));
+        QVERIFY(t->drawnForTest(4, 0)["back"].value<QColor>() != QColor("#ff0000"));
+        QVERIFY(!glyph(4, 0).isEmpty() && glyph(4, 0) != glyph(6, 0));
+        QCOMPARE(glyph(4, 0), glyph(0, 4)); // from right to left: the last letter comes first
+        QCOMPARE(glyph(6, 0), glyph(4, 4));
+        t->printForTest("\x1b[?2026l");
+        QVERIFY(t->drawnForTest(1, 0)["back"].value<QColor>() != QColor("#ff0000"));
+        t->printForTest("\x1b[?2026h\x1b[1;1HA"); // one that never ends is given up
+        QTRY_COMPARE_WITH_TIMEOUT(glyph(0, 0), a, 1500);
+        t->printForTest("\x1b[?2026l");
+    }
     void wordsStayWords()
     {
         for (const QStringList &l : {QStringList{"hello", "", "two words", "x\"y", "final"}, {"", "a", ""}, {"", "", ""}, {"\"", "\"\"", "\"\"\"", "a\"", "\"a", " ", "a \" b"}})

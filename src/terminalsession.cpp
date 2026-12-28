@@ -99,10 +99,7 @@ void TerminalView::installCallbacks()
             t->agentHook("claude", QJsonDocument::fromJson(QByteArray::fromBase64(b.mid(10))).object());
         }, Qt::QueuedConnection);
     });
-    set(GHOSTTY_TERMINAL_OPT_RENDER_HOLD, +[](GhosttyTerminal, void *u, bool held) {
-        self(u)->m_held = held;
-        if (held) self(u)->m_holdTimer.start();
-    });
+    set(GHOSTTY_TERMINAL_OPT_RENDER_HOLD, +[](GhosttyTerminal, void *u, bool held) { self(u)->holdPicture(held); });
     set(GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT, +[](GhosttyTerminal, void *u, const GhosttyTerminalSemanticPrompt *p) {
         if (self(u)->m_replaying) return;
         GhosttyTerminalSemanticPrompt copy = *p;

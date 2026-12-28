@@ -188,6 +188,8 @@ TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
     });
     m_searchTimer.setInterval(16);
     connect(&m_searchTimer, &QTimer::timeout, this, &TerminalView::searchTick);
+    m_holdEnds.setSingleShot(true);
+    connect(&m_holdEnds, &QTimer::timeout, this, [this] { if (m_held) damage(); });
     m_frameTimer.setSingleShot(true);
     m_frameTimer.setInterval(300);
     connect(&m_frameTimer, &QTimer::timeout, this, &TerminalView::remember);
@@ -554,9 +556,39 @@ QVariantMap TerminalView::drawnForTest(int column, int row)
     return {{"back", back}, {"block", block}, {"glyph", glyph}};
 }
 
-Bidi TerminalView::orderOf(int y) const
+// The text of a row like lineText(), but of the frame that is shown: a program may be in the middle of the next one.
+TerminalView::Line TerminalView::shownText(int y, GhosttyRenderStateRowCells cells) const
 {
-    const Line l = lineText(y, y);
+    Line l;
+    QVarLengthArray<uint32_t, 16> cps(16);
+    for (int x = 0; x < m_cols && ghostty_render_state_row_cells_next(cells); ++x) {
+        GhosttyCell c = 0;
+        uint32_t cp = 0;
+        GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+        ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &c);
+        ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+        ghostty_cell_get(c, GHOSTTY_CELL_DATA_WIDE, &wide);
+        if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
+        QString text = QStringLiteral(" ");
+        if (cp >= 0x20) {
+            GhosttyCodepointBuffer g{cps.data(), size_t(cps.size()), 0};
+            if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &g) == GHOSTTY_OUT_OF_SPACE) {
+                cps.resize(qsizetype(g.len));
+                g = {cps.data(), size_t(cps.size()), 0};
+                ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &g);
+            }
+            text = QString::fromUcs4(reinterpret_cast<const char32_t *>(cps.constData()), qsizetype(qMin(g.len, g.cap)));
+        }
+        const int at = y * m_cols + x;
+        l.text += text;
+        l.cells.insert(l.cells.size(), text.size(), {at, at + (wide == GHOSTTY_CELL_WIDE_WIDE ? 1 : 0)});
+        if (cp) l.written = l.text.size();
+    }
+    return l;
+}
+
+Bidi TerminalView::orderOf(const Line &l) const
+{
     QList<Bidi::Cell> row(m_cols);
     for (qsizetype i = 0; i < l.text.size();) {
         const auto [first, last] = l.cells[i];
@@ -569,10 +601,10 @@ Bidi TerminalView::orderOf(int y) const
     return Bidi(row);
 }
 
-bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, bool ordered)
+bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, Line line, bool ordered)
 {
     Row &row = m_lines[y];
-    row.order = ordered ? orderOf(y) : Bidi();
+    row.order = ordered ? orderOf(line) : Bidi();
     const Bidi &order = row.order;
     const bool turned = !order.plain();
     row.back.clear();
@@ -596,7 +628,6 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     }
     QList<std::pair<Span, QColor>> marked;
     if (!m_look.highlights.isEmpty()) {
-        Line line = lineText(y, y);
         line.text.truncate(line.written); // the end of the text, not of the window
         for (const Trigger &t : std::as_const(m_look.highlights))
             for (auto it = t.pattern.globalMatch(line.text); it.hasNext();) {
@@ -842,16 +873,97 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     return true;
 }
 
+// Where the prompts are that can be seen, how they ended, and the times beside them
+void TerminalView::lookForMarks()
+{
+    uint16_t rows = 0;
+    ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
+    QHash<int, int> marks;
+    QHash<int, QString> times;
+    auto blank = [&](uint32_t y) {
+        for (int x = 0; x < qMin(m_cols, 40); ++x) {
+            GhosttyPoint pt{};
+            pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+            pt.value.coordinate = {uint16_t(x), y};
+            GhosttyGridRef r{};
+            GhosttyCell c = 0;
+            uint32_t cp = 0;
+            if (ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_cell(&r, &c) == GHOSTTY_SUCCESS)
+                ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+            if (cp > ' ') return false;
+        }
+        return true;
+    };
+    const bool ticks = config()->value("command-marks").toBool();
+    {
+        for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
+            GhosttyPointCoordinate a{}, v{};
+            if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_VIEWPORT, &v) == GHOSTTY_SUCCESS) {
+                // Many prompts begin with an empty line; mark the text instead.
+                while (v.y + 1 < rows && blank(v.y)) ++v.y;
+                if (v.y < rows && !marks.contains(int(v.y))) {
+                    if (!it->manual && !ticks) { if (!m_look.times) continue; }
+                    marks.insert(int(v.y), it->manual ? kManualMark : ticks ? it->exit : kNoMark);
+                    if (!it->note.isEmpty()) times.insert(int(v.y), it->note);
+                    else if (m_look.times && it->at) {
+                        QString s = QDateTime::fromMSecsSinceEpoch(it->at).toString("HH:mm:ss");
+                        const int ms = it->ms;
+                        if (ms >= 3600'000) s += QString("  %1h %2m").arg(ms / 3600'000).arg(ms / 60'000 % 60);
+                        else if (ms >= 60'000) s += QString("  %1m %2s").arg(ms / 60'000).arg(ms / 1000 % 60);
+                        else if (ms >= 0) s += QString("  %1s").arg(ms / 1000.0, 0, 'f', 1);
+                        times.insert(int(v.y), s);
+                    }
+                }
+            } else if (!marks.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS) {
+                if (!marks.isEmpty()) break; // above the viewport: so are the rest
+            }
+        }
+    }
+    lookForSticky();
+    if (m_look.lineTimes) {
+        GhosttyTerminalScrollbar bar{};
+        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+        qint64 below = qint64(bar.offset) + rows; // rows from here on have theirs
+        for (auto it = m_times.rbegin(); it != m_times.rend() && below > qint64(bar.offset); ++it) {
+            GhosttyPointCoordinate at{};
+            if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS || qint64(at.y) >= below) continue;
+            const QString s = QDateTime::fromMSecsSinceEpoch(it->at).toString("HH:mm:ss");
+            const qint64 from = qMax(qint64(at.y), qint64(bar.offset));
+            for (qint64 y = from; y < below; ++y)
+                if (const int row = int(y - qint64(bar.offset)); !times.contains(row) && !blank(uint32_t(row))) times.insert(row, s);
+            below = from;
+        }
+    }
+    if (marks != m_rowMarks || times != m_rowTimes) { m_rowMarks = marks; m_rowTimes = times; m_all = true; }
+}
+
+// A program that draws a frame asks us to wait until it is done. At that moment the screen holds the frame before, complete, and that is what
+// has to be seen meanwhile: one that draws without a pause asks again before we get to draw, and nothing it had finished was ever shown.
+void TerminalView::holdPicture(bool on)
+{
+    if (on) { m_captured = capture(); m_holdTimer.start(); }
+    m_held = on;
+}
+
+// Takes what is to be seen from the core. What changed adds up until it is drawn.
+bool TerminalView::capture()
+{
+    if (ghostty_render_state_update(m_state, m_term) != GHOSTTY_SUCCESS) return false;
+    GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FALSE;
+    ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+    if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || m_all) lookForMarks(); // they move with the text
+    return true;
+}
+
 void TerminalView::updatePolish()
 {
     if (!m_font || !window()) return;
     if (m_font->full()) { m_font = GlyphCache::get(m_font->key()); m_all = true; }
-    // A program drawing a frame asks us to wait; do not let it hang forever.
-    if (m_held && m_holdTimer.elapsed() < 500) {
-        QTimer::singleShot(520 - int(m_holdTimer.elapsed()), this, [this] { if (m_held) damage(); });
-        return;
-    }
-    if (ghostty_render_state_update(m_state, m_term) != GHOSTTY_SUCCESS) return;
+    if (m_held && m_holdTimer.elapsed() < 500) { // do not let it hang forever
+        if (!m_holdEnds.isActive()) m_holdEnds.start(520 - int(m_holdTimer.elapsed()));
+        if (!m_captured && !m_all && m_blinkOn == m_blinkDrawn) return; // that was seen already
+    } else if (!capture()) return;
+    m_captured = false;
 
     GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FALSE;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
@@ -926,67 +1038,6 @@ void TerminalView::updatePolish()
         if (before || !m_matchSpans.isEmpty()) m_all = true;
     }
 
-    // Prompt marks move with the text, so look them up again when it did.
-    if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE || m_all) {
-        QHash<int, int> marks;
-        QHash<int, QString> times;
-        auto blank = [&](uint32_t y) {
-            for (int x = 0; x < qMin(m_cols, 40); ++x) {
-                GhosttyPoint pt{};
-                pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
-                pt.value.coordinate = {uint16_t(x), y};
-                GhosttyGridRef r{};
-                GhosttyCell c = 0;
-                uint32_t cp = 0;
-                if (ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_cell(&r, &c) == GHOSTTY_SUCCESS)
-                    ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
-                if (cp > ' ') return false;
-            }
-            return true;
-        };
-        const bool ticks = config()->value("command-marks").toBool();
-        {
-            for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
-                GhosttyPointCoordinate a{}, v{};
-                if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_VIEWPORT, &v) == GHOSTTY_SUCCESS) {
-                    // Many prompts begin with an empty line; mark the text instead.
-                    while (v.y + 1 < rows && blank(v.y)) ++v.y;
-                    if (v.y < rows && !marks.contains(int(v.y))) {
-                        if (!it->manual && !ticks) { if (!m_look.times) continue; }
-                        marks.insert(int(v.y), it->manual ? kManualMark : ticks ? it->exit : kNoMark);
-                        if (!it->note.isEmpty()) times.insert(int(v.y), it->note);
-                        else if (m_look.times && it->at) {
-                            QString s = QDateTime::fromMSecsSinceEpoch(it->at).toString("HH:mm:ss");
-                            const int ms = it->ms;
-                            if (ms >= 3600'000) s += QString("  %1h %2m").arg(ms / 3600'000).arg(ms / 60'000 % 60);
-                            else if (ms >= 60'000) s += QString("  %1m %2s").arg(ms / 60'000).arg(ms / 1000 % 60);
-                            else if (ms >= 0) s += QString("  %1s").arg(ms / 1000.0, 0, 'f', 1);
-                            times.insert(int(v.y), s);
-                        }
-                    }
-                } else if (!marks.isEmpty() || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS) {
-                    if (!marks.isEmpty()) break; // above the viewport: so are the rest
-                }
-            }
-        }
-        lookForSticky();
-        if (m_look.lineTimes) {
-            GhosttyTerminalScrollbar bar{};
-            ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
-            qint64 below = qint64(bar.offset) + rows; // rows from here on have theirs
-            for (auto it = m_times.rbegin(); it != m_times.rend() && below > qint64(bar.offset); ++it) {
-                GhosttyPointCoordinate at{};
-                if (ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS || qint64(at.y) >= below) continue;
-                const QString s = QDateTime::fromMSecsSinceEpoch(it->at).toString("HH:mm:ss");
-                const qint64 from = qMax(qint64(at.y), qint64(bar.offset));
-                for (qint64 y = from; y < below; ++y)
-                    if (const int row = int(y - qint64(bar.offset)); !times.contains(row) && !blank(uint32_t(row))) times.insert(row, s);
-                below = from;
-            }
-        }
-        if (marks != m_rowMarks || times != m_rowTimes) { m_rowMarks = marks; m_rowTimes = times; m_all = true; }
-    }
-
     const bool everything = m_all || dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_rowIt);
     bool changed = everything || cursorMoved;
@@ -997,9 +1048,12 @@ void TerminalView::updatePolish()
         changed |= d;
         auto sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
         const bool selected = ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
-        if (ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cellIt) != GHOSTTY_SUCCESS) continue;
-        if (!buildRow(y, m_cellIt, selected ? &sel : nullptr, false) && ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cellIt) == GHOSTTY_SUCCESS)
-            buildRow(y, m_cellIt, selected ? &sel : nullptr, true);
+        const auto cells = [&] { return ghostty_render_state_row_get(m_rowIt, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &m_cellIt) == GHOSTTY_SUCCESS; }; // from the first one
+        const auto text = [&] { return cells() ? shownText(y, m_cellIt) : Line(); };
+        const Line line = m_look.highlights.isEmpty() ? Line() : text();
+        if (!cells() || buildRow(y, m_cellIt, selected ? &sel : nullptr, line, false)) continue;
+        const Line whole = m_look.highlights.isEmpty() ? text() : line;
+        if (cells()) buildRow(y, m_cellIt, selected ? &sel : nullptr, whole, true);
     }
     if (const QRectF now = cursorRect(); now != m_cursorShown) { m_cursorShown = now; emit cursorRectChanged(); } // the order of its row may be another one
     if (const bool blink = isVisible() && std::any_of(m_lines.cbegin(), m_lines.cend(), [](const Row &r) { return r.blinks; }); blink != m_textBlink.isActive()) {
