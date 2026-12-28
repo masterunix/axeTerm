@@ -878,6 +878,7 @@ private slots:
     void partsOfACharacterStayTogether()
     {
         // Characters of several parts, from another font than the main one: each part was put into the middle by itself.
+        Fonts::need("unscii"); // says it has some of them, but cannot put them together: without a better font only boxes are left
         GlyphCache::Key k;
         k.family = m_cfg->value("font-family").toString();
         k.pixelSize = 60;

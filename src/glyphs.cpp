@@ -21,6 +21,10 @@ std::shared_ptr<GlyphCache> GlyphCache::get(const Key &key)
     return c;
 }
 
+// Where no font has a character there are only empty boxes. They come from an engine that has neither tables nor a name, and
+// up to Qt 6.10 asking it for one is a crash.
+static QString nameOf(const QRawFont &font) { return font.fontTable("head").isEmpty() ? QString() : font.familyName(); }
+
 GlyphCache::GlyphCache(const Key &key) : m_key(key)
 {
     m_age.start();
@@ -74,7 +78,7 @@ GlyphCache::GlyphCache(const Key &key) : m_key(key)
         if (a && b && from <= to && !family.isEmpty()) { Fonts::need(family); m_ranges.append({from, to, family}); }
     }
     const QRawFont raw = QRawFont::fromFont(m_fonts[0]);
-    m_primary = raw.familyName();
+    m_primary = nameOf(raw);
     const QFontMetricsF fm(m_fonts[0]);
     const double advance = fm.horizontalAdvance(QLatin1Char('M'));
     const QFontMetrics whole(m_fonts[0]); // whole pixels, or rows drift apart
@@ -254,7 +258,7 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
         const auto pos = runs[r].positions();
         const auto adv = font.advancesForGlyphIndexes(idx);
         const QList<int> &where = all[r];
-        const bool fallback = font.familyName() != m_primary;
+        const bool fallback = nameOf(font) != m_primary;
         for (qsizetype i = 0, end = 0; i < idx.size(); i = end) {
             const int cell = where[i];
             double origin = pos[i].x(), over = origin, start = 0, scale = 1, across = 1;
