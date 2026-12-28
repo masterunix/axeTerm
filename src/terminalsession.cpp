@@ -18,6 +18,7 @@
 #include <QTextBoundaryFinder>
 #include <QUrl>
 #include <cmath>
+#include <poll.h>
 #include <sys/un.h>
 #include <cstring>
 
@@ -80,8 +81,9 @@ void TerminalView::installCallbacks()
         *s = self(u)->config()->dark() ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT;
         return true;
     });
-    const size_t most = 256 * 1024;
+    const size_t most = 256 * 1024, half = 16 << 20;
     ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, &most);
+    ghostty_terminal_set(m_term, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &half); // see halfway()
     // Agents on a server have no other way to reach us. It is only believed about
     // their own state: anything a pane prints could contain this.
     set(GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, +[](GhosttyTerminal, void *u, const GhosttyTerminalUnknownSequence *s) {
@@ -292,10 +294,42 @@ bool TerminalView::readPty()
     return more;
 }
 
+QByteArray TerminalView::halfway() const
+{
+    size_t n = 0;
+    if (ghostty_terminal_continuation_buf(m_term, nullptr, 0, &n) != GHOSTTY_OUT_OF_SPACE) return {};
+    QByteArray b(qsizetype(n), Qt::Uninitialized);
+    return ghostty_terminal_continuation_buf(m_term, reinterpret_cast<uint8_t *>(b.data()), n, &n) == GHOSTTY_SUCCESS ? b.first(qsizetype(n)) : QByteArray();
+}
+
+// Programs are read in pieces, and one may end in the middle of a code. Ours would end that one, and its rest would show as
+// text; so it is begun again after them. Half a character, or half of what a string says, cannot be taken back: the rest of
+// those is waited for, it is on its way as a rule.
+QByteArray TerminalView::setAside()
+{
+    QElapsedTimer patience;
+    patience.start();
+    for (;;) {
+        const QByteArray half = halfway();
+        const bool code = half.startsWith('\x1b'), waits = !half.isEmpty() && (!code || (half.size() > 1 && strchr("]P_X^", half[1])));
+        if (!waits || m_feeding || !m_pty || !m_readable->isEnabled() || patience.elapsed() > 50) return code ? half : QByteArray();
+        pollfd p{m_pty->fd(), POLLIN, 0};
+        if (poll(&p, 1, 5) > 0) readPty();
+    }
+}
+
+void TerminalView::insert(const QByteArray &codes)
+{
+    const QByteArray all = codes + setAside();
+    ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(all.constData()), size_t(all.size()));
+}
+
 // iTerm2 inline images (OSC 1337) are the one protocol the core leaves out.
 // They are lifted out of the stream here and handed over as Kitty images.
 void TerminalView::feed(const char *data, size_t len)
 {
+    const bool within = std::exchange(m_feeding, true);
+    const auto done = qScopeGuard([&] { m_feeding = within; });
     m_unsaved = true;
     m_unechoed = false;
     m_printedAt.start();
@@ -629,8 +663,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         if (p.prompt_kind != GHOSTTY_SEMANTIC_PROMPT_PROMPT_PRIMARY) break;
         // A program that died may have left the mouse to itself. No shell asks for it.
         if (bool mouse = false; ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &mouse) == GHOSTTY_SUCCESS && mouse) {
-            static const char off[] = "\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l";
-            ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(off), sizeof off - 1);
+            insert("\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l"); // the mark may end with ESC \, of which only the first has been read
         }
         if (!m_later.isEmpty()) QTimer::singleShot(80, this, &TerminalView::typeLater);
         uint16_t y = 0;

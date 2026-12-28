@@ -696,6 +696,54 @@ private slots:
         qInfo("%d opened, %d refused", opened, refused);
         QVERIFY(refused > 0);
     }
+    void codesInTheMiddleOfCodes()
+    {
+        TerminalView *t = nullptr;
+        bool alternate = false;
+        // Programs are read in pieces. What we do in between leaves a code that has only half arrived as it is.
+        const std::pair<const char *, std::function<void()>> all[] = {
+            {"clear", [&] { t->clearScreen(); }},
+            {"mode", [&] { t->setMode("bracketed paste", true); t->setMode("bracketed paste", false); }},
+            {"above", [&] { QVERIFY(t->clearAbove("prompt") > 0); }},
+            {"fold", [&] { QVERIFY(t->fold("all") > 0); }}};
+        for (const auto &[name, act] : all) {
+            const auto until = [&](const QByteArray &half) {
+                t = record(""); // nothing that is typed is echoed into it
+                t->printForTest("\x1b[2J\x1b[Habove\r\n\r\n\x1b]133;A\x07$ \x1b]133;B\x07" "first\r\n\x1b]133;C\x07" "1\r\n2\r\n3\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ \x1b]133;B\x07make\r\n\x1b]133;C\x07" + half);
+                act();
+            };
+            until("one\x1b[38;2;10;20");
+            t->printForTest("0;30mtwo\x1b[0m");
+            QVERIFY2(t->screenText().contains("onetwo"), qPrintable(QString("%1: %2").arg(name, t->screenText())));
+            QVERIFY2(t->contents(&alternate).contains("38;2;10;200;30mtwo"), name);
+            until("\x1b]0;half a ");
+            t->printForTest("title\x07");
+            QCOMPARE(t->title(), QString("half a title"));
+        }
+        // A shell may end its marks with ESC \. When it takes the mouse back from a program that died, nothing shows of that.
+        t->resetTerminal();
+        t->printForTest("\x1b[?1000h\x1b]133;A\x1b\\$ ");
+        QCOMPARE(t->screenText().trimmed(), QString("$"));
+        // Half a character waits for its other half
+        t = open("bash -c \"stty raw -echo; printf 'caf\\303'; read -n1 x; printf '\\251 done'; sleep 60\"");
+        QTRY_VERIFY(t->screenText().contains("caf"));
+        t->sendBytes("x");
+        t->clearScreen();
+        QTRY_VERIFY(t->screenText().contains("done"));
+        QCOMPARE(t->screenText().trimmed(), QString::fromUtf8("caf\xc3\xa9 done"));
+    }
+    void resetEndsWhatHasBegun()
+    {
+        // As after a binary file: all that follows would be the rest of something that never ends
+        auto *t = show("ready");
+        QTRY_VERIFY(t->screenText().contains("ready"));
+        for (const char *begun : {"\x1bXa string", "\x1bP1$rand so on", "\x1b_Ga=T,f=100;AAAA", "\x1b]0;a title", "\x1b]1337;File=inline=1:AAAA", "\x1b[38;2", "\x1b]13"}) {
+            t->printForTest(begun);
+            t->resetTerminal();
+            t->printForTest("visible");
+            QVERIFY2(t->screenText().contains("visible"), begun + 1);
+        }
+    }
     void joinedCharactersTakeOnePlace()
     {
         auto *t = show("");

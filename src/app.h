@@ -160,6 +160,7 @@ private:
     QPointer<QQuickWindow> m_capture;
     QList<QKeyCombination> m_typed; // the first chords of a longer binding
     QPointer<QQuickItem> m_typedIn; // and where
+    int m_typedAsOf = 0;            // and with which bindings
     QElapsedTimer m_lastBell;
     int m_badge = 0;
     QString m_shaderError;

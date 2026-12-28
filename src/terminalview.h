@@ -351,6 +351,10 @@ private:
     bool readPty();
     void feed(const char *data, size_t len);
     void vt(const char *data, size_t len);
+    QByteArray halfway() const; // what there is of a code, or of a character, whose end has not come yet
+    QByteArray setAside();      // the same, to be written again after codes of ours
+    void insert(const QByteArray &codes); // ours, between two of the program's
+    bool m_feeding = false;
     void inlineImage(const QByteArray &args, const QByteArray &base64);
     void writePty(const QByteArray &bytes);
     void flushPty();
@@ -447,7 +451,7 @@ private:
     QTimer m_asking;
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; QByteArray rest, tail, unsent, slow; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;

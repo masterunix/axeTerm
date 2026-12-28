@@ -49,8 +49,9 @@ bool TerminalView::harmless(const QString &command)
 
 void TerminalView::setBefore(const QVariantMap &pane)
 {
+    const auto bytes = [&](const char *key) { return QByteArray::fromBase64(pane[key].toString().toLatin1()); };
     m_hold = pane["hold"].toBool();
-    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool(), pane["address"].toString()};
+    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool(), pane["address"].toString(), bytes("rest"), bytes("tail"), bytes("unsent"), bytes("slow")};
 }
 
 void TerminalView::typeWhenReady(const QString &text)
@@ -431,7 +432,14 @@ void TerminalView::takeUp(int fd, pid_t pid)
     m_address = m_before.address;
     if (m_direct && m_command.isEmpty()) m_command = m_before.command; // to offer it, or to start it again
     m_later.clear();
+    // The one before us stopped reading and writing in the middle of whatever it was
+    ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(m_before.rest.constData()), size_t(m_before.rest.size()));
+    m_tail = m_before.tail;
+    m_out.prepend(m_before.unsent);
+    m_slow = m_before.slow;
+    if (!m_slow.isEmpty()) m_slowTimer.start();
     listenToPty();
+    m_writable->setEnabled(!m_out.isEmpty());
     const int w = m_cols * m_font->cellWidth(), h = m_rows * m_font->cellHeight();
     m_pty->resize(m_cols, m_rows, w, h);
     updateMeta();
@@ -463,6 +471,12 @@ QVariantMap TerminalView::keepsake() const
     if (!m_mouseReporting) m["noMouse"] = true;
     if (m_gate) m["gate"] = true;
     if (m_pty && !m_exited && !m_address.isEmpty()) m["address"] = m_address;
+    if (const auto *s = Session::instance(); s && s->handsOver() && m_pty && !m_exited) {
+        const auto say = [&](const char *key, const QByteArray &b) { if (!b.isEmpty()) m[key] = QString::fromLatin1(b.toBase64()); };
+        if (!m_gate) { say("rest", halfway()); say("tail", m_tail); }
+        say("unsent", m_out);
+        say("slow", m_slow);
+    }
     if (!m_shellJobs.isEmpty()) { QStringList l; for (int n : m_shellJobs) l << QString::number(n); m["jobs"] = l.join(','); }
     if (m_log.isOpen()) m["log"] = QFileInfo(m_log.fileName()).absolutePath();
     if (!m_title.isEmpty()) m["shown"] = m_title;
@@ -675,6 +689,7 @@ void TerminalView::replay(const Text &t)
 bool TerminalView::rework(const std::function<int(Text &, const QList<int> &)> &edit, int *result)
 {
     if (m_gate || !m_tmuxPane.isEmpty()) return false; // tmux has its own idea of what is there
+    const QByteArray half = setAside();
     bool alternate = false;
     QList<int> lineOf;
     Text t = parse(contents(&alternate, INT_MAX, &lineOf));
@@ -692,6 +707,7 @@ bool TerminalView::rework(const std::function<int(Text &, const QList<int> &)> &
     put("\x1b[?6l\x1b[?69l\x1b[r\x1b[?7h\x1b[4l" + kPlain + "\x1b[2J\x1b[3J\x1b[H");
     replay(t);
     resume(t); // the pen of a program that is in the middle of something, too
+    put(half);
     if (m_watched) {
         GhosttyPointCoordinate at{};
         if (ghostty_tracked_grid_ref_point(m_watched, GHOSTTY_POINT_TAG_SCREEN, &at) == GHOSTTY_SUCCESS)

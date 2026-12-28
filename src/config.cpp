@@ -1087,7 +1087,7 @@ void Config::load()
     loadLooks();
     m_lists.clear();
     m_bindings.clear();
-    m_sequences.clear();
+    const QList<Sequence> before = std::exchange(m_sequences, {});
     m_triggers.clear();
     m_rules.clear();
     if (!m_base) for (const QString &b : defaultBindings()) bind(b);
@@ -1148,6 +1148,8 @@ void Config::load()
         const QString k = camel(it.key());
         if (m_opts->value(k) != it.value()) m_opts->insert(k, it.value());
     }
+    static int count = 0;
+    if (!m_sequencesAsOf || m_sequences != before) m_sequencesAsOf = ++count;
     emit changed();
 }
 

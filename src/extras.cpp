@@ -888,7 +888,7 @@ QVariantList TerminalView::modes() const
 void TerminalView::setMode(const QString &wanted, bool on)
 {
     for (const auto &[name, id, code] : switches())
-        if (name == wanted) { const QByteArray b = "\x1b[?" + code + (on ? 'h' : 'l'); vt(b.constData(), size_t(b.size())); damage(true); }
+        if (name == wanted) { insert("\x1b[?" + code + (on ? 'h' : 'l')); damage(true); }
 }
 
 void TerminalView::printPaper(const QString &what)

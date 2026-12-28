@@ -44,7 +44,7 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     m_notesTimer.setSingleShot(true);
     m_notesTimer.setInterval(500);
     connect(&m_notesTimer, &QTimer::timeout, this, &App::writeNotes);
-    connect(Config::instance(), &Config::changed, this, [this] { m_typed.clear(); countBells(); });
+    connect(Config::instance(), &Config::changed, this, [this] { countBells(); });
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { if (m_notesTimer.isActive()) writeNotes(); if (m_badge) qGuiApp->setBadgeNumber(0); });
     m_foldersTimer.setSingleShot(true);
     connect(&m_foldersTimer, &QTimer::timeout, this, [this] {
@@ -211,8 +211,9 @@ bool App::eventFilter(QObject *o, QEvent *e)
     QString spec;
     if (terminal && !held.contains(k->key())) {
         // Begun in another pane, or with keys that have changed since: that is over.
-        if (m_typedIn != terminal || !config->hasSequences()) m_typed.clear();
+        if (m_typedIn != terminal || m_typedAsOf != config->sequencesAsOf()) m_typed.clear();
         m_typedIn = terminal;
+        m_typedAsOf = config->sequencesAsOf();
         const bool begun = !m_typed.isEmpty();
         bool pending = false;
         spec = config->sequenceFor(m_typed, k, &pending);

@@ -573,8 +573,15 @@ for line in sys.stdin:
         attach();
         if (QTest::currentTestFailed()) return;
         QCOMPARE(theirs(), 1);
+        js("selectTab(inBar().findIndex(p => p.tmuxWindow))");
+        TerminalView *behind = term();
         toGate();
         TerminalView *gate = term();
+        for (const char *what : {"reset", "clear"}) { // nothing is typed here for these: it would be the beginning of the next command to tmux
+            act(what);
+            behind->sendBytes(QByteArray("echo ") + what + "-$((40+2))\r");
+            QTRY_VERIFY(behind->screenText().contains(what + QString("-42")));
+        }
         act("tab_to_new_window");
         m_win = last();
         QCOMPARE(term(), gate);
@@ -2871,6 +2878,7 @@ for line in sys.stdin:
         QTRY_VERIFY(term()->screenText().contains("cd"));
         QCOMPARE(tabs(), 1);
         QTest::keyClick(m_win, Qt::Key_B, kCtrl);
+        m_cfg->reload(); // any new file next to the settings does that, and the keys are the same as before
         QTest::keyClick(m_win, Qt::Key_C);
         QCOMPARE(tabs(), 2);
         write("");

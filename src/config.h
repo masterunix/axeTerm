@@ -66,7 +66,7 @@ class Config : public QObject {
     Q_PROPERTY(bool dark READ dark NOTIFY changed)
 public:
     void flush(); // writes down what was changed, now
-    bool hasSequences() const { return !m_sequences.isEmpty(); }
+    int sequencesAsOf() const { return m_sequencesAsOf; } // another number when they have changed, or belong to somebody else
     static Config *instance();
     explicit Config(const QString &path, QObject *parent = nullptr);
     // A profile: its own file on top of everything the main one says.
@@ -145,7 +145,7 @@ signals:
     void said(const QString &text); // for the person in front
 
 private:
-    struct Sequence { QList<QKeyCombination> keys; QString action; };
+    struct Sequence { QList<QKeyCombination> keys; QString action; bool operator==(const Sequence &) const = default; };
     void load();
     void readFile(const QString &path, int depth, const QHash<QString, QVariant> &kinds, QHash<QString, QVariant> &user);
     void loadLooks();
@@ -182,6 +182,7 @@ private:
     QSet<int> m_literal;
     QList<QPair<QKeyCombination, QString>> m_bindings;
     QList<Sequence> m_sequences;
+    int m_sequencesAsOf = 0;
     QList<Trigger> m_triggers;
     QList<Rule> m_rules;
     QFileSystemWatcher m_watcher;

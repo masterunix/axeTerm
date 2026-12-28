@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """restore.py <build folder> <scenario>: ends a real axeTerm in some way, starts the next one and
 looks at what came back. Everything happens in a folder of its own, without showing a window."""
-import json, os, resource, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
+import hashlib, json, os, resource, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
 
 BUILD = os.path.abspath(sys.argv[1])
 
@@ -186,6 +186,68 @@ def quitting(w):
     assert c.text(one).count("restored, last seen") == 1, c.text(one)
     c.send("echo still-$((40+2))\r", one)
     c.shows("still-42", one)
+
+
+HALVES = r"""
+import hashlib, os, select, sys, termios, time, tty
+n, place = int(sys.argv[1]), sys.argv[2]
+out = sys.stdout.buffer
+halves = [(b"one \x1b[38;2;10;20", b"0;30mtwo\x1b[0m"), (b"one caf\xc3", b"\xa9 two"), (b"one \x1b]0;first ha", b"lf\x07two"), (b"one \x1b", b"]0;another\x07two"),
+          (b"one \x1b]1337;File=inline=1:AAAA", b"BBBB\x07two"), (b"one \x1b_Ga=T,f=24,s=1,v=1,q=2;AA", b"AA\x1b\\two")]
+def wait(name):
+    while not os.path.exists(f"{place}/{name}"): time.sleep(0.05)
+def say(name, text=""):
+    with open(f"{place}/{name}.part", "w") as f: f.write(text)
+    os.rename(f"{place}/{name}.part", f"{place}/{name}")
+if n < len(halves):
+    out.write(b"\r\n" + halves[n][0]); out.flush()
+    say(f"half{n}"); wait("go")
+    out.write(halves[n][1] + b"\r\n"); out.flush()
+    say(f"whole{n}")
+else:  # it does not read yet, while somebody pastes a lot
+    tty.setraw(0)
+    say(f"half{n}"); wait("go")
+    got = b""
+    while select.select([0], [], [], 3)[0]: got += os.read(0, 65536)
+    say("got", f"{len(got)} {hashlib.md5(got).hexdigest()}")
+time.sleep(100)
+"""
+
+
+def inTheMiddle(w):
+    """A restart may come in the middle of a code, of a character or of a long paste. The rest of it is taken for what it is, and nothing is missing."""
+    a = w.start()
+    one = a.first()
+    with open(w.dir + "/halves.py", "w") as f:
+        f.write(HALVES)
+    panes = [one]
+    for _ in range(6):
+        a.act("new_tab")
+        panes += a.w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] not in panes], "a new tab")
+    for n, pane in enumerate(panes):
+        a.shows("box$", pane)
+        a.send(f"python3 {w.dir}/halves.py {n} {w.dir}\r", pane)
+    w.wait(lambda: all(os.path.exists(f"{w.dir}/half{n}") for n in range(7)), "all halves")
+    much = "".join(f"line {i} of much text\n" for i in range(9000))
+    a.send(much, panes[6])
+    time.sleep(1)
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    w.wait(lambda: len(b.panes()) == 7, "all panes")
+    time.sleep(0.5)
+    open(w.dir + "/go", "w").close()
+    w.wait(lambda: all(os.path.exists(f"{w.dir}/whole{n}") for n in range(6)), "the other halves")
+    time.sleep(0.5)
+    for n, pane in enumerate(panes[:6]):
+        text = b.text(pane).split(f"halves.py {n} ")[-1].split("\n", 1)[-1]
+        assert {1: "one café two", 5: "one  two"}.get(n, "one two") in text and "0;30m" not in text, (n, text)  # the picture takes a cell
+    titles = {p["pane"]: p["title"] for p in b.panes()}
+    assert titles[panes[2]] == "first half" and titles[panes[3]] == "another", titles
+    w.wait(lambda: cat(w.dir + "/got"), "the end of the paste", 20)
+    want = much.encode()
+    assert cat(w.dir + "/got") == f"{len(want)} {hashlib.md5(want).hexdigest()}", (cat(w.dir + "/got"), len(want))
 
 
 def crashing(w, how=signal.SIGKILL):
@@ -1578,7 +1640,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

@@ -1098,18 +1098,22 @@ QString TerminalView::momentInView() const
 void TerminalView::clearScreen()
 {
     // Drop history and let the shell repaint its prompt at the top.
-    static const char seq[] = "\x1b[3J";
-    vt(seq, sizeof seq - 1);
-    if (!m_readOnly && shellJob().isEmpty()) writePty("\x0c");
+    insert("\x1b[3J");
+    if (!m_readOnly && !m_gate && shellJob().isEmpty()) writePty("\x0c");
     damage(true);
 }
 
 void TerminalView::resetTerminal()
 {
     clearSelection();
+    // A code that never ends, as from a binary file, would swallow all that follows
+    m_tail.clear();
+    m_itermData.clear();
+    static constexpr uint8_t cancel = 0x18;
+    ghostty_terminal_vt_write(m_term, &cancel, 1);
     ghostty_terminal_reset(m_term);
     damage(true);
-    if (!m_readOnly) writePty("\x0c"); // the shell draws its prompt again
+    if (!m_readOnly && !m_gate) writePty("\x0c"); // the shell draws its prompt again; tmux would take it for a command
 }
 
 // ---- links ----------------------------------------------------------------------
