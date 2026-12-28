@@ -70,7 +70,7 @@ axectl title "Release 2.0"
 axectl notify "Release" "Uploaded"
 ```
 
-With `api = true`, `axectl list`, `text`, `send`, `action`, `events` and `call` reach every pane. The socket is only open to your own user.
+With `api = true`, `axectl list`, `text`, `send`, `action` and `call` reach every pane, also those of windows that are an axeTerm of their own; `events` are those of the axeTerm around it. The socket is only open to your own user.
 
 ## Python scripts
 

@@ -72,8 +72,22 @@ static std::string socketPath()
 #endif
 }
 
-// One question to one axeTerm. The connection stays open, for events; -1 if nobody is there.
-static int ask(const std::string &path, const std::string &request, const timeval &limit, std::string &got)
+// The process at the other end
+static long peer(int fd)
+{
+#ifdef __APPLE__
+    pid_t pid = 0;
+    socklen_t n = sizeof pid;
+    return getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &n) == 0 ? pid : 0;
+#else
+    ucred other{};
+    socklen_t n = sizeof other;
+    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &other, &n) == 0 ? other.pid : 0;
+#endif
+}
+
+// One question to one axeTerm. The connection stays open, for events; -1 if nobody is there, or one of those that were asked already.
+static int ask(const std::string &path, const std::string &request, const timeval &limit, std::string &got, std::vector<long> *asked = nullptr)
 {
     got.clear();
     sockaddr_un a{};
@@ -85,6 +99,11 @@ static int ask(const std::string &path, const std::string &request, const timeva
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     if (connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) { close(fd); return -1; }
+    if (asked) {
+        const long who = peer(fd);
+        for (const long p : *asked) if (p == who) { close(fd); return -1; }
+        asked->push_back(who);
+    }
     for (size_t at = 0; at < request.size();) {
         const ssize_t n = send(fd, request.data() + at, request.size() - at,
 #ifdef MSG_NOSIGNAL
@@ -104,16 +123,11 @@ static int ask(const std::string &path, const std::string &request, const timeva
     return fd;
 }
 
-// What runs in a pane survives its axeTerm, and still knows the socket of that one. Another axeTerm may
-// answer there by now, or none, while the pane belongs to a third: so ask around.
-static int reach(const std::string &request, const timeval &limit, std::string &got)
+// Where other axeTerms listen
+static std::vector<std::string> neighbors(const std::string &first)
 {
-    const std::string first = socketPath();
-    const auto stranger = [](const std::string &answer) { return answer.rfind("{\"error\":\"no such pane\"", 0) == 0; };
-    int fd = ask(first, request, limit, got);
-    if (fd >= 0 && !stranger(got)) return fd;
     const size_t slash = first.rfind('/');
-    if (slash == std::string::npos) return fd;
+    if (slash == std::string::npos) return {};
     const std::string folder = first.substr(0, slash + 1);
     std::string base = first.substr(slash + 1);
     if (const size_t dash = base.rfind('-'); dash != std::string::npos && dash + 1 < base.size() && base.find_first_not_of("0123456789", dash + 1) == std::string::npos) base.resize(dash);
@@ -125,7 +139,18 @@ static int reach(const std::string &request, const timeval &limit, std::string &
         }
         closedir(d);
     }
-    for (const std::string &o : others) {
+    return others;
+}
+
+// What runs in a pane survives its axeTerm, and still knows the socket of that one. Another axeTerm may
+// answer there by now, or none, while the pane belongs to a third: so ask around.
+static int reach(const std::string &request, const timeval &limit, std::string &got)
+{
+    const std::string first = socketPath();
+    const auto stranger = [](const std::string &answer) { return answer.rfind("{\"error\":\"no such pane\"", 0) == 0; };
+    int fd = ask(first, request, limit, got);
+    if (fd >= 0 && !stranger(got)) return fd;
+    for (const std::string &o : neighbors(first)) {
         std::string answer;
         const int other = ask(o, request, limit, answer);
         if (other < 0) continue;
@@ -135,6 +160,27 @@ static int reach(const std::string &request, const timeval &limit, std::string &
         return other;
     }
     return fd;
+}
+
+// Windows are often an axeTerm each: the panes of all of them, after those of the first that has answered.
+static void listOthers(long process, const timeval &limit, std::string &got)
+{
+    static const std::string begin = "{\"id\":1,\"result\":{\"panes\":[", end = "]}}";
+    const auto panes = [](std::string answer) {
+        while (!answer.empty() && answer.back() == '\n') answer.pop_back();
+        const bool fits = answer.rfind(begin, 0) == 0 && answer.size() >= begin.size() + end.size() && answer.compare(answer.size() - end.size(), end.size(), end) == 0;
+        return fits ? answer.substr(begin.size(), answer.size() - begin.size() - end.size()) : std::string();
+    };
+    std::string all = panes(got), answer;
+    if (all.empty()) return; // not allowed, or not an answer we know
+    std::vector<long> asked{process}; // one may have several addresses
+    for (const std::string &o : neighbors(socketPath())) {
+        const int fd = ask(o, "{\"id\":1,\"method\":\"list\",\"params\":{}}\n", limit, answer, &asked);
+        if (fd < 0) continue;
+        close(fd);
+        if (const std::string more = panes(answer); !more.empty()) all += "," + more;
+    }
+    got = begin + all + end + "\n";
 }
 
 // Sends one request; ssh does not care about the answer beyond its arrival.
@@ -373,6 +419,7 @@ int main(int argc, char **argv)
         for (ssize_t n; (n = recv(fd, buf, sizeof buf, 0)) > 0;) { fwrite(buf, 1, size_t(n), stdout); fflush(stdout); }
         return 0;
     }
+    if (what == "list") listOthers(peer(fd), timeval{1, 0}, got);
     const bool failed = got.empty() || got.find("\"error\":") < got.find("\"result\":");
     if (failed || what == "list" || what == "text" || what == "call") fputs(got.c_str(), failed ? stderr : stdout);
     return failed ? 1 : 0;

@@ -1217,6 +1217,32 @@ def agentsEverywhere(w):
         a.p.send_signal(signal.SIGCONT)
 
 
+def listedEverywhere(w):
+    """axectl knows the panes of every axeTerm, and each once."""
+    a, b, c = w.start(), w.start(), w.start()
+    panes = [t.first() for t in (a, b, c)]
+    b.act("split_right")
+    b.act("title_nothing")  # an odd one changes nothing
+    b.answer("title", pane=panes[1], text='odd "panes":[ ]}} title')
+    a.act("merge_windows")  # one of many addresses
+    for t in (b, c): t.ends()
+    d = w.start()
+    panes.append(d.first())
+    def listed(**env):
+        out = subprocess.run([BUILD + "/axectl", "list"], env=dict(w.env, **env), capture_output=True, text=True, timeout=20).stdout
+        return [p["pane"] for p in json.loads(out)["result"]["panes"]]
+    all_ = [p["pane"] for t in (a, d) for p in t.panes()]
+    assert len(all_) == 5 and set(panes) <= set(all_)
+    assert sorted(listed()) == sorted(all_)
+    mine = listed(AXETERM_SOCKET=d.path)
+    assert sorted(mine) == sorted(all_) and mine[0] == panes[3], (mine, panes)  # one's own first
+    a.p.send_signal(signal.SIGSTOP)  # one that hangs holds it up for a second, not for ever
+    try:
+        assert listed(AXETERM_SOCKET=d.path) == [panes[3]]
+    finally:
+        a.p.send_signal(signal.SIGCONT)
+
+
 def foundEverywhere(w):
     """Whoever looks for something finds it in every axeTerm, and gets there."""
     a, b = w.start(), w.start()
@@ -2232,7 +2258,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, foundEverywhere, allInOne, gatheredHalfway, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
