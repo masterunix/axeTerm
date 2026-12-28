@@ -239,6 +239,7 @@ const QList<Def> &defs()
         {"confirm-close", true},
         {"restore-session", true},
         {"restore-lines", 10000},         // of each pane; 0: only windows, tabs and splits
+        {"restore-at-once", true},        // after a crash
         {"notify-after", 10},
         {"visual-bell", true},
         {"command-marks", true},

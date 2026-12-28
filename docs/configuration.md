@@ -188,6 +188,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `confirm-close` | `true` | Ask when something is still running, also suspended (Ctrl+Z) or, with `shell-integration`, in the background (`&`) |
 | `restore-session` | `true` | Bring windows back at the next start, see below |
 | `restore-lines` | `10000` | Lines of text each pane gets back; `0` keeps no text on the disk |
+| `restore-at-once` | `true` | After a crash the windows come back by themselves, a second later |
 | `visual-bell` | `true` | |
 | `option-as-alt` | `true` | macOS |
 | `alt-side` | `both` | `left` or `right`: only that Alt key is sent to programs, the other one writes what the keyboard layout says |
@@ -363,8 +364,9 @@ Close axeTerm, let it crash, or restart the computer: the next start opens your 
 sizes, the text in every pane and the marks beside the prompts. On Hyprland, several windows return to their workspaces, floating, pinned,
 maximized or full screen as they were. Pictures in the text come back too, the latest 64 MB of them in each pane.
 
-- **After a crash, or when axeTerm is killed,** the programs in the panes have kept running, and the new windows show them. The action
-  `restart_axeterm` does the same on purpose, for example to change to a newer version, and `axeterm --restart` does it for all windows.
+- **After a crash, or when axeTerm is killed,** the programs in the panes have kept running, and the new windows show them. They open by
+  themselves a second later, or with the next start if `restore-at-once = false`, if axeTerm had not even run for half a minute, or if it was
+  ended with `killall axeterm`. The action `restart_axeterm` does the same on purpose, for example to change to a newer version, and `axeterm --restart` does it for all windows.
   The old windows stay until the new ones are there; on Hyprland each takes the exact place of its old one. Should the new version not
   start, the old one goes on.
 - **After an ordinary goodbye** shells start again in their folders. Chats with Claude Code and Codex go on where they were, and so do ssh

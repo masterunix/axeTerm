@@ -60,7 +60,7 @@ public:
     void listen();
     void toggleDropDown();
     void restoreOrOpen(const QString &dir, const QString &command, const QJsonObject &start = {}, bool special = false);
-    bool takeOver(const QString &id);        // the windows of an axeTerm that has ended, or only waits for ours
+    bool takeOver(const QString &id, bool crashed = false); // the windows of an axeTerm that has ended, or only waits for ours
     static void heed();                      // is there one that waits?
     void rememberDropDown();
     QStringList sockets() const;             // every one we answer on

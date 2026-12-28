@@ -920,7 +920,7 @@ void App::restoreOrOpen(const QString &dir, const QString &command, const QJsonO
     m_session->touch();
 }
 
-bool App::takeOver(const QString &id)
+bool App::takeOver(const QString &id, bool crashed)
 {
     const QJsonObject record = Session::peek(id);
     const QString kind = record.value("kind").toString();
@@ -932,12 +932,16 @@ bool App::takeOver(const QString &id)
     const QJsonObject start = record.value("start").toObject();
     firstWindow = {{"fixedTitle", start.value("title").toString()}, {"hold", start.value("hold").toBool()}};
     if (!found.windows.isEmpty() || !m_dropState.isEmpty()) tell('t');
-    if (g_word >= 0) setQuiet(m_session->quietly());
+    if (g_word >= 0 || crashed) setQuiet(m_session->quietly());
     const QList<QQuickWindow *> opened = open(found.windows, true, [] { tell('s'); });
     const bool any = !opened.isEmpty();
     firstWindow.clear();
-    if (!any && !m_dropState.isEmpty()) toggleDropDown();
+    if (!any && !m_dropState.isEmpty() && !crashed) toggleDropDown(); // whoever wants it asks for it
     m_session->touch();
+    if (crashed) {
+        for (QQuickWindow *w : opened) QTimer::singleShot(600, w, [w] { QMetaObject::invokeMethod(w, "say", Q_ARG(QVariant, tr("axeTerm had crashed. What runs in here has gone on"))); });
+        return any || !m_dropState.isEmpty();
+    }
     return any || m_dropDown;
 }
 

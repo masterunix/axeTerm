@@ -20,6 +20,7 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <algorithm>
+#include <csignal>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -145,6 +146,15 @@ bool Session::await(const QString &id)
     return false;
 }
 
+bool Session::left(const QString &id)
+{
+    const QString dir = root() + '/' + id;
+    if (id.isEmpty() || id.contains('/') || !QFileInfo(dir).isDir()) return false;
+    const int fd = lockFile(dir + "/lock", false);
+    if (fd >= 0) close(fd);
+    return fd >= 0;
+}
+
 Session::Session(App *app) : QObject(app), m_app(app)
 {
     s_self = this;
@@ -265,15 +275,19 @@ static bool hasPanes(const QJsonObject &w)
 void Session::touch()
 {
     if (!on()) return;
-    m_changed = true;
+    m_changed = m_placesOld = true;
     stir();
 }
 
+// Nobody tells us when a window is moved or floats. After anything else has changed they are asked for once more a little later,
+// or a window that crashed would come back where it was before that.
+bool Session::placesDue() const { return !m_lastPlaces.isValid() || m_lastPlaces.elapsed() > (m_placesOld ? 3000 : 10'000); }
+
 void Session::tick()
 {
-    if (!m_lastSave.isValid() || m_lastSave.elapsed() >= (m_changed && !m_trouble ? 400 : kSaveEvery)) save();
+    if (!m_lastSave.isValid() || m_lastSave.elapsed() >= ((m_changed && !m_trouble) || placesDue() ? 400 : kSaveEvery)) save();
     TerminalView *next = nullptr; // one at a time, the one that has waited longest
-    bool more = m_changed;
+    bool more = m_changed || m_placesOld;
     for (TerminalView *t : std::as_const(TerminalView::panes())) {
         if (!t->unsaved()) continue;
         more = true;
@@ -288,7 +302,7 @@ void Session::save()
     if (!on()) return;
     m_changed = false;
     m_lastSave.start();
-    if (!m_lastPlaces.isValid() || m_lastPlaces.elapsed() > 10'000) { m_places = places(); m_lastPlaces.start(); }
+    if (placesDue()) { m_places = places(); m_lastPlaces.start(); m_placesOld = false; }
     m_gone.removeIf([](const QJsonObject &w) { return now() - qint64(w.value("closed").toDouble()) > kForget; });
     m_open.clear();
     for (const QVariant &v : m_app->allWindows())
@@ -432,11 +446,27 @@ bool Session::leave()
     return true;
 }
 
+// Ended on purpose, the windows wait for the next start. Only what a signal handler may call.
+static volatile sig_atomic_t g_keeper = -1;
+static void endedOnPurpose(int signal)
+{
+    KeepMessage m;
+    m.op = 'r';
+    if (g_keeper >= 0) keepSend(g_keeper, m);
+    ::signal(signal, SIG_DFL);
+    raise(signal);
+}
+
+void Session::heedSignals() { for (const int s : {SIGTERM, SIGINT, SIGHUP}) if (::signal(s, endedOnPurpose) == SIG_IGN) ::signal(s, SIG_IGN); }
+
 void Session::release()
 {
     m_tick.stop();
     m_writer.waitForDone();
     m_released = true;
+    KeepMessage m;
+    m.op = 'r';
+    if (m_keeper >= 0) keepSend(m_keeper, m);
     keeperGone(); // it waits for the next one now
     close(m_lock);
     m_lock = -1;
@@ -838,6 +868,7 @@ void Session::holdAll()
 void Session::keeperGone()
 {
     if (m_keeperEnds) { m_keeperEnds->setEnabled(false); m_keeperEnds->deleteLater(); m_keeperEnds = nullptr; }
+    g_keeper = -1;
     if (m_keeper >= 0) close(m_keeper);
     m_keeper = -1;
     m_held.clear();
@@ -873,7 +904,15 @@ void Session::hold(const QString &pane, int fd, pid_t pid)
         const int quiet = 1; // should the keeper be gone, that is no reason to go as well
         setsockopt(s[0], SOL_SOCKET, SO_NOSIGPIPE, &quiet, sizeof quiet);
 #endif
-        char *const argv[] = {const_cast<char *>("axectl"), const_cast<char *>("keep"), const_cast<char *>(path.constData()), nullptr};
+        QList<QByteArray> line{"axectl", "keep", path};
+        if (Config::instance()->value("restore-at-once").toBool()) { // how to start us again after a crash
+            QString me = QCoreApplication::applicationFilePath();
+            if (me.endsWith(" (deleted)")) me.chop(10);
+            line << QFile::encodeName(me) << "--revive" << m_id.toLatin1() << "--class=" + QGuiApplication::desktopFileName().toLocal8Bit() << "--config" << QFile::encodeName(Config::instance()->path());
+        }
+        std::vector<char *> argv;
+        for (QByteArray &a : line) argv.push_back(a.data());
+        argv.push_back(nullptr);
         const pid_t child = fork(); // only plain system calls until exec
         if (child == 0) {
             setsid();
@@ -883,13 +922,13 @@ void Session::hold(const QString &pane, int fd, pid_t pid)
             if (s[1] == 3) fcntl(3, F_SETFD, 0); else dup2(s[1], 3);
             for (int i = 4; i < 1024; ++i) close(i);
             if (chdir("/") != 0) _exit(1);
-            execv(program.constData(), argv);
+            execv(program.constData(), argv.data());
             _exit(127);
         }
         close(s[1]);
         if (child < 0) { close(s[0]); return; }
         while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
-        m_keeper = s[0];
+        g_keeper = m_keeper = s[0];
         const timeval limit{3, 0};
         setsockopt(m_keeper, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
         m_keeperAge.start();
@@ -1008,6 +1047,7 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
             const QVariantMap place = states[i].toMap()["place"].toMap();
             const QString name = place["workspace"].toString(), address = l[i].value("address").toString(), before = place["address"].toString();
             if (name.isEmpty() || !hex.match(address).hasMatch() || name.contains(odd)) continue;
+            if (hex.match(before).hasMatch()) instead[before] = address; // also if it is gone, as after a crash: the one with the keyboard has it again
             const auto pair = [&](const char *key) { const QVariantList v = place[key].toList(); return QPoint(qBound(-100000, v.value(0).toInt(), 100000), qBound(-100000, v.value(1).toInt(), 100000)); };
             const QPoint at = pair("at"), size = pair("size");
             const bool floats = place["floating"].toBool();
@@ -1020,7 +1060,6 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
                 fill(before, there.value("fullscreen").toInt(), "unset");
                 fill(address, l[i].value("fullscreen").toInt(), "unset");
                 send({}, QString("hl.dsp.window.swap({ %1, target = \"address:%2\" })").arg(window(address), before));
-                instead[before] = address;
             } else {
                 const QString where = number.match(name).hasMatch() || name.startsWith("special") ? name : "name:" + name;
                 if (l[i].value("workspace").toObject().value("name").toString() != name)

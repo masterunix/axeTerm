@@ -16,7 +16,7 @@ class World:
         for d in (self.home, self.run_, self.work):
             os.mkdir(d, 0o700)
         with open(self.home + "/config", "w") as f:
-            f.write("api = true\nconfirm-close = false\nundo-timeout = 0\n" + config)
+            f.write("api = true\nconfirm-close = false\nundo-timeout = 0\nrestore-at-once = false\n" + config)
         with open(self.home + "/.bashrc", "w") as f:
             f.write("PS1='box$ '\n")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("AXETERM", "XDG", "HYPR", "WAYLAND", "TMUX", "CLAUDE", "CODEX", "LD_", "DBUS", "DISPLAY", "SWAY"))}
@@ -399,6 +399,66 @@ def crashingAtOnce(w):
     b.stop(two)
     b.send("echo here-$((1+1))\r", two)
     b.shows("here-2", two)
+
+
+def backAtOnce(w):
+    """After a crash the windows come back by themselves, with what runs in them. Not after a goodbye, a restart, or when somebody ended axeTerm."""
+    with open(w.home + "/config", "a") as f:
+        f.write("restore-at-once = true\n")
+    there = lambda: list({tuple(p["pane"] for p in t.panes()): t for t in (Term(w, None, s) for s in w.sockets()) if t.panes()}.values())
+    def count(what):  # axeTerms, not those that ended before they could begin
+        return [p for p in os.listdir("/proc") if p.isdigit() and cat(f"/proc/{p}/cmdline").startswith(BUILD + "/axeterm") and w.home in cat(f"/proc/{p}/cmdline")] if what else []
+    a = w.start()
+    one = a.first()
+    a.saved()
+    a.ends(signal.SIGKILL)  # it has not lived for long: nobody knows whether the next one would
+    time.sleep(2.5)
+    assert not count(1), "back, although it might crash for ever"
+    w.env["AXETERM_KEEP_SOON"] = "1"
+    a = w.start()
+    a.shows("box$", one)
+    a.act("split_right")
+    two = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] != one], "the split")[0]
+    a.shows("box$", two)
+    a.send("umask 027; umask; cat\r", one)
+    w.wait(lambda: [p["process"] for p in a.panes() if p["pane"] == one] == ["cat"], "the program")
+    a.saved()
+    a.ends(signal.SIGKILL)
+    w.wait(lambda: there(), "all of it, by itself", 20)
+    b = there()[0]
+    assert len(there()) == 1 and {p["pane"] for p in b.panes()} == {one, two}, b.panes()
+    b.send("goes on\r", one)
+    b.shows("goes on\ngoes on", one)
+    # Nothing of the keeper sticks to what is started there: neither what it ignores nor its mask
+    b.act("new_tab")
+    three = w.wait(lambda: [p["pane"] for p in b.panes() if p["pane"] not in (one, two)], "a tab")[0]
+    b.shows("box$", three)
+    b.send("echo mask-$(umask); sleep 1000\r", three)
+    b.shows("mask-0022", three)
+    b.stop(three)
+    b.saved()
+    # Once more, and with SIGABRT as a crash has it
+    pid = int(count(1)[0])
+    os.kill(pid, signal.SIGABRT)
+    w.wait(lambda: count(1) and count(1) != [str(pid)] and there(), "it again", 20)
+    c = there()[0]
+    assert {p["pane"] for p in c.panes()} == {one, two, three}
+    # A restart brings one, not two
+    c.act("restart_axeterm")
+    time.sleep(3)
+    w.wait(lambda: len(count(1)) == 1 and there(), "one", 10)
+    # Ended on purpose
+    os.kill(int(count(1)[0]), signal.SIGTERM)
+    w.wait(lambda: not count(1), "its end")
+    time.sleep(2.5)
+    assert not count(1), "back after SIGTERM"
+    d = w.start()
+    w.wait(lambda: len(d.panes()) == 3, "all of them with the next start")
+    d.shows("goes on", one)
+    d.act("quit")
+    d.ends()
+    time.sleep(2)
+    assert not count(1), "back after a goodbye"
 
 
 def terminating(w):
@@ -2327,7 +2387,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

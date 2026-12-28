@@ -688,6 +688,7 @@ Rectangle {
                 Choice { text: "Scrollbar"; key: "scrollbar"; prop: "scrollbar"; values: ["auto", "always", "never"] }
                 Toggle { text: "Keep running without a window"; key: "keep-running"; prop: "keepRunning" }
                 Toggle { text: "Bring windows back at start"; key: "restore-session"; prop: "restoreSession" }
+                Toggle { text: "After a crash, bring them back at once"; key: "restore-at-once"; prop: "restoreAtOnce" }
                 Field { text: "Lines of text to bring back"; key: "restore-lines"; prop: "restoreLines"; number: true }
                 Toggle { text: "Ask before closing busy ones"; key: "confirm-close"; prop: "confirmClose" }
             }

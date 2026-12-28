@@ -61,6 +61,8 @@ public:
     static Session *instance() { return s_self; }
     static QString root();
     static bool await(const QString &id);   // until the axeTerm that has it is gone
+    static bool left(const QString &id);    // nobody has it
+    static void heedSignals();
     static QJsonObject peek(const QString &id);
     static Resume resume(pid_t front, const QString &chat);
 
@@ -133,6 +135,7 @@ private:
     int m_lines = 0;                        // restore-lines, as the saved texts have it
     QElapsedTimer m_lastSave, m_lastPlaces;
     QHash<QQuickWindow *, QJsonObject> m_places;
-    bool m_changed = false, m_fetching = false;
+    bool m_changed = false, m_fetching = false, m_placesOld = false;
+    bool placesDue() const;
     Writer m_writer;
 };

@@ -130,8 +130,9 @@ int main(int argc, char *argv[])
     const QCommandLineOption drop("drop-down", "Show or hide a window at the edge of the screen; start axeTerm if it is not open.");
     const QCommandLineOption renew("restart", "Change every open axeTerm over to the version that is installed. What runs in them goes on.");
     QCommandLineOption adopt("adopt", "Take over from an axeTerm that has ended.", "id");
-    adopt.setFlags(QCommandLineOption::HiddenFromHelp);
-    cli.addOptions({renew, adopt, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
+    QCommandLineOption revive("revive", "The same after a crash; ends if somebody else has done so.", "id");
+    for (QCommandLineOption *o : {&adopt, &revive}) o->setFlags(QCommandLineOption::HiddenFromHelp);
+    cli.addOptions({renew, adopt, revive, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     cli.process(app);
 
@@ -183,10 +184,13 @@ int main(int argc, char *argv[])
     QQmlEngine engine;
     App axeterm(&engine, &cfg);
     const bool heir = cli.isSet(adopt) && Session::await(cli.value(adopt)); // only then its socket is free
+    if (cli.isSet(revive) && (!cfg.value("restore-at-once").toBool() || !Session::left(cli.value(revive)) || Session::peek(cli.value(revive)).isEmpty())) return 0;
     axeterm.listen();
+    Session::heedSignals();
 
     QTimer::singleShot(500, &axeterm, [] { Api::instance()->autostart(); });
     if (heir && axeterm.takeOver(cli.value(adopt))) return QGuiApplication::exec();
+    if (cli.isSet(revive)) return axeterm.takeOver(cli.value(revive), true) ? QGuiApplication::exec() : 0;
     if (cli.isSet(drop)) { axeterm.rememberDropDown(); axeterm.toggleDropDown(); return QGuiApplication::exec(); }
 
     QString start = cli.isSet(dir) ? QDir(cli.value(dir)).absolutePath() : QString();

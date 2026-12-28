@@ -302,10 +302,48 @@ static int ssh(std::vector<std::string> args)
     }
 }
 
+// Is there still a desktop to open a window on?
+static bool desktop()
+{
+    const char *on = getenv("QT_QPA_PLATFORM"), *way = getenv("WAYLAND_DISPLAY"), *run = getenv("XDG_RUNTIME_DIR");
+    if (on && strncmp(on, "offscreen", 9) == 0) return true;
+    if (!way || !*way) return getenv("DISPLAY") != nullptr;
+    const std::string path = *way == '/' ? way : std::string(run ? run : "") + '/' + way;
+    sockaddr_un a{};
+    a.sun_family = AF_UNIX;
+    if (path.size() >= sizeof a.sun_path) return false;
+    memcpy(a.sun_path, path.c_str(), path.size() + 1);
+    const int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    const bool there = s >= 0 && connect(s, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0;
+    if (s >= 0) close(s);
+    return there;
+}
+
+// Another axeTerm in place of the one that has crashed, as if it had been started like that one
+static void startAgain(const std::vector<std::string> &line, mode_t mask)
+{
+    const pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        if (fork() != 0) _exit(0);
+        for (int s : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE}) signal(s, SIG_DFL); // what is ignored stays so in everything that starts there
+        umask(mask);
+        for (int i = 3; i < 1024; ++i) close(i);
+        std::vector<char *> v;
+        for (const std::string &a : line) v.push_back(const_cast<char *>(a.c_str()));
+        v.push_back(nullptr);
+        execv(v[0], v.data());
+        _exit(127);
+    }
+    while (pid > 0 && waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+}
+
 // Holds a second handle on every terminal of the axeTerm that started it (its end of the socket is
 // descriptor 3). Should axeTerm crash, what runs in them goes on, and the next axeTerm fetches them at path.
-static int keep(const std::string &path)
+// again: how to start that one. Nobody waits for it if the last one has not lived for long: it might crash at once, for ever.
+static int keep(const std::string &path, const std::vector<std::string> &again)
 {
+    const time_t born = time(nullptr);
     for (int s : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE}) signal(s, SIG_IGN);
     struct Held { int fd; int32_t pid; };
     std::map<std::string, Held> held;
@@ -315,7 +353,7 @@ static int keep(const std::string &path)
     memcpy(a.sun_path, path.c_str(), path.size() + 1);
     const int door = socket(AF_UNIX, SOCK_STREAM, 0);
     unlink(path.c_str());
-    umask(077);
+    const mode_t mask = umask(077);
     if (door < 0 || bind(door, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || listen(door, 4) != 0) return 1;
     struct stat mine{};
     stat(path.c_str(), &mine);
@@ -326,21 +364,26 @@ static int keep(const std::string &path)
         const auto it = held.find(id);
         if (it != held.end()) { close(it->second.fd); held.erase(it); }
     };
-    bool well = false;
-    while (!well && keepReceive(3, m, &fd)) {
+    bool well = false, meant = false;
+    while (!well && !meant && keepReceive(3, m, &fd)) {
         if (m.op == 'a' && fd >= 0) { letGo(m.id); held[m.id] = {fd, m.pid}; }
         else if (fd >= 0) close(fd);
         if (m.op == 'd') letGo(m.id);
         if (m.op == 'c') { m.pid = int32_t(held.size()); keepSend(3, m); }
         well = m.op == 'q';
+        meant = m.op == 'r';
     }
     close(3);
+    const char *soon = getenv("AXETERM_KEEP_SOON"); // for the tests
+    int wait = !well && !meant && !again.empty() && time(nullptr) - born >= (soon ? 0 : 30) ? 1000 : -1;
     // Nobody reads them until somebody comes: a program that prints a lot waits, as with iTerm2's servers.
     while (!well && !held.empty()) {
         std::vector<pollfd> p{{door, POLLIN, 0}};
         std::vector<std::string> ids;
         for (const auto &[id, h] : held) { p.push_back({h.fd, 0, 0}); ids.push_back(id); }
-        if (poll(p.data(), nfds_t(p.size()), -1) < 0) { if (errno == EINTR) continue; break; }
+        const int n = poll(p.data(), nfds_t(p.size()), wait);
+        if (n < 0) { if (errno == EINTR) continue; break; }
+        if (n == 0) { wait = -1; if (desktop()) startAgain(again, mask); continue; }
         for (size_t i = 1; i < p.size(); ++i) if (p[i].revents & (POLLHUP | POLLERR | POLLNVAL)) letGo(ids[i - 1]); // ended by itself
         if (!(p[0].revents & POLLIN)) continue;
         const int c = accept(door, nullptr, nullptr);
@@ -366,7 +409,7 @@ static int keep(const std::string &path)
 
 int main(int argc, char **argv)
 {
-    if (argc > 2 && std::string(argv[1]) == "keep") return keep(argv[2]);
+    if (argc > 2 && std::string(argv[1]) == "keep") return keep(argv[2], std::vector<std::string>(argv + 3, argv + argc));
     if (argc > 1 && std::string(argv[1]) == "ssh") return ssh(std::vector<std::string>(argv + 2, argv + argc));
     const std::string what = argc > 1 ? argv[1] : "";
     const auto arg = [&](int i) { return argc > i ? std::string(argv[i]) : std::string(); };
