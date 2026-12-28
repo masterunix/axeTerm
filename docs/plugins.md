@@ -50,7 +50,7 @@ Give a request an `id` and it is answered with `{"id", "result"}` or `{"id", "er
 | `title` `badge` `tab_color` | `pane` `text` | Empty text takes it back |
 | `status` | `pane` `state` `text` `task` | `idle` `working` `waiting` `done` `failed` `none` |
 | `notify` | `pane` `title` `body` | |
-| `list` | | All panes |
+| `list` | | All panes, in the order of windows, tabs and splits |
 | `text` | `pane` `what` | `all` (default), `screen` or `selection` |
 | `last_run` | `pane` | `command` `output` `exit_code` `running` |
 | `send` | `pane` `text` `paste` | Types it. `paste: true` pastes, so that it waits at the prompt |

@@ -194,6 +194,29 @@ private slots:
         QVERIFY(hook(R"({"hook_event_name":"SessionEnd","reason":"other"})"));
         QTRY_VERIFY(!js("page.agent.state").isValid() || js("page.agent.state").toString().isEmpty());
     }
+    void panesAreListedInOrder()
+    {
+        m_app->listen();
+        set("api", true);
+        QStringList want{term()->paneId()};
+        for (int i = 0; i < 6; ++i) {
+            act(i % 2 ? "split_right" : "new_tab");
+            want << term()->paneId();
+        }
+        const auto listed = [&] {
+            QStringList l;
+            const QJsonObject r = QJsonDocument::fromJson(ctl({"list"})).object().value("result").toObject();
+            for (const QJsonValue &p : r.value("panes").toArray()) l << p.toObject().value("pane").toString();
+            return l;
+        };
+        QCOMPARE(listed(), want);
+        act("goto_tab:2"); // its first pane gets another beside it
+        js("page.focusPane(page.panes[0])");
+        act("split_down");
+        want.insert(2, term()->paneId());
+        QCOMPARE(listed(), want);
+        m_cfg->unset("api");
+    }
     void scriptsStayInTheirPane()
     {
         m_app->listen();
@@ -1738,7 +1761,7 @@ for line in sys.stdin:
         act("goto_tab:3");
         QTest::qWait(300);
         QVERIFY(!dot(1));
-        m_cfg->unset("command");
+        set("command", "cat");
         m_cfg->unset("cursor-style");
     }
     void renamingIsLeftAlone()

@@ -76,8 +76,15 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
 
     if (trust != Full) return fail("not allowed: set \"api = true\" in the configuration to let scripts do this");
     if (method == "list") {
+        // As they are in the windows and tabs, then what is hidden
+        QStringList order;
+        if (outline) for (const QVariant &w : outline())
+            for (const QVariant &tab : w.toMap()["tabs"].toList()) order << tab.toMap()["panes"].toStringList();
+        QStringList rest = TerminalView::panes().keys();
+        rest.sort();
+        for (const QString &id : std::as_const(rest)) if (!order.contains(id)) order << id;
         QJsonArray l;
-        for (auto *v : TerminalView::panes()) l << describe(v);
+        for (const QString &id : std::as_const(order)) if (auto *v = TerminalView::panes().value(id)) l << describe(v);
         return {{"panes", l}};
     }
     if (method == "windows") return {{"windows", outline ? QJsonArray::fromVariantList(outline()) : QJsonArray()}};

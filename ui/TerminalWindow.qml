@@ -113,7 +113,7 @@ Window {
     property int groupStamp: 0
     function outline() {
         const l = []
-        for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; l.push({ title: p.title, current: i === current, group: p.group, running: p.running, news: p.news, panes: p.panes.map(q => q.term.paneId) }) }
+        for (let i = 0; i < tabs.count; ++i) { const p = tabs.get(i).page; l.push({ title: p.title, current: i === current, group: p.group, running: p.running, news: p.news, panes: p.inOrder().map(q => q.term.paneId) }) }
         return { active: active, tabs: l }
     }
     // "work/api" is the group "api" inside the group "work". No deeper than that.
