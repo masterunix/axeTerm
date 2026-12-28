@@ -4157,7 +4157,7 @@ for line in sys.stdin:
         const QPoint at = js("(() => { const r = strip.rowAt(1); const p = r.mapToItem(null, 30, 8); return Qt.point(p.x, p.y) })()").toPoint();
         QTest::qWait(300);
         QTest::mousePress(m_win, Qt::LeftButton, {}, at);
-        for (int y = at.y(); y < m_win->height() + 40; y += 40) moveMouse({at.x(), y});
+        for (int y = at.y(); y < m_win->height() + 60; y += 40) moveMouse({at.x(), y});
         QTRY_COMPARE(m_app->windows().size(), left);
         QCOMPARE(order(), QString("d b y a"));
         QCOMPARE(js("carrying").toBool(), false);

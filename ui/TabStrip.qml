@@ -302,12 +302,9 @@ Item {
                     if (!dragging && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) < 8) return
                     dragging = true
                     const at = mapToItem(strip, m.x, m.y), away = strip.vertical ? Math.max(-at.x, at.x - strip.width) : Math.max(-at.y, at.y - strip.height)
-                    out = away > 90 && !tab.page.tmux
-                    if (out) {
-                        const w = mapToItem(null, m.x, m.y)
-                        if (w.x < 0 || w.y < 0 || w.x >= strip.win.width || w.y >= strip.win.height) strip.win.carry(tab.page)
-                        return
-                    }
+                    const w = mapToItem(null, m.x, m.y), beyond = Math.max(-w.x, -w.y, w.x - strip.win.width, w.y - strip.win.height) // the window
+                    out = !tab.page.tmux && (away > 90 || beyond > 40)
+                    if (out) { if (beyond > 0) strip.win.carry(tab.page); return }
                     const p = mapToItem(list.contentItem, m.x, m.y), to = list.placeFor(tab.index, strip.vertical ? p.y : p.x)
                     if (to !== tab.index) strip.win.moveTab(tab.index, to)
                 }

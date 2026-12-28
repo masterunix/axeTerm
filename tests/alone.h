@@ -30,6 +30,7 @@ struct Guard {
         if (!qEnvironmentVariableIsSet("QSG_RHI_BACKEND")) qputenv("QSG_RHI_BACKEND", "null");
         qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"); // portals: file dialogs, open, inhibit
         qputenv("QT_NO_XDG_DESKTOP_PORTAL", "1");
+        qputenv("WEZTERM_SHELL_SKIP_ALL", "1"); // its script in /etc/profile.d runs a program at every prompt of a login shell, which then is what runs there
         for (const char *k : {"WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "XDG_CURRENT_DESKTOP", "QT_QPA_PLATFORMTHEME", "BROWSER"}) qunsetenv(k);
         QDir().mkpath(folder());
         for (const char *name : {"xdg-open", "gio", "kde-open", "gnome-open", "notify-send", "pw-play", "paplay", "canberra-gtk-play", "hyprctl", "lp", "code", "osascript", "open", "afplay"}) {
