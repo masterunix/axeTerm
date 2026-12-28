@@ -108,7 +108,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `keep-running` | `false` | Stay in the background without a window, ready for `--toggle` |
 | `window-padding-x` `window-padding-y` | `-1` | Sides, and top and bottom; -1 goes by `window-padding` |
 | `window-padding-balance` | `false` | Centers the text in what is left over |
-| `window-padding-color` | `extend` | The edge takes the color of the cells beside it; `background` leaves it alone |
+| `window-padding-color` | `extend` | The edge takes the color of the cells beside it, above and below only from rows that have a color from end to end; `background` leaves it alone |
 | `background-opacity-cells` | `false` | `background-opacity` also counts for cells that have a color of their own |
 | `resize-overlay-position` `resize-overlay-duration` | `center` `750` | Where the size shows while it changes (`top-left` … `bottom-right`), and for how many milliseconds |
 | `window-width` `window-height` `window-padding` | `1040` `660` `14` | |

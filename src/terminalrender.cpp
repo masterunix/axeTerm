@@ -541,15 +541,17 @@ QVariantMap TerminalView::drawnForTest(int column, int row)
     if (row < 0 || row >= m_lines.size()) return {};
     QColor back = QColor(m_colors.background.r, m_colors.background.g, m_colors.background.b);
     const auto &b = m_lines[row].back, &f = m_lines[row].front;
+    QRectF block;
     for (qsizetype i = 0; i + 3 < b.size(); i += 4)
         if (b[i].x <= x && b[i + 3].x > x && b[i].y <= y && b[i + 3].y > y) { // premultiplied, one over the other
             const int rest = 255 - b[i].a;
+            block = QRectF(QPointF(b[i].x, b[i].y), QPointF(b[i + 3].x, b[i + 3].y));
             back = QColor(b[i].r + back.red() * rest / 255, b[i].g + back.green() * rest / 255, b[i].b + back.blue() * rest / 255);
         }
     QRectF glyph;
     for (qsizetype i = 0; i + 3 < f.size(); i += 4)
         if (f[i].x <= x && f[i + 3].x > x && f[i + 3].u > 2) glyph = QRectF(QPointF(f[i].u, f[i].v), QPointF(f[i + 3].u, f[i + 3].v));
-    return {{"back", back}, {"glyph", glyph}};
+    return {{"back", back}, {"block", block}, {"glyph", glyph}};
 }
 
 Bidi TerminalView::orderOf(int y) const
@@ -622,6 +624,12 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         runLen = 0;
     };
 
+    // As with Ghostty the first and the last row lend their color to the edge above and below only if all of the row has one, and
+    // nothing in it fills its cell with a shape: below the round end of a status line a block stuck out.
+    bool whole = m_look.reach && (y == 0 || y == m_rows - 1);
+    QList<qsizetype> lent;
+    const auto shape = [](uint32_t c) { return c >= 0xe0b0 && c <= 0xe0d4 && c != 0xe0c9 && c != 0xe0cb && c != 0xe0d3; };
+
     QList<std::pair<int, QColor>> veils; // cells under a see-through cursor
     int bgFrom = 0;
     QColor bgRun;
@@ -634,6 +642,7 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             const int x0 = from == 0 && reach ? 0 : m_padX + from * cw, x1 = until == m_cols && reach ? int(width() * m_dpr) : m_padX + until * cw;
             const int y0 = y == 0 && reach ? 0 : top, y1 = y == m_rows - 1 && reach ? int(height() * m_dpr) : top + ch;
             if (!bgIsCursor && m_look.cellOpacity < 1 && !m_opaque) bgRun.setAlphaF(float(m_look.cellOpacity));
+            if (y0 != top || y1 != top + ch) lent << row.back.size();
             rect(row.back, x0, y0, x1 - x0, y1 - y0, bgRun);
         }
         bgFrom = to;
@@ -692,6 +701,7 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             b = q(bg);
         }
         if (st.flags & GHOSTTY_STYLE_FLAG_INVERSE) { std::swap(f, b); ownBg = true; }
+        if (!ownBg || b == q(col.background)) whole = false;
         if (m_look.bold.isValid() && (st.flags & GHOSTTY_STYLE_FLAG_BOLD) && !(st.flags & GHOSTTY_STYLE_FLAG_INVERSE)
             && st.fg_color.tag == GHOSTTY_STYLE_COLOR_NONE) f = m_look.bold;
         for (const auto &h : std::as_const(marked)) {
@@ -744,6 +754,7 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &g);
             const size_t n = qMin(g.len, g.cap);
             if (!ordered && n && m_look.bidi && Bidi::matters(cps[0])) return false;
+            if (n && shape(cps[0])) whole = false;
             if (n == 1 && GlyphCache::isSprite(cps[0]) && !m_font->mapped(cps[0])) {
                 flush();
                 quad(row.front, m_padX + order.shown(x) * cw, top, m_font->sprite(cps[0]), f);
@@ -786,6 +797,10 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
     }
     flush();
     flushBg(m_cols);
+    if (!whole) for (const qsizetype i : std::as_const(lent)) {
+        row.back[i].y = row.back[i + 1].y = float(top / m_dpr);
+        row.back[i + 2].y = row.back[i + 3].y = float((top + ch) / m_dpr);
+    }
     for (const auto &[x, c] : std::as_const(veils)) rect(row.back, m_padX + order.shown(x) * cw, top, cw, ch, c);
 
     if (cursorHere && !block && (hasActiveFocus() || !m_look.hideUnfocused) && (m_blinkOn || !m_cursor.blinking || !hasActiveFocus())) {

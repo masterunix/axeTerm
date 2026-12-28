@@ -1851,6 +1851,38 @@ private slots:
         t->pasteSlowly();
         QTRY_COMPARE(keys(), QString(text).replace('\n', '\r').toUtf8());
     }
+    void edgesTakeTheColorOfWholeRows()
+    {
+        // The margin above and below takes the color of a row that has one from end to end, as that of a full-screen program. Below the round
+        // end of a status line, or a colored word, a block stuck out.
+        setOption("window-padding", 6);
+        auto *t = show("ready");
+        QTRY_VERIFY(t->screenText().contains("ready"));
+        const int cols = t->gridSize().width(), rows = t->gridSize().height();
+        const auto block = [&](int x, int y) { return t->drawnForTest(x, y)["block"].toRectF(); };
+        const double cell = t->cellSize().height(), first = t->rowTop(0), last = t->rowTop(rows - 1);
+        const auto fill = [&](const QByteArray &what) {
+            t->printForTest("\x1b[0m\x1b[2J\x1b[1;1H" + what + "\x1b[0m\x1b[" + QByteArray::number(rows) + ";1H" + what + "\x1b[0m\x1b[5;1H");
+        };
+        const QByteArray blank(cols, ' ');
+        const auto reaches = [&](int x) { return QList<bool>{block(x, 0).top() < first - 1, block(x, rows - 1).bottom() > last + cell + 1}; };
+        fill("\x1b[44m" + blank);
+        QCOMPARE(reaches(3), QList<bool>({true, true}));
+        QVERIFY(block(0, 0).left() <= 0);
+        fill("\x1b[44m" + blank.left(cols / 2) + "\x1b[42m" + blank.left(cols - cols / 2)); // two colors, but no gap
+        QCOMPARE(reaches(3), QList<bool>({true, true}));
+        fill("\x1b[44m word \x1b[0m and the rest");
+        QCOMPARE(reaches(3), QList<bool>({false, false}));
+        QVERIFY(block(0, 0).left() <= 0); // to the side it always does
+        QVERIFY(qAbs(block(3, 0).top() - first) < 1 && qAbs(block(3, rows - 1).bottom() - last - cell) < 1);
+        fill("\x1b[44m" + blank.left(4) + "\xee\x82\xb4" + blank.left(cols - 5)); // U+E0B4, round
+        QCOMPARE(reaches(3), QList<bool>({false, false}));
+        t->printForTest("\x1b[2J\x1b[3;1H\x1b[44m" + blank); // rows in the middle have no edge
+        QVERIFY(qAbs(block(3, 2).height() - cell) < 1);
+        setOption("window-padding-color", "background");
+        fill("\x1b[44m" + blank);
+        QTRY_COMPARE(reaches(3), QList<bool>({false, false}));
+    }
     void paddingOnTwoAxes()
     {
         setOption("window-padding", 10);
