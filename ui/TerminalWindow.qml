@@ -287,7 +287,7 @@ Window {
         let at = 0
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
         if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
-        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown } : { tabs: l, current: at }
+        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown } : { tabs: l, current: at, folded: folded, size: [width, height] }
     }
     function allPages() { const l = buried.slice(); for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l }
     function busyList(only) {
@@ -693,7 +693,7 @@ Window {
         case "rename_tab": if (strip.visible) strip.renaming = page; break
         case "pick_tab_color": { const p = page; { const was = p.ownTint; pickColor("Color of tab", p.tint || cfg.accent, c => p.ownTint = String(c), () => p.ownTint = was) } break }
         case "tab_color": page.ownTint = arg; break
-        case "duplicate_tab": { const s = page.save(), at = Math.max(current + 1, pins()); if (!s) { say("tmux makes its windows itself"); break } s.pinned = false; addPage(at).restore(s); selectTab(at); break }
+        case "duplicate_tab": { const s = page.save(), at = Math.max(current + 1, pins()); if (!s) { say("tmux makes its windows itself"); break } s.pinned = s.zoomed = false; addPage(at).restore(s); selectTab(at); break }
         case "reopen_tab": reopenTab(); break
         case "move_tab_left": if (current > 0) moveTab(current, current - 1); break
         case "move_tab_right": if (current < tabs.count - 1) moveTab(current, current + 1); break

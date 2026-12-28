@@ -344,7 +344,7 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
-`axeterm --save-arrangement work` saves the open windows, `axeterm --arrangement work` starts with them.
+`axeterm --save-arrangement work` saves the open windows (size, tabs, groups, splits, folders, text sizes, and which pane is in front or zoomed; not the text), `axeterm --arrangement work` starts with them.
 
 ## Windows come back
 

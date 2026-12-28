@@ -402,6 +402,7 @@ QVariantMap Session::sane(const QVariantMap &w)
         QVariantMap out{{"title", textIn(t["title"])}, {"tint", tint}, {"group", textIn(t["group"])}, {"tree", tree}, {"floats", floats}};
         for (const char *k : {"pinned", "hidden", "zoomed"}) if (t[k].typeId() == QMetaType::Bool) out[k] = t[k];
         if (t.contains("order")) { out["order"] = textsIn(t["order"]); out["current"] = int(numberIn(t["current"], -1, 10000, -1)); }
+        if (t.contains("front")) out["front"] = int(numberIn(t["front"], -1, 10000, -1));
         tabs << out;
     }
     if (tabs.isEmpty()) return {};

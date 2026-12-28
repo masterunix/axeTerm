@@ -404,15 +404,18 @@ Item {
         App.touch()
         dividers = zoomed ? [] : lines
     }
+    function inOrder() { return order(tree).concat(floats.map(f => f.pane)) }
     // full: with all it takes to go on, for the next start
     function save(full) {
-        const leaf = t => Object.assign({ id: t.paneId, cwd: t.currentDirectory(), profile: t.profile, ssh: t.sshCommand() }, full ? t.keepsake() : {})
+        const leaf = t => Object.assign({ id: t.paneId, cwd: t.currentDirectory(), profile: t.profile, ssh: t.sshCommand() }, t.zoomedTo ? { font: t.zoomedTo } : {}, full ? t.keepsake() : {})
         const walk = n => n.pane && n.pane.url ? { url: n.pane.url } : n.pane ? leaf(n.pane.term) : { across: n.across, ratio: n.ratio, a: walk(n.a), b: walk(n.b) }
         if (tmux) return null // tmux keeps those
         if (!tree) return null
         const s = { title: customTitle, tint: ownTint, group: group, tree: walk(tree), floats: floats.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h, pane: walk({ pane: f.pane }) })) }
         if (pinned) s.pinned = true
-        if (full) { s.current = panes.filter(p => !p.url).findIndex(p => p === current); s.order = panes.filter(p => !p.url).map(p => p.term.paneId); s.zoomed = zoomed !== null }
+        s.front = inOrder().indexOf(current) // copies get names of their own, so by its place
+        s.zoomed = zoomed !== null
+        if (full) { s.current = panes.filter(p => !p.url).findIndex(p => p === current); s.order = panes.filter(p => !p.url).map(p => p.term.paneId) }
         return s
     }
     function webPane(url) { const p = App.createPane(page, { url: url, tmuxPane: "web" }); panes = panes.concat([p]); paneCreated(p); return p }
@@ -433,7 +436,7 @@ Item {
         group = s.group || ""
         pinned = s.pinned === true
         for (const f of s.floats || []) lift(walk(f.pane).pane, { x: f.x, y: f.y, w: f.w, h: f.h })
-        const was = s.order && s.current >= 0 ? panes.find(p => !p.url && p.term.paneId === s.order[s.current]) : null
+        const was = s.order && s.current >= 0 ? panes.find(p => !p.url && p.term.paneId === s.order[s.current]) : inOrder()[s.front]
         if (was) current = was
         else if (current && floating(current)) current = order(tree)[0]
         if (s.zoomed && current && panes.length > 1) zoomed = current

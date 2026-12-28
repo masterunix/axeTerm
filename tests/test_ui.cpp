@@ -3457,6 +3457,43 @@ for line in sys.stdin:
         QVERIFY(!m_app->saveArrangement("x").isEmpty()); // and it says so
         block.remove();
     }
+    void layoutsKeepHowItLooked()
+    {
+        act("new_tab"); act("group_tab:g");
+        act("new_tab");
+        act("split_right"); act("split_down"); // three panes, the last of them in front
+        act("goto_pane:2");
+        act("increase_font");
+        act("toggle_zoom");
+        act("fold_group:g");
+        m_win->resize(900, 520);
+        const double font = term()->property("fontSize").toDouble();
+        act("save_arrangement:look");
+        QQuickWindow *first = m_win;
+        act("restore_arrangement:look");
+        m_win = m_app->windows().last().value<QQuickWindow *>();
+        QVERIFY(m_win != first);
+        QCOMPARE(m_win->size(), QSize(900, 520));
+        QCOMPARE(js("folded.join()").toString(), QString("g"));
+        QCOMPARE(current(), 2);
+        QVERIFY(js("page.zoomed === page.current && page.current === page.order(page.tree)[1]").toBool());
+        QCOMPARE(term()->property("fontSize").toDouble(), font);
+        m_win->setProperty("closing", true);
+        m_win->close();
+        m_win = first;
+        // A closed tab comes back the same way, a copy is not zoomed
+        act("duplicate_tab");
+        QVERIFY(js("page.zoomed === null && page.current === page.order(page.tree)[1]").toBool());
+        QCOMPARE(term()->property("fontSize").toDouble(), font);
+        act("goto_tab:3");
+        set("undo-timeout", 0);
+        act("close_tab");
+        QTRY_COMPARE(js("closed.length").toInt(), 1);
+        act("reopen_tab");
+        QVERIFY(js("page.zoomed === page.current && page.current === page.order(page.tree)[1]").toBool());
+        m_cfg->unset("undo-timeout");
+        QDir(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements").removeRecursively();
+    }
     void ownListsInThePalette()
     {
         type("alpha beta");
