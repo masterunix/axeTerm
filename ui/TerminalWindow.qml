@@ -36,6 +36,8 @@ Window {
     onHeightChanged: App.touch()
     onVisibilityChanged: App.touch()
     onCurrentChanged: App.touch()
+    onFoldedChanged: App.touch()
+    onBuriedChanged: App.touch()
     property int rung: 0 // bells while you were away
     onRungChanged: App.countBells()
     onActiveChanged: { if (active) { used = Date.now(); rung = 0 } App.touch(); settle() }

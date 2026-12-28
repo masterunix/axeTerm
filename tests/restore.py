@@ -297,6 +297,40 @@ def renewing(w):
         t.shows("kept-42", n)
 
 
+def quietChanges(w):
+    """What is changed while nothing prints is kept as well, not only with the next output."""
+    os.mkdir(w.home + "/profiles")
+    with open(w.home + "/profiles/big.conf", "w") as f:
+        f.write("cursor-style = bar\n")
+    a = w.start()
+    one = a.first()
+    a.act("new_tab")
+    a.act("group_tab:g")
+    a.act("new_tab")
+    a.act("split_right")
+    two = w.wait(lambda: len(a.panes()) == 4 and a.panes()[-1]["pane"], "four panes")
+    a.shows("box$", two)
+    state = lambda: json.loads(cat([f"{w.sessions}/{d}/state.json" for d in os.listdir(w.sessions) if os.path.exists(f"{w.sessions}/{d}/state.json")][0]))["windows"][0]
+    lost = []
+    def change(name, do, seen):
+        time.sleep(2.6)  # nothing is left to be saved
+        do()
+        end = time.time() + 1.5
+        while time.time() < end and not seen(state()):
+            time.sleep(0.05)
+        if not seen(state()):
+            lost.append(name)
+    has = lambda key, value: lambda s: f'"{key}": {json.dumps(value)}' in json.dumps(s)
+    change("fold", lambda: a.act("fold_group:g"), lambda s: s["folded"] == ["g"])
+    change("size", lambda: a.act("increase_font"), lambda s: '"font"' in json.dumps(s))
+    change("title", lambda: a.answer("title", pane=two, text="mine"), has("givenTitle", "mine"))
+    change("badge", lambda: a.answer("badge", pane=two, text="B"), has("givenBadge", "B"))
+    change("profile", lambda: a.act("set_profile:big"), has("profile", "big"))
+    was = state()["tabs"][2]["current"]
+    change("focus", lambda: a.act("next_pane"), lambda s: s["tabs"][2]["current"] != was)
+    assert not lost, lost
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1018,7 +1052,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

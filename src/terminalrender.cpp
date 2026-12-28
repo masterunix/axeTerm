@@ -122,6 +122,9 @@ public:
 
 TerminalView::TerminalView(QQuickItem *parent) : QQuickItem(parent)
 {
+    // What the next start needs and nothing else tells: the session is only saved when something has changed.
+    for (const auto changed : {&TerminalView::givenChanged, &TerminalView::profileChanged, &TerminalView::fontSizeChanged, &TerminalView::flagsChanged})
+        connect(this, changed, this, [] { if (auto *s = Session::instance()) s->touch(); });
     setFlag(ItemHasContents);
     setFlag(ItemAcceptsInputMethod);
     setFlag(ItemAcceptsDrops);

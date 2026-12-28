@@ -66,6 +66,8 @@ Item {
     property bool pinned: false    // stays at the beginning of the bar
     property bool chosen: false    // together with others, by Ctrl+click or Shift+click
     onPinnedChanged: App.touch()
+    onCurrentChanged: App.touch()
+    onZoomedChanged: App.touch()
     property bool killed: false    // its last program was ended by the system
     onCustomTitleChanged: App.touch()
     onOwnTintChanged: App.touch()
