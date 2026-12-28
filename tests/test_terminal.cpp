@@ -3,6 +3,7 @@
 #include "ai.h"
 #include "config.h"
 #include "fonts.h"
+#include "glyphs.h"
 #include "platform.h"
 #include "terminalview.h"
 #include <QAccessible>
@@ -840,6 +841,52 @@ private slots:
         t->printForTest("\x1b]133;A\x07\r\n$ \x1b]133;B\x07last\r\n\x1b]133;C\x07" "9\r\n\x1b]133;D;0\x07\x1b]133;A\x07\r\n$ ");
         QCOMPARE(t->runs(false).size(), 42);
         QCOMPARE(t->runs(false).last().toMap()["command"].toString(), QString("last"));
+    }
+    void partsOfACharacterStayTogether()
+    {
+        // Characters of several parts, from another font than the main one: each part was put into the middle by itself.
+        GlyphCache::Key k;
+        k.family = m_cfg->value("font-family").toString();
+        k.pixelSize = 60;
+        GlyphCache cache(k);
+        const double cw = cache.cellWidth();
+        const auto parts = [&](const QString &text, bool wide) { return cache.shape(text, QList<quint16>(text.size(), 0), 0, wide); };
+        const auto has = [](QFontDatabase::WritingSystem s) { return !QFontDatabase::families(s).isEmpty(); };
+        const auto left = [](const ShapedGlyph &g) { return g.dx + g.rect.dx; };
+        const auto right = [&](const ShapedGlyph &g) { return left(g) + g.rect.w; };
+        int looked = 0;
+        if (has(QFontDatabase::Devanagari)) {
+            ++looked;
+            const auto hi = parts(QString::fromUtf8("\u0939\u093f"), true); // the vowel stands before its letter
+            QCOMPARE(hi.size(), 2);
+            QVERIFY2(hi[1].dx - hi[0].dx > cw * 0.35, qPrintable(QString("%1 after %2, a cell is %3").arg(hi[1].dx).arg(hi[0].dx).arg(cw)));
+            const auto ka = parts(QString::fromUtf8("\u0915"), false); // wider than its cell: narrower then, but as high
+            QVERIFY2(right(ka[0]) < cw * 1.1, qPrintable(QString("%1 of %2").arg(right(ka[0])).arg(cw)));
+            const auto na = parts(QString::fromUtf8("\u0928"), false);
+            QVERIFY2(std::abs(ka[0].rect.dy - na[0].rect.dy) <= 2, qPrintable(QString("%1 and %2").arg(ka[0].rect.dy).arg(na[0].rect.dy))); // the line on top goes on
+            QVERIFY(left(na[0]) < cw * 0.08 && right(na[0]) > cw * 0.92); // and has no gaps
+        }
+        if (has(QFontDatabase::Tamil)) {
+            ++looked;
+            for (const auto &g : parts(QString::fromUtf8("\u0bae\u0bca"), true)) QVERIFY2(left(g) > -cw * 0.1 && right(g) < cw * 2.1, qPrintable(QString("%1 to %2 of %3").arg(left(g)).arg(right(g)).arg(2 * cw)));
+        }
+        if (has(QFontDatabase::Thai)) {
+            ++looked;
+            const auto thi = parts(QString::fromUtf8("\u0e17\u0e35\u0e48"), false); // two signs, one above the other
+            QCOMPARE(thi.size(), 3);
+            const auto top = [](const ShapedGlyph &g) { return g.dy + g.rect.dy; };
+            QVERIFY2(top(thi[2]) + thi[2].rect.h <= top(thi[1]) + 3, qPrintable(QString("%1 high at %2, and the one below at %3").arg(thi[2].rect.h).arg(top(thi[2])).arg(top(thi[1]))));
+        }
+        // An accent that only another font has goes to its letter, not to the one before
+        const QRawFont main = QRawFont::fromFont(QFont(k.family));
+        for (const char32_t accent : {U'\u20d7', U'\u20db', U'\u20f0', U'\u1dc4', U'\u0363'}) {
+            const auto x = parts("x" + QString::fromUcs4(&accent, 1), false);
+            if (main.supportsCharacter(accent) || x.size() != 2) continue;
+            ++looked;
+            const double middle = (left(x[1]) + right(x[1])) / 2;
+            QVERIFY2(middle > cw * 0.2 && middle < cw * 0.9, qPrintable(QString("U+%1 at %2 of %3").arg(uint(accent), 4, 16).arg(middle).arg(cw)));
+        }
+        if (!looked) QSKIP("no fonts for these here");
     }
     void joinedCharactersTakeOnePlace()
     {

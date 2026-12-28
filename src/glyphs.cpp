@@ -135,13 +135,14 @@ AtlasRect GlyphCache::blit(const QImage &img, int dx, int dy, bool color)
     return r;
 }
 
-const AtlasRect &GlyphCache::glyph(const QRawFont &font, quint32 index, double scale)
+const AtlasRect &GlyphCache::glyph(const QRawFont &font, quint32 index, double scale, double across)
 {
-    const GlyphKey key{font, index, int(std::lround(scale * 256))};
+    const GlyphKey key{font, index, int(std::lround(scale * 256)), int(std::lround(across * 256))};
+    across *= scale;
     if (auto it = m_glyphs.constFind(key); it != m_glyphs.cend()) return *it;
     const QRectF b = font.boundingRect(index);
     if (b.isEmpty()) return *m_glyphs.insert(key, AtlasRect());
-    const QRect box = QRectF(b.x() * scale, b.y() * scale, b.width() * scale, b.height() * scale)
+    const QRect box = QRectF(b.x() * across, b.y() * scale, b.width() * across, b.height() * scale)
                           .toAlignedRect().adjusted(-1, -1, 1, 1);
     QImage img(box.size(), QImage::Format_RGBA8888_Premultiplied);
     img.fill(Qt::transparent);
@@ -149,13 +150,13 @@ const AtlasRect &GlyphCache::glyph(const QRawFont &font, quint32 index, double s
     p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform, m_key.pixels == 0);
     p.setPen(Qt::white);
     p.translate(-box.topLeft());
-    p.scale(scale, scale);
+    p.scale(across, scale);
     QGlyphRun run;
     run.setRawFont(font);
     run.setGlyphIndexes({index});
     run.setPositions({QPointF(0, 0)});
     p.drawGlyphRun(QPointF(0, 0), run);
-    if (m_key.thicken && m_key.pixels == 0) p.drawGlyphRun(QPointF(0.4 / scale, 0), run);
+    if (m_key.thicken && m_key.pixels == 0) p.drawGlyphRun(QPointF(0.4 / across, 0), run);
     p.end();
     // White text gives equal channels; anything else is a color glyph.
     bool color = false;
@@ -208,8 +209,7 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
         const auto str = run.stringIndexes();
         const auto adv = font.advancesForGlyphIndexes(idx);
         const bool fallback = font.familyName() != m_primary;
-        int cluster = -1, last = 0;
-        double origin = 0;
+        int last = 0;
         // Behind a character from another font Qt 6.12 calls everything the first character of the text.
         // Where a glyph is says it as well.
         auto character = [&](qsizetype i) {
@@ -218,25 +218,40 @@ const ShapedRun &GlyphCache::shape(const QString &text, const QList<quint16> &ce
             if (!run.isRightToLeft()) at = qMax(at, last); // an accent may reach back over the one before
             return last = qBound(0, at, int(text.size()) - 1);
         };
-        for (qsizetype i = 0; i < idx.size(); ++i) {
-            const int cell = cells.value(character(i), 0);
-            if (cell != cluster) {
-                cluster = cell;
-                origin = pos[i].x();
+        QList<int> where(idx.size());
+        for (qsizetype i = 0; i < idx.size(); ++i) where[i] = cells.value(character(i), 0);
+        for (qsizetype i = 0, end = 0; i < idx.size(); i = end) {
+            const int cell = where[i];
+            double origin = pos[i].x(), over = origin, start = 0, scale = 1, across = 1;
+            bool stands = false;
+            for (end = i; end < idx.size() && where[end] == cell; ++end) {
+                if (fallback) origin = qMin(origin, pos[end].x());
+                over = qMax(over, pos[end].x() + adv[end].x());
+                stands |= adv[end].x() > 1;
             }
-            ShapedGlyph g;
-            g.cell = cell;
-            g.dx = float(pos[i].x() - origin);
-            double scale = 1;
-            if (fallback && adv[i].x() > 1) {
-                // Borrowed glyphs rarely match the grid: shrink wide ones,
-                // center narrow ones.
-                const double room = m_cw * (wide ? 2 : 1);
-                if (adv[i].x() > room * 1.02) scale = room / adv[i].x();
-                g.dx = float(g.dx * scale + (room - adv[i].x() * scale) / 2);
+            const double room = m_cw * (wide ? 2 : 1), size = over - origin;
+            if (fallback && stands) {
+                // Borrowed glyphs rarely match the grid: shrink wide ones, center narrow ones, and all parts of a character
+                // together. Letters only get narrower. Where a line on top connects them it has to reach the next one.
+                const auto first = std::lower_bound(cells.cbegin(), cells.cend(), quint16(cell));
+                const qsizetype at = first == cells.cend() ? 0 : first - cells.cbegin();
+                const bool pair = at + 1 < text.size() && text[at].isHighSurrogate();
+                const auto script = QChar::script(pair ? QChar::surrogateToUcs4(text[at], text[at + 1]) : text[at].unicode());
+                const bool joined = script == QChar::Script_Devanagari || script == QChar::Script_Bengali || script == QChar::Script_Gurmukhi;
+                const bool letters = script >= QChar::Script_Devanagari && script <= QChar::Script_Khmer;
+                if (size > room * 1.02) (letters ? across : scale) = room / size;
+                else if (joined) across = qMin(1.3, room / size);
+                if (!joined) start = (room - size * scale * across) / 2;
             }
-            g.rect = glyph(font, idx[i], scale);
-            if (g.rect.w) out.append(g);
+            for (; i < end; ++i) {
+                ShapedGlyph g;
+                g.cell = cell;
+                g.dx = float(start + (pos[i].x() - origin) * scale * across);
+                if (fallback && !stands) g.dx = float(room / 2 - font.boundingRect(idx[i]).center().x()); // an accent for a letter of another font
+                g.dy = float((pos[i].y() - line.y() - line.ascent()) * scale);
+                g.rect = glyph(font, idx[i], scale, across);
+                if (g.rect.w) out.append(g);
+            }
         }
     }
     return *m_runs.insert(key, out);

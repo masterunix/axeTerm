@@ -592,7 +592,7 @@ void TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
         if (run.isEmpty()) return;
         for (const ShapedGlyph &g : m_font->shape(run, runCells, runStyle, wide)) {
             const double x = m_padX + (runStart + g.cell) * cw + std::lround(double(g.dx)) + g.rect.dx;
-            quad(row.front, x, top + m_font->baseline() + g.rect.dy, g.rect, runColors.value(g.cell, q(col.foreground)));
+            quad(row.front, x, top + m_font->baseline() + std::lround(double(g.dy)) + g.rect.dy, g.rect, runColors.value(g.cell, q(col.foreground)));
         }
         run.clear();
         runCells.clear();

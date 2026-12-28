@@ -16,7 +16,7 @@ struct AtlasRect {
 struct ShapedGlyph {
     AtlasRect rect;
     int cell = 0;    // cell within the run the glyph belongs to
-    float dx = 0;    // extra pen offset inside that cell
+    float dx = 0, dy = 0; // extra pen offset inside that cell, down from the baseline
 };
 using ShapedRun = QList<ShapedGlyph>;
 
@@ -62,7 +62,7 @@ public:
 
 private:
     AtlasRect allocate(int w, int h);
-    const AtlasRect &glyph(const QRawFont &font, quint32 index, double scale);
+    const AtlasRect &glyph(const QRawFont &font, quint32 index, double scale, double across = 1); // across: of its width alone
     AtlasRect blit(const QImage &img, int dx, int dy, bool color);
 
     Key m_key;
@@ -77,9 +77,9 @@ private:
     struct GlyphKey {
         QRawFont font;
         quint32 index;
-        int scale;
-        bool operator==(const GlyphKey &o) const { return index == o.index && scale == o.scale && font == o.font; }
-        friend size_t qHash(const GlyphKey &k, size_t seed = 0) { return qHashMulti(seed, k.font, k.index, k.scale); }
+        int scale, across;
+        bool operator==(const GlyphKey &o) const { return index == o.index && scale == o.scale && across == o.across && font == o.font; }
+        friend size_t qHash(const GlyphKey &k, size_t seed = 0) { return qHashMulti(seed, k.font, k.index, k.scale, k.across); }
     };
     QHash<GlyphKey, AtlasRect> m_glyphs;
     QHash<char32_t, AtlasRect> m_sprites;
