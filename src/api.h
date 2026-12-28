@@ -47,6 +47,10 @@ public:
     Q_INVOKABLE QStringList scripts() const;
     Q_INVOKABLE void runScript(const QString &name);
     void autostart();
+    // Every other axeTerm is asked the same, each once, however many addresses it has. One that hangs holds up nobody.
+    struct Answer { qint64 process = 0; QString address; QJsonObject result; QString error; QPointer<QLocalSocket> socket; }; // which is closed after `then`
+    void askAll(const QString &method, const QJsonObject &params, int patience, const std::function<void(const QList<Answer> &)> &then);
+    std::function<QString(QLocalSocket *, const QString &config, QString *error)> handOver; // all our windows, to who asks. The record it finds them in
     std::function<QVariantList()> outline;       // windows, tabs and panes
     std::function<TerminalView *()> inFront;
     Q_INVOKABLE void found() { m_found = true; } // a window says: that pane is one of mine

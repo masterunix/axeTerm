@@ -47,6 +47,7 @@ class Session : public QObject {
 public:
     enum Kind { Plain, Own, Drop }; // the user's windows, one opened for some program, the drop-down
     struct Found {
+        bool any = false;           // there was something to take over
         QVariantList windows;
         QVariant drop;              // the drop-down window, for when it is asked for
         QList<QJsonObject> elsewhere; // { id, class }: need an axeTerm of their own
@@ -65,6 +66,7 @@ public:
 
     void begin(Kind kind, const QJsonObject &start); // from now on we are remembered
     bool on() const { return m_lock >= 0; }
+    Kind kind() const { return m_kind; }
     QString id() const { return m_id; }
     Found claim(Kind kind, const QString &only = {});
     QVariant reopen(QStringList *sockets);  // the window that was closed last, or nothing

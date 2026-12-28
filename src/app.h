@@ -73,6 +73,7 @@ public:
     Q_INVOKABLE void touch();                // something about windows, tabs or splits changed
     Q_INVOKABLE bool reopenWindow();
     Q_INVOKABLE bool restartApp();           // what runs in the panes goes on
+    Q_INVOKABLE void gather(QQuickWindow *into, bool alone); // the windows of all other axeTerms: their tabs come into this one, with what runs in them
     bool quiet() const { return m_quiet; }
     Q_INVOKABLE void blurBehind(QQuickWindow *window, bool on);
     Q_INVOKABLE void quitAll();
@@ -174,11 +175,16 @@ private:
     class Session *m_session = nullptr;
     QJsonObject m_dropState;                 // of a drop-down window nobody has asked for yet
     QList<QLocalServer *> m_moreServers;
-    // A restart: our windows stay until those of the next one are there, or until it is clear that they will not come
-    void retire(int word, qint64 next);
+    // Another axeTerm takes over, the next one or one that gathers all windows. Ours stay until theirs are there, or until it
+    // is clear that they will not come.
+    bool putAway();                          // everything is on the disk, for whoever comes
+    void retire(const QString &otherwise);   // and what to say if nobody does
+    QString handOver(class QLocalSocket *to, const QString &config, QString *error);
+    void heard(char what);                   // t: it has our terminals, s: and its windows show, 0: it is gone
     void goOn();
-    static void tell(char what);             // the one that waits. t: we have its terminals, s: and our windows show
-    bool m_retired = false, m_taken = false;
+    static void tell(char what);             // the one that waits
+    bool m_retired = false, m_taken = false, m_gathering = false;
+    QString m_otherwise;
     QStringList m_were;                      // where we answered until then
     bool m_arranged = false;                 // the desktop is putting our windows where they belong
     bool m_quiet = false;                    // and they come without taking the keyboard

@@ -223,6 +223,9 @@ Window {
     }
     property var closed: []        // tabs that can be reopened, the latest last
     property var parted: []        // closed a moment ago, and still alive: { page, at, until }
+    function allClosed() { return closed.concat(parted.map(d => d.page.save()).filter(s => s)).slice(-20) } // the latest last
+    onClosedChanged: App.touch()
+    onPartedChanged: App.touch()
     readonly property alias finished: picture
     property var clips: []         // copied here, the latest first; only in memory
     property var commands: []      // run here, likewise
@@ -260,20 +263,11 @@ Window {
             if (dropDown) {}
             else if (restoreState.shown === "maximized") showMaximized()
             else if (restoreState.shown === "fullscreen") showFullScreen()
-            const hidden = []
-            let front = null // the one that was, or the last before it that came back
-            for (const [i, t] of restoreState.tabs.entries()) if (t) {
-                const p = addPage()
-                try { p.restore(t) } catch (e) { console.warn("A tab did not come back:", e) } // the others still can
-                if (!p.current) tabs.remove(tabs.count - 1)
-                else if (t.hidden) hidden.push(p)
-                else if (!front || i <= (restoreState.current || 0)) front = p
-            }
-            for (const p of hidden) if (tabs.count > 1) for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page === p) { tabs.remove(i); buried = buried.concat([p]); break }
+            const came = revive(restoreState, true)
             folded = restoreState.folded || []
             wasInTmux = restoreState.inTmux === true
             rung = restoreState.rung || 0
-            selectTab(Math.max(0, indexOf(front)))
+            selectTab(Math.max(0, indexOf(came.front)))
         }
         if (!tabs.count) { newTab(startDirectory, command); if (hold) term.hold = true }
     }
@@ -290,12 +284,33 @@ Window {
         for (const tm of gates.slice()) { releaseTmux(tm); tm.detach() }
     }
 
+    // Tabs as state() wrote them down. front: the one that was, or the last before it that came back
+    function revive(s, seen) {
+        const came = { shown: [], front: null }, hidden = []
+        for (const [i, t] of s.tabs.entries()) if (t) {
+            const p = addPage()
+            p.visible = seen
+            try { p.restore(t) } catch (e) { console.warn("A tab did not come back:", e) } // the others still can
+            if (!p.current) tabs.remove(tabs.count - 1)
+            else if (t.hidden) hidden.push(p)
+            else { came.shown.push(p); if (!came.front || i <= (s.current || 0)) came.front = p }
+        }
+        for (const p of hidden) if (tabs.count > 1) { tabs.remove(indexOf(p)); buried = buried.concat([p]) }
+        closed = closed.concat(s.undo || []).slice(-20)
+        return came
+    }
+    // Everything of another window, whose axeTerm has handed it over. What you look at stays in front.
+    function bringIn(s) {
+        for (const p of revive(s, false).shown) seat(p)
+        takeFolds(s.folded || [])
+    }
+    function takeFolds(l) { folded = folded.concat(l.filter(g => !folded.includes(g) && groups().includes(g))); showFront() }
     function state(full) {
         const l = []
         let at = 0
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
         if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
-        return full ? { tabs: l, current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung } : { tabs: l, current: at, folded: folded, size: [width, height] }
+        return full ? { tabs: l, undo: allClosed(), current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung } : { tabs: l, current: at, folded: folded, size: [width, height] }
     }
     function allPages() { const l = buried.slice(); for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l }
     function busyList(only) {
@@ -743,25 +758,24 @@ Window {
             break
         }
         case "merge_windows": {
-            let front = null // what was in front there
-            for (const w of App.windows()) {
-                if (w === win) continue
-                const under = w.buried, shut = w.folded, top = w.page
+            const others = App.windows().filter(w => w !== win)
+            for (const w of others) {
+                const under = w.buried, shut = w.folded
                 for (const tm of w.gates.slice()) { w.releaseTmux(tm); attachTmux(tm) }
                 for (const p of w.allPages()) {
                     const q = addPage()
+                    q.visible = false // what you look at stays in front
                     q.receive(p.hand())
-                    if (p === top) front = q
-                    if (under.includes(p)) { q.visible = false; tabs.remove(indexOf(q)); buried = buried.concat([q]) }
+                    if (under.includes(p)) { tabs.remove(indexOf(q)); buried = buried.concat([q]) }
                     else seat(q)
                 }
-                folded = folded.concat(shut.filter(g => !folded.includes(g) && groups().includes(g)))
-                closed = closed.concat(w.closed, w.parted.map(d => d.page.save()).filter(s => s)).slice(-20) // the latest last
+                takeFolds(shut)
+                closed = closed.concat(w.allClosed()).slice(-20)
                 w.closing = true
                 w.close()
             }
-            if (front) selectTab(indexOf(front))
             fitTmux()
+            App.gather(win, !others.length) // those of other axeTerms
             break
         }
         case "next_group": {

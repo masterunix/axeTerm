@@ -634,12 +634,15 @@ for line in sys.stdin:
         js("setGroup(current, 'g')");
         const QString id = term()->paneId();
         m_win = first;
+        const QString here = term()->paneId();
         act("merge_windows");
         QTRY_COMPARE(m_app->windows().size(), 1);
         QCOMPARE(tabs(), 4);
         QCOMPARE(theirs(), 1);
         QCOMPARE(js("gates.length").toInt(), 1);
-        QCOMPARE(term()->paneId(), id); // it was in front
+        QCOMPARE(term()->paneId(), here); // what one looks at stays in front
+        js("selectTab(inBar().findIndex(p => p.panes.some(q => q.term.paneId === '" + id + "')))");
+        QCOMPARE(term()->paneId(), id);
         QCOMPARE(js("page.group").toString(), QString("g"));
         QVERIFY(term()->screenText().contains("moved-42"));
         m_win->requestActivate();
@@ -2038,14 +2041,18 @@ for line in sys.stdin:
         QCOMPARE(js("parted.length").toInt(), 1);
         act("goto_tab:1"); act("fold_group:g");
         QCOMPARE(js("folded.join()").toString(), QString("g"));
+        const QString theirs = term()->paneId();
         m_win = first;
+        const QString here = term()->paneId();
         act("merge_windows");
         QTRY_COMPARE(m_app->windows().size(), 1);
         QCOMPARE(tabs(), 3);
+        QCOMPARE(term()->paneId(), here); // what one looks at stays in front
+        js("selectTab(inBar().findIndex(p => p.panes.some(q => q.term.paneId === '" + theirs + "')))");
         QCOMPARE(js("buried.map(p => p.title).join()").toString(), QString("under"));
         QCOMPARE(js("folded.join()").toString(), QString("g"));
         QCOMPARE(js("closed.map(p => p.title).join()").toString(), QString("gone,just now"));
-        QCOMPARE(js(looks).toString(), was); // that one is in front
+        QCOMPARE(js(looks).toString(), was);
         // Saved and brought back as well
         QCOMPARE(js("page.save(true).floatsHidden").toBool(), true);
         act("duplicate_tab");

@@ -479,34 +479,42 @@ static QVariantMap saneNode(const QVariant &v, QSet<QString> &seen, int depth = 
     return out;
 }
 
+static QVariantMap saneTab(const QVariant &v, QSet<QString> &seen)
+{
+    const QVariantMap t = mapIn(v);
+    QVariantMap tree = saneNode(t["tree"], seen);
+    QVariantList floats;
+    for (const QVariant &f : t["floats"].typeId() == QMetaType::QVariantList ? t["floats"].toList() : QVariantList()) {
+        const QVariantMap m = mapIn(f), pane = saneNode(m["pane"], seen);
+        if (pane.isEmpty() || pane.contains("a")) continue;
+        if (tree.isEmpty()) { tree = pane; continue; } // a tab needs something that does not float
+        floats << QVariantMap{{"x", numberIn(m["x"], -1, 1, 0.2)}, {"y", numberIn(m["y"], -1, 1, 0.2)}, {"w", numberIn(m["w"], 0.05, 1, 0.6)}, {"h", numberIn(m["h"], 0.05, 1, 0.6)}, {"pane", pane}};
+    }
+    if (tree.isEmpty()) return {};
+    QString tint = textIn(t["tint"]);
+    if (!tint.isEmpty() && !QColor::isValidColorName(tint)) tint.clear();
+    QVariantMap out{{"title", textIn(t["title"])}, {"tint", tint}, {"group", textIn(t["group"])}, {"tree", tree}, {"floats", floats}};
+    for (const char *k : {"pinned", "hidden", "zoomed", "floatsHidden", "finished", "failed", "attention"}) if (t[k].typeId() == QMetaType::Bool) out[k] = t[k];
+    if (t.contains("order")) { out["order"] = textsIn(t["order"]); out["current"] = int(numberIn(t["current"], -1, 10000, -1)); }
+    if (t.contains("front")) out["front"] = int(numberIn(t["front"], -1, 10000, -1));
+    return out;
+}
+
 QVariantMap Session::sane(const QVariantMap &w)
 {
+    const auto listIn = [&](const char *k) { return w[k].typeId() == QMetaType::QVariantList ? w[k].toList() : QVariantList(); };
     QSet<QString> seen;
-    QVariantList tabs;
+    QVariantList tabs, undo;
     int current = int(numberIn(w["current"], 0, 100000, 0)), index = -1; // counts those that are left out as well
     const int front = current;
-    for (const QVariant &v : w["tabs"].typeId() == QMetaType::QVariantList ? w["tabs"].toList() : QVariantList()) {
+    for (const QVariant &v : listIn("tabs")) {
         ++index;
-        const QVariantMap t = mapIn(v);
-        QVariantMap tree = saneNode(t["tree"], seen);
-        QVariantList floats;
-        for (const QVariant &f : t["floats"].typeId() == QMetaType::QVariantList ? t["floats"].toList() : QVariantList()) {
-            const QVariantMap m = mapIn(f), pane = saneNode(m["pane"], seen);
-            if (pane.isEmpty() || pane.contains("a")) continue;
-            if (tree.isEmpty()) { tree = pane; continue; } // a tab needs something that does not float
-            floats << QVariantMap{{"x", numberIn(m["x"], -1, 1, 0.2)}, {"y", numberIn(m["y"], -1, 1, 0.2)}, {"w", numberIn(m["w"], 0.05, 1, 0.6)}, {"h", numberIn(m["h"], 0.05, 1, 0.6)}, {"pane", pane}};
-        }
-        if (tree.isEmpty()) { if (index < front) --current; continue; }
-        QString tint = textIn(t["tint"]);
-        if (!tint.isEmpty() && !QColor::isValidColorName(tint)) tint.clear();
-        QVariantMap out{{"title", textIn(t["title"])}, {"tint", tint}, {"group", textIn(t["group"])}, {"tree", tree}, {"floats", floats}};
-        for (const char *k : {"pinned", "hidden", "zoomed", "floatsHidden", "finished", "failed", "attention"}) if (t[k].typeId() == QMetaType::Bool) out[k] = t[k];
-        if (t.contains("order")) { out["order"] = textsIn(t["order"]); out["current"] = int(numberIn(t["current"], -1, 10000, -1)); }
-        if (t.contains("front")) out["front"] = int(numberIn(t["front"], -1, 10000, -1));
-        tabs << out;
+        if (const QVariantMap t = saneTab(v, seen); !t.isEmpty()) tabs << t;
+        else if (index < front) --current;
     }
     if (tabs.isEmpty()) return {};
-    QVariantMap out{{"tabs", tabs}, {"current", current}, {"folded", textsIn(w["folded"])}, {"inTmux", w["inTmux"].typeId() == QMetaType::Bool && w["inTmux"].toBool()}};
+    for (const QVariant &v : listIn("undo")) if (const QVariantMap t = saneTab(v, seen); !t.isEmpty()) undo << t;
+    QVariantMap out{{"tabs", tabs}, {"undo", undo}, {"current", current}, {"folded", textsIn(w["folded"])}, {"inTmux", w["inTmux"].typeId() == QMetaType::Bool && w["inTmux"].toBool()}};
     if (const QString id = textIn(w["id"]); !id.isEmpty() && id.size() < 100) out["id"] = id;
     if (const double used = numberIn(w["used"], 0, 1e15, 0); used > 0) out["used"] = used;
     if (const int rung = int(numberIn(w["rung"], 1, 99, 0)); rung > 0) out["rung"] = rung;
@@ -544,6 +552,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
             continue;
         }
         records << Record{i.fileName(), dir, lock, s};
+        found.any = true;
     }
 
     // Everything open when its axeTerm died comes back. So does what was closed right before all of it ended:
@@ -564,7 +573,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
         for (const QJsonValue &v : r.state.value("windows").toArray()) {
             QJsonObject w = v.toObject();
             const qint64 at = qint64(w.value("closed").toDouble());
-            bool yes = !at || (!others && at >= since);
+            bool yes = !at || (only.isEmpty() && !others && at >= since); // of one that goes on nothing is over but what was closed
             if (!only.isEmpty() && !take.isEmpty()) yes = take.contains(w.value("id"));
             // A program that somebody opened a window for runs again only if it goes on where it was.
             if (yes && was == "own" && !(alive && !at)) {
@@ -704,7 +713,7 @@ void Session::fetch(const QString &path)
     if (p.isEmpty() || size_t(p.size()) >= sizeof a.sun_path || !QFileInfo::exists(path)) return;
     memcpy(a.sun_path, p.constData(), size_t(p.size()) + 1);
     const int s = socket(AF_UNIX, SOCK_STREAM, 0);
-    const timeval limit{3, 0};
+    const timeval limit{8, 0}; // with too much to do the computer lets it wait. Without it these programs would go on unseen
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     fcntl(s, F_SETFD, FD_CLOEXEC);
     if (s >= 0 && ::connect(s, reinterpret_cast<sockaddr *>(&a), sizeof a) == 0) {

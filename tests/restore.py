@@ -1215,6 +1215,113 @@ def agentsEverywhere(w):
         a.p.send_signal(signal.SIGCONT)
 
 
+def allInOne(w):
+    """Windows are often an axeTerm each. Brought together they are tabs of one, and what runs in them goes on."""
+    a, b, c = w.start(), w.start(), w.start()
+    own = w.start("--title=Special", "-e", "sleep", "1000")  # opened for a program: it stays what it is
+    one, two, three = a.first(), b.first(), c.first()
+    b.act("split_right")
+    b.act("new_tab")
+    b.act("group_tab:pair")
+    b.act("new_tab")
+    b.act("bury_tab")
+    c.act("new_window")
+    w.wait(lambda: len(c.panes()) == 2, "the second window")
+    of = {t: [p["pane"] for p in t.panes()] for t in (a, b, c)}
+    assert [len(l) for l in of.values()] == [1, 4, 2], of
+    b.send("echo from-b; sleep 1000 & sleep 1001\r", two)
+    b.shows("from-b\n", two)
+    c.send("printf 'half a \\033[1'; exec sleep 1002\r", three)
+    c.shows("half a", three)
+    pid = lambda pane: next(int(p) for p in os.listdir("/proc") if p.isdigit() and f"AXETERM_PANE={pane}" in cat(f"/proc/{p}/environ") and cat(f"/proc/{p}/stat").rsplit(")", 1)[-1].split()[4:5] != ["0"] and cat(f"/proc/{p}/stat").rsplit(")", 1)[-1].split()[3] == p)
+    was = {p: pid(p) for l in of.values() for p in l}
+    a.send("echo typed-before", one)
+    focused = lambda: [p["pane"] for p in a.panes() if p["focused"]]
+    before = focused()
+    a.act("merge_windows")
+    for t in (b, c):
+        t.ends()
+    assert own.p.poll() is None and len(own.panes()) == 1
+    w.wait(lambda: len(a.panes()) == 7, "all panes in one")
+    assert {p["pane"]: pid(p["pane"]) for p in a.panes()} == was, "other programs"
+    assert focused() == before  # what one looks at stays in front
+    tabs = a.answer("windows")["windows"]
+    assert len(tabs) == 1 and len(tabs[0]["tabs"]) == 5, tabs  # and one is hidden
+    assert [t["group"] for t in tabs[0]["tabs"]].count("pair") == 1, tabs
+    a.shows("from-b", two)
+    a.send("\x03echo here-$((40+2))\r", two)
+    a.shows("here-42", two)
+    # Programs know the address they were started with
+    for t in (a, b, c):
+        assert w.answers(t.path), t.path
+    b.answer("status", pane=two, state="waiting", text="May I?", agent="claude")
+    w.wait(lambda: [p for p in a.panes() if p["pane"] == two][0]["agent"].get("state") == "waiting", "what an agent says")
+    # And all of it is known to the next one
+    a.saved()
+    a.ends(signal.SIGKILL)
+    d = w.start()
+    w.wait(lambda: len(d.panes()) == 7, "all of them after a crash")
+    assert {p["pane"]: pid(p["pane"]) for p in d.panes()} == was, "other programs after a crash"
+
+
+def gatheredHalfway(w):
+    """Whoever wants to have all windows may end in the middle of it, or two may want them at once."""
+    a, b, c = w.start(), w.start(), w.start()
+    one, two = a.first(), b.first()
+    c.first()
+    a.send("echo $((40+2))-before\r", one)
+    a.shows("42-before", one)
+    a.act("new_window")
+    w.wait(lambda: len(a.panes()) == 2, "the second window")
+    extra = next(p["pane"] for p in a.panes() if p["pane"] != one)
+    a.shows("box$", extra)
+    config = w.home + "/config"
+    ask = lambda s, config: s.sendall(json.dumps({"id": 1, "method": "hand_over", "params": {"config": config}}).encode() + b"\n")
+    with socket.socket(socket.AF_UNIX) as s:  # not for everybody
+        s.connect(a.path); ask(s, config)
+        assert "only another axeTerm" in json.loads(s.recv(4096))["error"]
+    name = cat("/proc/self/comm").strip()
+    with open("/proc/self/comm", "w") as f:
+        f.write("axeterm")
+    try:
+        with socket.socket(socket.AF_UNIX) as s:  # nor for one with other settings
+            s.connect(a.path); ask(s, "/nowhere/config")
+            assert json.loads(s.recv(4096))["result"]["session"] == ""
+            assert w.answers(a.path)
+        for _ in range(2):
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(10)
+                s.connect(a.path); ask(s, config)
+                id = json.loads(s.recv(4096))["result"]["session"]
+                assert os.path.isdir(f"{w.sessions}/{id}") and not w.answers(a.path)
+            w.wait(lambda: w.answers(a.path), "it to go on")
+            a.send("echo $((40+3))-after\r", one)
+            a.shows("43-after", one)
+            assert len(a.panes()) == 2
+    finally:
+        with open("/proc/self/comm", "w") as f:
+            f.write(name)
+    # What was closed a moment ago is closed, and what was closed in a tab can be opened again there
+    a.act("close_window", extra)
+    w.wait(lambda: len(a.panes()) == 1, "the second window to go")
+    a.act("new_tab")
+    a.act("close_tab")
+    # Two at once: nobody gets lost, wherever everything ends up
+    ts = [threading.Thread(target=t.answer, args=("action",), kwargs={"action": "merge_windows"}) for t in (b, c)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    time.sleep(1)
+    left = [t for t in (a, b, c) if t.p.poll() is None]
+    assert left and a not in left, left
+    assert sorted(len(t.panes()) for t in left) in ([3], [1, 2]), [t.panes() for t in left]
+    left[0].act("merge_windows")
+    w.wait(lambda: len(left[0].panes()) == 3, "all in one")
+    left[0].act("reopen_tab")
+    w.wait(lambda: len(left[0].panes()) == 4, "the tab that was closed elsewhere")
+    assert not [p for p in left[0].panes() if p["pane"] == extra], "a window that was closed came back"
+    left[0].shows("43-after", one)
+
+
 def several(w):
     """Windows are often an axeTerm each. Closed together they come back together; one closed long before does not."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1473,6 +1580,23 @@ def keeperGone(w):
     c = w.start()
     c.send("echo still-$KEPT\r", one)
     c.shows("still-yes", one)
+
+
+def keeperIsSlow(w):
+    """On a computer with too much to do the keeper may take seconds to answer. What it holds is waited for."""
+    a = w.start()
+    one = a.first()
+    a.send("cat\r", one)
+    a.w.wait(lambda: a.panes()[0]["process"] == "cat", "the program")
+    a.saved()
+    keeper = next(int(p) for p in os.listdir("/proc") if p.isdigit() and cat(f"/proc/{p}/cmdline").startswith("axectl\0keep\0" + w.run_))
+    a.ends(signal.SIGKILL)
+    os.kill(keeper, signal.SIGSTOP)
+    threading.Timer(4.5, os.kill, (keeper, signal.SIGCONT)).start()
+    b = w.start()
+    w.wait(lambda: [p["process"] for p in b.panes()] == ["cat"], "the program again")
+    b.send("still here\r", one)
+    b.shows("still here\nstill here", one)
 
 
 def fewerLines(w):
@@ -1936,7 +2060,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, allInOne, gatheredHalfway, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

@@ -345,6 +345,10 @@ Without a default: `settings:keys` (or `look` `text` `window` `terminal`), `togg
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown`; those the selection touches, or all), `show_changes`, `read` (Markdown and tables, also those of `df`, `ls -l` or `docker ps`, as they are meant to look), `fold` (`fold:selection` `fold:output` `fold:all`), `unfold`, `clear_above`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 
+**Many windows, or one:** `merge_windows` ("Bring all windows together") turns the tabs of all other windows into tabs of the one you are in, also when each window
+is an axeTerm of its own, as on Omarchy. What runs in them goes on, and what you look at stays in front. The drop-down window stays what it is, and so do windows that
+were opened for a program or with a `--class`, `--title` or `--hold`. `tab_to_new_window` is the way back.
+
 **Mouse:** right-click a tab for its menu, drag it away from the bar for a window of its own, Ctrl+click or Shift+click to choose
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
@@ -363,6 +367,7 @@ maximized or full screen as they were. Pictures in the text come back too, the l
   start, the old one goes on.
 - **After an ordinary goodbye** shells start again in their folders. Chats with Claude Code and Codex go on where they were, and so do ssh
   logins. Any other command that was running stands at the prompt again; Enter runs it.
+- Tabs you have closed can be opened again after a restart as well (`reopen_tab`).
 - Windows closed within ten seconds of the last one belong together and all come back. One you closed earlier does not; `reopen_window`
   brings it back for two days. A window whose last shell ended with `exit` is gone for good.
 - `axeterm -e program`, and windows with a `--class`, `--title` or `--hold` of their own, open without bringing anything back.

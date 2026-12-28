@@ -67,6 +67,7 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
         }
         return l;
     };
+    Api::instance()->handOver = [this](QLocalSocket *to, const QString &config, QString *error) { return handOver(to, config, error); };
     TerminalView::installAccess();
     qmlRegisterType<Ai>("AxeTerm", 1, 0, "Ai");
     connect(Api::instance(), &Api::performIn, this, [this](QObject *pane, const QString &what) {
@@ -399,16 +400,23 @@ bool App::reopenWindow()
     return true;
 }
 
+bool App::putAway()
+{
+    if (!m_session->leave()) return false;
+    if (m_notesTimer.isActive()) writeNotes();
+    if (m_foldersTimer.isActive()) writeFolders();
+    Config::instance()->flush(); // what was changed a moment ago
+    for (Config *c : Config::instance()->findChildren<Config *>()) c->flush();
+    return true;
+}
+
 // The new process takes over the terminals, so this works for getting a newer version, too.
 bool App::restartApp()
 {
     if (m_retired) return true;
     QString program = QCoreApplication::applicationFilePath();
     if (program.endsWith(" (deleted)")) program.chop(10);
-    if (!QFileInfo(program).isExecutable() || !m_session->leave()) return false;
-    if (m_notesTimer.isActive()) writeNotes();
-    Config::instance()->flush(); // what was changed a moment ago
-    for (Config *c : Config::instance()->findChildren<Config *>()) c->flush();
+    if (!QFileInfo(program).isExecutable() || !putAway()) return false;
     QStringList args{"--adopt", m_session->id()};
     args << "--class=" + QGuiApplication::desktopFileName() << "--config" << Config::instance()->path();
     int word[2];
@@ -424,7 +432,23 @@ bool App::restartApp()
     const bool started = next.startDetached(&pid);
     ::close(word[1]);
     if (!started) { ::close(word[0]); return false; }
-    retire(word[0], pid);
+    retire(tr("The next axeTerm did not start. This one goes on"));
+    auto *hears = new QSocketNotifier(word[0], QSocketNotifier::Read, this);
+    connect(hears, &QSocketNotifier::activated, this, [this, hears, word = word[0]] {
+        char what = 0;
+        const ssize_t n = ::read(word, &what, 1);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) return;
+        if (n != 1) { // it has ended before it could begin, as after an update that went wrong
+            hears->setEnabled(false);
+            hears->deleteLater();
+            ::close(word);
+        }
+        heard(n == 1 ? what : 0);
+    });
+    QTimer::singleShot(12'000, hears, [this, pid] {
+        if (m_taken) heard('s'); // it has everything, but does not say that it shows
+        kill(pid_t(pid), SIGKILL); // then the end of it is heard above
+    });
     return true;
 }
 
@@ -435,31 +459,24 @@ bool App::restartApp()
     _exit(0);
 }
 
-void App::retire(int word, qint64 next)
+void App::retire(const QString &otherwise)
 {
     m_retired = true;
     m_taken = false;
+    m_otherwise = otherwise;
     m_were = sockets();
     for (TerminalView *t : std::as_const(TerminalView::panes())) t->park(true);
     m_session->release();
     m_server.close();
     for (QLocalServer *s : std::exchange(m_moreServers, {})) { s->close(); s->deleteLater(); }
-    auto *hears = new QSocketNotifier(word, QSocketNotifier::Read, this);
-    connect(hears, &QSocketNotifier::activated, this, [this, hears, word] {
-        char what = 0;
-        const ssize_t n = ::read(word, &what, 1);
-        if (n < 0 && (errno == EINTR || errno == EAGAIN)) return;
-        if (n == 1 && what == 't') { m_taken = true; return; }
-        if (m_taken || n == 1) vanish();
-        hears->setEnabled(false); // it has ended before it could begin, as after an update that went wrong
-        hears->deleteLater();
-        ::close(word);
-        goOn();
-    });
-    QTimer::singleShot(12'000, hears, [this, next] {
-        if (m_taken) vanish(); // it has everything, but does not say that it shows
-        kill(pid_t(next), SIGKILL); // then the end of it is heard above
-    });
+}
+
+void App::heard(char what)
+{
+    if (!m_retired) return;
+    if (what == 't') m_taken = true;
+    else if (what || m_taken) vanish();
+    else goOn();
 }
 
 void App::goOn()
@@ -470,7 +487,81 @@ void App::goOn()
     listen();
     alsoListen(m_were);
     for (TerminalView *t : std::as_const(TerminalView::panes())) t->park(false);
-    for (const auto &w : std::as_const(m_windows)) if (w) QMetaObject::invokeMethod(w, "say", Q_ARG(QVariant, tr("The next axeTerm did not start. This one goes on")));
+    for (const auto &w : std::as_const(m_windows)) if (w) QMetaObject::invokeMethod(w, "say", Q_ARG(QVariant, m_otherwise));
+}
+
+// Somebody wants to have all windows in one. A window that was opened for some program stays, and so does one with other settings.
+QString App::handOver(QLocalSocket *to, const QString &config, QString *error)
+{
+    if (m_session->kind() != Session::Plain || config != Config::instance()->path()) return {};
+    if (m_retired || m_gathering) *error = tr("it is busy itself");
+    else if (!putAway()) *error = tr("what runs there could not be kept running");
+    if (!error->isEmpty()) return {};
+    to->setParent(this); // it came through a server, and those are closed now
+    retire(tr("The other axeTerm is gone. This window goes on"));
+    connect(to, &QLocalSocket::readyRead, this, [this, to] { for (const char c : to->readAll()) heard(c); });
+    connect(to, &QLocalSocket::disconnected, this, [this] { heard(0); });
+    QTimer::singleShot(12'000, to, &QLocalSocket::abort);
+    return m_session->id();
+}
+
+void App::gather(QQuickWindow *into, bool alone)
+{
+    const auto say = [into = QPointer(into)](const QString &what) { if (into) QMetaObject::invokeMethod(into, "say", Q_ARG(QVariant, what)); };
+    if (m_gathering || m_retired) return;
+    if (!m_session->on()) { // without records nothing changes hands
+        Api::instance()->askAll("agents", {}, 300, [say, alone](const QList<Api::Answer> &all) {
+            if (!all.isEmpty()) say(tr("Windows of other axeTerms come here only with restore-session = true"));
+            else if (alone) say(tr("There is no other window"));
+        });
+        return;
+    }
+    m_gathering = true;
+    Api::instance()->askAll("hand_over", {{"config", Config::instance()->path()}}, 6000, [this, say, alone, into = QPointer(into)](QList<Api::Answer> all) {
+        m_gathering = false;
+        std::sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.process < b.process; });
+        QVariantList windows;
+        QStringList stay;
+        for (const Api::Answer &a : std::as_const(all)) {
+            const QString id = a.result.value("session").toString();
+            if (!a.error.isEmpty()) stay << (a.error.startsWith("not allowed") || a.error.startsWith("unknown") ? tr("an older axeTerm, which axeterm --restart renews") : a.error);
+            if (id.isEmpty() || !a.socket) continue;
+            const Session::Found found = m_session->claim(m_session->kind(), id);
+            if (!found.any) { stay << tr("it could not be taken over"); continue; } // it goes on when we hang up
+            a.socket->write("t");
+            a.socket->flush();
+            alsoListen(found.sockets);
+            windows << found.windows;
+            if (found.drop.isValid() && (m_dropDown || !m_dropState.isEmpty())) windows << found.drop; // one is enough
+            else if (found.drop.isValid()) m_dropState = QJsonObject::fromVariantMap(found.drop.toMap());
+        }
+        // As they lie on the desktop: one workspace after the other, from left to right
+        const auto where = [](const QVariant &w) {
+            const QVariantMap p = w.toMap()["place"].toMap();
+            const QVariantList at = p["at"].toList();
+            bool number = false;
+            const QString name = p["workspace"].toString();
+            const int n = name.toInt(&number);
+            return std::tuple(p.isEmpty(), !number, n, name, at.value(0).toInt(), at.value(1).toInt());
+        };
+        std::stable_sort(windows.begin(), windows.end(), [&](const QVariant &a, const QVariant &b) { return where(a) < where(b); });
+        qsizetype came = 0;
+        for (const QVariant &w : std::as_const(windows)) {
+            const QVariantMap state = Session::sane(w.toMap());
+            if (state.isEmpty()) continue;
+            ++came;
+            if (into) QMetaObject::invokeMethod(into, "bringIn", Q_ARG(QVariant, state));
+            else newWindow({}, {}, state); // closed meanwhile, and they have to be somewhere
+        }
+        for (const Api::Answer &a : std::as_const(all)) if (a.socket) a.socket->write("s");
+        alsoListen({socketName()}); // the one that had it may be among them
+        m_session->touch();
+        QStringList told;
+        if (came) told << (came == 1 ? tr("Another window came here") : tr("%1 other windows came here").arg(came));
+        if (!stay.isEmpty()) told << (stay.size() == 1 ? tr("One stays: %1").arg(stay.first()) : tr("%1 stay: %2").arg(stay.size()).arg(stay.first()));
+        if (told.isEmpty() && alone) told << tr("There is no other window");
+        if (!told.isEmpty()) say(told.join(". "));
+    });
 }
 
 static int g_word = -1;

@@ -166,10 +166,12 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
             out["result"] = QJsonObject{{"ok", true}};
         } else error = "not a cookie of mine";
     }
-    else if (const QString what = in.value("method").toString(); what == "agents" || what == "visit") { // between axeTerms
+    else if (const QString what = in.value("method").toString(); what == "agents" || what == "visit" || what == "hand_over") { // between axeTerms
+        const QJsonObject p = in.value("params").toObject();
         if (Pty::processName(pid_t(Platform::peer(*s))) != Pty::processName(getpid())) error = "only another axeTerm may ask that";
         else if (what == "agents") out["result"] = QJsonObject{{"process", qint64(getpid())}, {"agents", QJsonArray::fromVariantList(ownAgents())}};
-        else { reveal(in.value("params").toObject().value("pane").toString()); out["result"] = QJsonObject{{"ok", true}}; }
+        else if (what == "hand_over") out["result"] = QJsonObject{{"session", handOver(s, p.value("config").toString(), &error)}};
+        else { reveal(p.value("pane").toString()); out["result"] = QJsonObject{{"ok", true}}; }
     }
     else if (in.value("method").toString() == "subscribe") {
         if (trust != Full) error = "not allowed: set \"api = true\" in the configuration to let scripts do this";
@@ -307,14 +309,14 @@ QVariantMap Api::nextAgent() const
     return {};
 }
 
-void Api::ask(const std::function<void()> &then)
+void Api::askAll(const QString &method, const QJsonObject &params, int patience, const std::function<void(const QList<Answer> &)> &then)
 {
-    struct Round { int left = 1; QMap<qint64, QVariantList> got; };
+    struct Round { int left = 1; QSet<qint64> asked{getpid()}; QList<Answer> got; };
     const auto round = std::make_shared<Round>();
-    const auto one = [this, round, then] {
+    const auto one = [round, then] {
         if (--round->left) return;
-        if (round->got != m_others) { m_others = round->got; emit agentsChanged(); }
-        if (then) then();
+        then(round->got);
+        for (const Answer &a : std::as_const(round->got)) if (a.socket) a.socket->disconnectFromServer();
     };
     const QFileInfo main(App::socketName());
     for (const QString &name : main.dir().entryList({main.fileName() + '*'}, QDir::System | QDir::Files)) {
@@ -322,24 +324,49 @@ void Api::ask(const std::function<void()> &then)
         if (path == App::ownSocket()) continue;
         ++round->left;
         auto *s = new QLocalSocket(this);
-        const auto done = [s, one] { if (s->property("done").toBool()) return; s->setProperty("done", true); s->deleteLater(); one(); };
-        connect(s, &QLocalSocket::connected, s, [s] { s->write(line({{"id", 1}, {"method", "agents"}})); });
-        connect(s, &QLocalSocket::readyRead, s, [s, path, round, done] {
-            if (!s->canReadLine()) return;
-            const QJsonObject r = QJsonDocument::fromJson(s->readLine()).object().value("result").toObject();
-            const qint64 process = qint64(r.value("process").toDouble()); // one may have several addresses, also we
-            if (process > 0 && process != getpid() && !round->got.contains(process)) {
-                QVariantList l;
-                for (const QJsonValue &v : r.value("agents").toArray()) { QVariantMap a = v.toObject().toVariantMap(); a["address"] = path; a["focused"] = false; l << a; }
-                round->got[process] = l;
-            }
-            done();
+        connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
+        const auto done = [s, one](bool answered) {
+            if (s->property("done").toBool()) return;
+            s->setProperty("done", true);
+            if (!answered) s->deleteLater();
+            one();
+        };
+        connect(s, &QLocalSocket::connected, s, [s, round, done, method, params] {
+            const qint64 process = Platform::peer(*s);
+            if (process > 0 && round->asked.contains(process)) { done(false); return; }
+            round->asked << process;
+            s->setProperty("process", process);
+            s->write(line({{"id", 1}, {"method", method}, {"params", params}}));
         });
-        connect(s, &QLocalSocket::errorOccurred, s, done);
-        QTimer::singleShot(300, s, done); // one that hangs holds up nobody
+        connect(s, &QLocalSocket::readyRead, s, [s, path, round, done] {
+            if (s->property("done").toBool() || !s->canReadLine()) return;
+            const QJsonObject r = QJsonDocument::fromJson(s->readLine()).object();
+            round->got << Answer{s->property("process").toLongLong(), path, r.value("result").toObject(), r.value("error").toString(), s};
+            done(true);
+        });
+        connect(s, &QLocalSocket::errorOccurred, s, [done] { done(false); });
+        QTimer::singleShot(patience, s, [s, path, round, done] {
+            if (s->property("done").toBool()) return;
+            if (s->property("process").isValid()) round->got << Answer{s->property("process").toLongLong(), path, {}, "no answer", nullptr};
+            done(false);
+        });
         s->connectToServer(path);
     }
     one();
+}
+
+void Api::ask(const std::function<void()> &then)
+{
+    askAll("agents", {}, 300, [this, then](const QList<Answer> &all) {
+        QMap<qint64, QVariantList> got;
+        for (const Answer &o : all) {
+            QVariantList l;
+            for (const QJsonValue &v : o.result.value("agents").toArray()) { QVariantMap a = v.toObject().toVariantMap(); a["address"] = o.address; a["focused"] = false; l << a; }
+            if (!l.isEmpty()) got[o.process] = l;
+        }
+        if (got != m_others) { m_others = got; emit agentsChanged(); }
+        if (then) then();
+    });
 }
 
 void Api::forgetOthers() { if (!m_others.isEmpty()) { m_others.clear(); emit agentsChanged(); } }
