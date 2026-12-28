@@ -1412,6 +1412,20 @@ for line in sys.stdin:
         act("read");
         look("reader", {}, 40);
         key(Qt::Key_Escape);
+        // The same with something in them
+        print("\x1b]0;a long title that says what is going on in this tab\x07\x1b]7501;state=blocked:app=deploy:title=Upload the build to the server:message=May I delete the old release first, all four hundred files of it?\x07");
+        act("new_tab");
+        print("\x1b]7501;state=working:app=claude:title=Fix the crash:progress=40\x07");
+        act("agents");
+        QTRY_COMPARE(js("agentList.list.length").toInt(), 2);
+        look("agentList", " with two");
+        key(Qt::Key_Escape);
+        act("tab_overview");
+        look("overview", " with two", 40);
+        key(Qt::Key_Escape);
+        look("strip", {}, 40);
+        moveMouse({20, 60});
+        look("strip", " open", 250);
         QVERIFY2(bad.isEmpty(), qPrintable("\n  " + bad.join("\n  ")));
     }
     void replayShowsAllOfTheScreen()
