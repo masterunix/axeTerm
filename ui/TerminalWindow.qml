@@ -118,6 +118,7 @@ Window {
     function shared(a, b) { const l = chain(a).filter(g => inside(b, g)); return l.length ? l[l.length - 1] : "" }
     function outer(g) { const l = chain(g); return l.length > 1 ? l[0] : "" }
     function labelOf(g) { const o = outer(g); return o ? g.slice(o.length + 1) : g }
+    function inBar() { const l = []; for (let i = 0; i < tabs.count; ++i) l.push(tabs.get(i).page); return l } // without the hidden ones
     function shutBy(g) { return chain(g).find(x => folded.includes(x)) || "" }
     function groups() { const l = []; for (let i = 0; i < tabs.count; ++i) for (const g of chain(tabs.get(i).page.group)) if (!l.includes(g)) l.push(g); return l }
     // Tabs of a group stay together.
@@ -129,9 +130,9 @@ Window {
         let last = -1, near = -1
         for (let k = 0; k < tabs.count; ++k) if (k !== i) {
             if (groupAt(k) === name) last = k
-            if (inside(groupAt(k), outer(name))) near = k
+            if (inside(groupAt(k), outer(name) || name)) near = k
         }
-        if (last < 0) last = near // the first of its kind in there
+        if (last < 0) last = near // the first of its kind in there, or around those there are
         if (name && last >= 0) moveTab(i, i < last ? last : last + 1)
         else stepOut(p)
         ++groupStamp
@@ -149,7 +150,8 @@ Window {
     }
     function renameGroup(from, to) {
         const shut = folded.includes(from)
-        for (const p of allPages().filter(q => q.group === from)) setGroup(indexOf(p), to)
+        for (const p of inBar().filter(q => q.group === from)) setGroup(indexOf(p), to)
+        for (const p of buried) if (p.group === from) p.group = to
         folded = folded.filter(g => g !== from)
         if (shut && !inside(page.group, to) && !folded.includes(to)) folded = folded.concat([to])
     }
@@ -609,7 +611,7 @@ Window {
         const p = tabs.get(to).page, both = shared(groupAt(to - 1), groupAt(to + 1))
         if (both && !inside(p.group, both)) p.group = both
         else for (const g of chain(p.group).reverse())
-            if (!inside(groupAt(to - 1), g) && !inside(groupAt(to + 1), g) && allPages().some(q => q !== p && inside(q.group, g))) p.group = outer(g)
+            if (!inside(groupAt(to - 1), g) && !inside(groupAt(to + 1), g) && inBar().some(q => q !== p && inside(q.group, g))) p.group = outer(g)
         showFront()
         ++groupStamp
     }
@@ -727,7 +729,7 @@ Window {
             selectTab(tabs.count - 1)
             break
         case "next_group": {
-            const l = groups().filter(g => allPages().some(p => p.group === g))
+            const l = groups().filter(g => inBar().some(p => p.group === g))
             if (!l.length) { toast.show("There are no groups"); break }
             const g = l[(l.indexOf(page.group) + 1) % l.length]
             for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.group === g) { selectTab(i); break }

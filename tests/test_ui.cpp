@@ -2134,6 +2134,34 @@ for line in sys.stdin:
         QCOMPARE(heads(), 2);
         QCOMPARE(js("groups().length").toInt(), 2);
     }
+    void groupsStayWhole()
+    {
+        for (int i = 0; i < 7; ++i) act("new_tab");
+        // Whatever is done, each group is in one piece, pinned tabs come first and in no group, and the tab in front is seen.
+        const int steps = qEnvironmentVariableIntValue("STEPS") ? qEnvironmentVariableIntValue("STEPS") : 400;
+        const QString wrong = js(QString(R"((() => {
+            let seed = %1
+            const pick = n => { seed = (seed * 1103515245 + 12345) %% 2147483648; return Math.floor(seed / 65536) %% n }
+            const names = ["a", "b", "a/x", "a/y", "b/x", "c", ""], done = []
+            for (let step = 0; step < %2; ++step) {
+                const n = tabs.count, i = pick(n), name = names[pick(names.length)]
+                const what = [["moveTab", () => moveTab(i, pick(n))], ["moveTab", () => moveTab(i, pick(n))], ["setGroup " + name, () => setGroup(i, name)], ["setGroup " + name, () => setGroup(i, name)],
+                    ["ungroup", () => perform("ungroup_tab")], ["nest", () => perform("nest_group:" + ["a", "b", "c"][pick(3)])], ["unnest", () => perform("unnest_group")],
+                    ["fold", () => { const g = groups(); if (g.length) perform("fold_group:" + g[pick(g.length)]) }], ["select", () => selectTab(i)], ["pin", () => setPinned(i, !tabs.get(i).page.pinned)],
+                    ["bury", () => { if (n > 3) { selectTab(i); perform("bury_tab") } }], ["unbury", () => { if (buried.length) unbury(buried[0]) }]][pick(12)]
+                const before = inBar().map(p => (p.pinned ? "*" : "") + p.group).join(" ") + " at " + current
+                what[1]()
+                done.push(what[0] + " " + i)
+                const l = inBar(), now = l.map(p => (p.pinned ? "*" : "") + p.group).join(" ") + " at " + current
+                const say = why => why + " at step " + step + ": " + before + " -> " + what[0] + " " + i + " -> " + now + " folded " + folded.join()
+                for (const g of groups()) if (l.filter((p, k) => inside(p.group, g) && (!k || !inside(l[k - 1].group, g))).length !== 1) return say(g + " in pieces")
+                if (l.some((p, k) => p.pinned && (p.group || k && !l[k - 1].pinned))) return say("pins")
+                if (shutBy(page.group)) return say("front hidden")
+                if (l.some((p, k) => p.visible !== (k === current))) return say("wrong one shown")
+            }
+            return "" })())").arg(qMax(1, qEnvironmentVariableIntValue("SEED"))).arg(steps).replace("%%", "%")).toString();
+        QCOMPARE(wrong, QString());
+    }
     void movingIntoAFoldedGroup()
     {
         for (int i = 0; i < 2; ++i) act("new_tab");
@@ -2210,6 +2238,16 @@ for line in sys.stdin:
         act("goto_tab:4");
         act("unnest_group");
         QCOMPARE(order(), QString("t1:work t0:work t5:work t3:work/db t2:api t4:home"));
+        // A hidden one goes along
+        put("t3", "api"); put("t3", "api");
+        act("goto_tab:5");
+        act("bury_tab");
+        act(QString("goto_tab:%1").arg(js("outline().tabs.findIndex(t => t.group === 'api')").toInt() + 1));
+        act("nest_group:work");
+        QCOMPARE(js("page.group").toString(), QString("work/api"));
+        QCOMPARE(js("buried[0].group").toString(), QString("work/api"));
+        js("unbury(buried[0])");
+        QCOMPARE(js("page.group").toString(), QString("work/api"));
         // A new tab belongs to what is on both sides of it
         set("tab-new-position", "current");
         act("goto_tab:3");
