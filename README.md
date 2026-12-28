@@ -51,7 +51,9 @@ scripts/update-app.sh     # builds, tests and installs axeTerm for your user
 ```
 
 On Linux this installs to `~/.local`, on macOS to `~/Applications`. With Homebrew, `brew install cmake zig qtbase qtdeclarative
-qtshadertools qtwebengine` brings all of it, web pages in panes included.
+qtshadertools qtwebengine` brings all of it, web pages in panes included. If you have a certificate from Apple,
+`AXETERM_SIGN="Developer ID Application" scripts/update-app.sh` signs the app with it, and macOS remembers what you allowed axeTerm to do
+when you update.
 
 ## First steps
 

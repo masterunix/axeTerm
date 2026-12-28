@@ -8,13 +8,26 @@ cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release >/dev/null
 # Without a number make starts every compiler at once, and the computer has no room left for anything else.
 nice cmake --build "$build" --parallel "$(getconf _NPROCESSORS_ONLN)"
 ctest --test-dir "$build" --output-on-failure --parallel 6
+stage=$(mktemp -d "$build/stage.XXXXXX") # on the disk: /tmp may be small
+trap 'rm -rf "$stage"' EXIT
 if [ "$(uname)" = Darwin ]; then
-    cmake --install "$build" --prefix "$HOME/Applications"
+    cmake --install "$build" --prefix "$stage" >/dev/null
+    # Without a signature on all of it macOS forgets what the app was allowed to do. "-" is one without a name. With that of a certificate, as in
+    # AXETERM_SIGN="Developer ID Application", it remembers after an update as well.
+    for part in Contents/MacOS/axectl Contents/MacOS/axeterm-mcp .; do
+        codesign --force --sign "${AXETERM_SIGN:--}" "$stage/axeterm.app/$part" || {
+            echo "Not installed: could not sign it as ${AXETERM_SIGN:--}. Over ssh the keys are out of reach, a terminal on the Mac itself can use them." >&2
+            exit 1
+        }
+    done
+    codesign --verify --strict "$stage/axeterm.app"
+    mkdir -p "$HOME/Applications"
+    # The one that runs keeps its files, wherever they are moved to.
+    if [ -e "$HOME/Applications/axeterm.app" ]; then mv "$HOME/Applications/axeterm.app" "$stage/before.app"; fi
+    mv "$stage/axeterm.app" "$HOME/Applications/axeterm.app"
     echo "Installed ~/Applications/axeterm.app"
     exit
 fi
-stage=$(mktemp -d "$build/stage.XXXXXX") # on the disk: /tmp may be small
-trap 'rm -rf "$stage"' EXIT
 DESTDIR=$stage cmake --install "$build" --prefix "$HOME/.local" >/dev/null
 apps=$HOME/.local/share/applications
 # Launchers do not always have ~/.local/bin on their PATH.
