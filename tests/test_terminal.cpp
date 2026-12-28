@@ -20,8 +20,12 @@
 #include <QSqlQuery>
 #include <QStyleHints>
 #include <QTemporaryDir>
+#include <atomic>
 #include <csignal>
+#include <thread>
+#include <sys/resource.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <QtTest>
 
 // Qt swaps the two on a Mac: there its Control is the command key.
@@ -548,7 +552,7 @@ private slots:
         t->sendBytes("\x03");
         QTRY_COMPARE(t->busyProcess(), QString());
         t->sendBytes("true | cat | (sleep 60; true)\r"); // and a group in which none has the name of the group
-        QTRY_VERIFY(!t->busyProcess().isEmpty());
+        QTRY_COMPARE(t->busyProcess(), QString("sleep")); // before that, parts of it could begin after Ctrl+C and go on
         t->sendBytes("\x03");
         QTRY_COMPARE(t->busyProcess(), QString());
     }
@@ -607,7 +611,13 @@ private slots:
         ring.sa_flags = SA_RESTART;
         sigaction(SIGALRM, &ring, &before);
         const auto quiet = qScopeGuard([&] { const itimerval off{}; setitimer(ITIMER_REAL, &off, nullptr); sigaction(SIGALRM, &before, nullptr); });
-        for (int i = 0; i < 50; ++i) {
+#ifdef Q_OS_MACOS
+        const int rounds = 1000; // on 28 December 2026 one of them failed there, once in some twenty runs
+#else
+        const int rounds = 50;
+#endif
+        QStringList failed;
+        for (int i = 0; i < rounds; ++i) {
             const itimerval often{{0, i < 25 ? 0 : 300}, {0, i < 25 ? 0 : 300}};
             setitimer(ITIMER_REAL, &often, nullptr);
             PtyOptions o;
@@ -616,10 +626,75 @@ private slots:
             o.cwd = "/usr";
             std::string error;
             auto p = Pty::spawn(o, [](int) {}, error);
-            QVERIFY(p);
+            if (!p) { failed << QString("%1: %2").arg(i).arg(QString::fromStdString(error)); continue; }
             QCOMPARE(QString::fromStdString(Pty::processCwd(p->pid())), QString("/usr"));
             QCOMPARE(QString::fromStdString(Pty::processName(p->pid())), QString("sleep"));
         }
+        QVERIFY2(failed.isEmpty(), qPrintable(failed.join(", ")));
+    }
+    void endsWhileSomebodyLooks()
+    {
+        // Programs end at any moment, also between two steps of looking at them. That ended all of axeTerm (28 December 2026).
+        QVector<pid_t> all;
+        for (int i = 0; i < 100; ++i) {
+            PtyOptions o;
+            o.program = QFile::exists("/bin/true") ? "/bin/true" : "/usr/bin/true";
+            o.argv = {"true"};
+            std::string error;
+            auto p = Pty::spawn(o, [](int) {}, error);
+            QVERIFY2(p, error.c_str());
+            const pid_t pid = p->pid();
+            while (kill(pid, 0) == 0) { // until it has gone for good
+                Pty::foregroundOf(pid);
+                Pty::processName(pid);
+                Pty::processCwd(pid);
+                Pty::commandLine(pid);
+            }
+            all << pid;
+        }
+        // And all at once, as when something is closed while a build runs
+        std::atomic<bool> enough = false;
+        std::thread busy([&] {
+            while (!enough) if (const pid_t c = fork(); c == 0) _exit(0); else if (c > 0) waitpid(c, nullptr, 0);
+        });
+        for (int i = 0; i < 25; ++i) { Pty::jobsOf(getpid()); Pty::jobName(all[i]); }
+        enough = true;
+        busy.join();
+    }
+    void noRoomForOneMore()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("counts threads as Linux does");
+#endif
+        if (geteuid() == 0) QSKIP("there is no limit for root");
+        // The system may have room for a new program, but not for the thread that waits for its end. A pane that does not open is enough then.
+        const auto count = [] {
+            int n = 0;
+            for (const QString &p : QDir("/proc").entryList(QDir::Dirs))
+                if (const QFileInfo i("/proc/" + p); p[0].isDigit() && i.ownerId() == geteuid()) n += int(QDir("/proc/" + p + "/task").entryList(QDir::Dirs | QDir::NoDotAndDotDot).size());
+            return n;
+        };
+        rlimit was{};
+        QCOMPARE(getrlimit(RLIMIT_NPROC, &was), 0);
+        const auto back = qScopeGuard([&] { setrlimit(RLIMIT_NPROC, &was); });
+        int opened = 0, refused = 0;
+        for (int round = 0; round < 3; ++round) {
+            const int now = count();
+            for (int more = -3; more < 12; ++more) {
+                rlimit tight = was;
+                tight.rlim_cur = rlim_t(qMax(1, now + more));
+                QCOMPARE(setrlimit(RLIMIT_NPROC, &tight), 0);
+                PtyOptions o;
+                o.program = "/bin/sleep";
+                o.argv = {"sleep", "5"};
+                std::string error;
+                if (Pty::spawn(o, [](int) {}, error)) ++opened;
+                else { ++refused; QVERIFY(!error.empty()); }
+                setrlimit(RLIMIT_NPROC, &was);
+            }
+        }
+        qInfo("%d opened, %d refused", opened, refused);
+        QVERIFY(refused > 0);
     }
     void joinedCharactersTakeOnePlace()
     {

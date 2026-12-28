@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <mutex>
 #include <poll.h>
+#include <system_error>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -23,9 +24,8 @@
 #else
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
+#include <dirent.h>
 #include <fstream>
-#include <iterator>
 #include <pty.h>
 #include <sys/syscall.h>
 #endif
@@ -117,18 +117,26 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
     p->m_pid = pid;
     p->m_shared = std::make_shared<Shared>();
     p->m_shared->onExit = std::move(onExit);
-    std::thread([shared = p->m_shared, pid] {
-        int status = 0;
-        // Wait without reaping first, so the pid cannot be recycled while the
-        // destructor is deciding whether to signal it.
-        siginfo_t info{};
-        while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
-        std::lock_guard<std::mutex> g(shared->lock);
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-        shared->reaped = true;
-        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-        if (shared->onExit) shared->onExit(code);
-    }).detach();
+    try {
+        std::thread([shared = p->m_shared, pid] {
+            int status = 0;
+            // Wait without reaping first, so the pid cannot be recycled while the
+            // destructor is deciding whether to signal it.
+            siginfo_t info{};
+            while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+            std::lock_guard<std::mutex> g(shared->lock);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            shared->reaped = true;
+            const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            if (shared->onExit) shared->onExit(code);
+        }).detach();
+    } catch (const std::system_error &e) { // this program was the last that there was room for
+        kill(pid, SIGKILL);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        p->m_shared->reaped = true;
+        error = "axeTerm: could not start " + o.program + ": " + e.code().message();
+        return nullptr;
+    }
     return p;
 }
 
@@ -163,12 +171,14 @@ std::unique_ptr<Pty> Pty::adopt(int fd, pid_t pid, std::function<void(int)> onEx
     p->m_pid = pid;
     p->m_shared = std::make_shared<Shared>();
     p->m_shared->onExit = std::move(onExit);
-    std::thread([shared = p->m_shared, pid] {
-        waitForStranger(pid);
-        std::lock_guard<std::mutex> g(shared->lock);
-        shared->reaped = true;
-        if (shared->onExit) shared->onExit(-1);
-    }).detach();
+    try {
+        std::thread([shared = p->m_shared, pid] {
+            waitForStranger(pid);
+            std::lock_guard<std::mutex> g(shared->lock);
+            shared->reaped = true;
+            if (shared->onExit) shared->onExit(-1);
+        }).detach();
+    } catch (const std::system_error &) {} // no room for it: then only its end goes unnoticed
     return p;
 }
 
@@ -235,11 +245,22 @@ struct Seen { char state = 0; int parent = -1, group = -1, front = -1; };
 static Seen look(pid_t pid)
 {
     std::ifstream f("/proc/" + std::to_string(pid) + "/stat");
-    const std::string s{std::istreambuf_iterator<char>(f), {}};
+    std::string s; // with getline: an iterator over the file throws when the process ends before it is read
+    std::getline(f, s, '\0');
     const size_t at = s.rfind(')'); // the name before it may hold anything
     Seen r;
     if (at == std::string::npos || sscanf(s.c_str() + at + 1, " %c %d %d %*d %*d %d", &r.state, &r.parent, &r.group, &r.front) != 4) return {};
     return r;
+}
+
+static std::vector<pid_t> everybody()
+{
+    std::vector<pid_t> l;
+    DIR *d = opendir("/proc");
+    if (!d) return l;
+    while (const dirent *e = readdir(d)) if (const pid_t pid = atoi(e->d_name); pid > 0) l.push_back(pid);
+    closedir(d);
+    return l;
 }
 #endif
 
@@ -251,11 +272,7 @@ static std::vector<pid_t> childrenOf(pid_t pid)
     const int n = proc_listpids(PROC_PPID_ONLY, uint32_t(pid), all, sizeof all) / int(sizeof(pid_t));
     for (int i = 0; i < n; ++i) if (all[i] > 0) l.push_back(all[i]);
 #else
-    std::error_code failed;
-    for (const auto &e : std::filesystem::directory_iterator("/proc", failed)) {
-        const pid_t one = atoi(e.path().filename().c_str());
-        if (one > 0) if (const Seen s = look(one); s.parent == pid && s.state != 'Z') l.push_back(one);
-    }
+    for (const pid_t one : everybody()) if (const Seen s = look(one); s.parent == pid && s.state != 'Z') l.push_back(one);
 #endif
     return l;
 }
@@ -346,11 +363,7 @@ std::string Pty::jobName(pid_t group)
         found.erase(it);
     }
     pid_t last = 0; // the end of the pipe is what one sees
-    std::error_code failed;
-    for (const auto &e : std::filesystem::directory_iterator("/proc", failed)) {
-        const pid_t pid = atoi(e.path().filename().c_str());
-        if (pid > last) if (const Seen s = look(pid); s.group == group && s.state != 'Z') last = pid;
-    }
+    for (const pid_t pid : everybody()) if (pid > last) if (const Seen s = look(pid); s.group == group && s.state != 'Z') last = pid;
     if (!last) return {};
     if (found.size() > 50) found.clear();
     found[group] = last;
