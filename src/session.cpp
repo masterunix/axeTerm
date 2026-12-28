@@ -979,6 +979,21 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
             fill(address, full, "set");
             if (i == guarded.size() - 1 && !exactly) send("focuswindow address:" + address, QString("hl.dsp.focus({ %1 })").arg(window(address)));
         }
+        // It rounds, and may be a pixel off, which would add up
+        const QJsonArray again = clients();
+        for (qsizetype i = 0; lua && i < guarded.size(); ++i) {
+            const QVariantMap place = states[i].toMap()["place"].toMap();
+            const QJsonArray at = QJsonArray::fromVariantList(place["at"].toList()), size = QJsonArray::fromVariantList(place["size"].toList());
+            if (!place["floating"].toBool() || at.size() != 2 || size.size() != 2) continue;
+            for (const QJsonValue &v : again) {
+                if (v["address"] != l[i].value("address")) continue;
+                const auto off = [&](const char *key, const QJsonArray &want, int k) { return want[k].toInt() - v[key][k].toInt(); };
+                const auto near = [&](const char *key, const QJsonArray &want) { return (off(key, want, 0) || off(key, want, 1)) && std::abs(off(key, want, 0)) < 3 && std::abs(off(key, want, 1)) < 3; };
+                const bool resized = near("size", size);
+                if (resized) send({}, QString("hl.dsp.window.resize({ x = %1, y = %2, relative = true, %3 })").arg(off("size", size, 0)).arg(off("size", size, 1)).arg(window(v["address"].toString())));
+                if (resized || near("at", at)) send({}, QString("hl.dsp.window.move({ x = %1, y = %2, %3 })").arg(at[0].toInt()).arg(at[1].toInt()).arg(window(v["address"].toString())));
+            }
+        }
         if (const QString front = exactly && !states.isEmpty() ? states.last().toMap()["place"].toMap()["front"].toString() : QString(); hex.match(front).hasMatch())
             if (const QString now = instead.value(front, front); !known(now).isEmpty()) send("focuswindow address:" + now, QString("hl.dsp.focus({ %1 })").arg(window(now)));
         if (done) done();

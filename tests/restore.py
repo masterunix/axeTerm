@@ -646,7 +646,10 @@ class Hyprland:
             if x["floating"] and x["workspace"]["name"] != "1": x["at"], x["size"] = [140, 0], [200, 200]  # one that is out of view loses these
         elif x and "window.fullscreen" in asked: x["fullscreen"] = 0 if value("action") == "unset" else {"maximized": 1, "fullscreen": 2}[value("mode")]
         elif x and "window.float" in asked: x["floating"] = value("action") == "enable"
-        elif x and "window.resize" in asked: x["size"] = [int(value("x")), int(value("y"))]
+        elif x and "window.resize" in asked and "relative = true" in asked:  # it does so around the middle
+            x["size"] = [x["size"][0] + int(value("x")), x["size"][1] + int(value("y"))]
+            x["at"] = [x["at"][0] + 1, x["at"][1]]
+        elif x and "window.resize" in asked: x["size"] = [int(value("x")) + 1, int(value("y"))]  # and rounds
         elif x and "window.pin" in asked: x["pinned"] = not x["pinned"]
         elif x and "window.move" in asked and value("workspace"): x["workspace"] = {"name": value("workspace")}
         elif x and "window.move" in asked: x["at"] = [int(value("x")), int(value("y"))]
