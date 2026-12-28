@@ -1547,6 +1547,59 @@ for line in sys.stdin:
         look("strip", " open, at the first tab", 100);
         QVERIFY2(bad.isEmpty(), qPrintable("\n  " + bad.join("\n  ")));
     }
+    void tabBarsAreTidy_data()
+    {
+        QTest::addColumn<QString>("edge");
+        QTest::addColumn<QSize>("size");
+        for (const char *e : {"left", "right", "top", "bottom"}) for (const QSize &s : {QSize(1100, 640), QSize(420, 520)}) QTest::addRow("%s %d", e, s.width()) << QString(e) << s;
+    }
+    void tabBarsAreTidy()
+    {
+        // Tabs in every state, and the mouse on each of them: nothing in the bar lies over something else.
+        QFETCH(QString, edge);
+        QFETCH(QSize, size);
+        set("tab-position", edge.toLatin1().constData());
+        moveMouse(QPoint(size.width() / 2, size.height() / 2));
+        m_win->resize(size);
+        const auto say = [&](const QByteArray &state) { print("\x1b]7501;" + state + "\x07"); };
+        act("rename_tab"); type("pinned"); key(Qt::Key_Return); act("pin_tab"); // 1
+        act("new_tab"); js("page.customTitle = 'a very long name for a tab that has to be cut somewhere in the middle'"); act("split_right"); // 2, two panes
+        act("toggle_broadcast");
+        act("new_tab"); act("group_tab:work"); // 3
+        say("state=blocked:app=deploy:title=Upload the build to the server:message=May I delete the old release first, all four hundred files of it?");
+        act("new_tab"); act("group_tab:work"); say("state=working:app=claude:title=Fix the crash that happens when a window closes:progress=40"); // 4
+        act("new_tab"); act("group_tab:work/inner"); say("state=done:app=codex:title=Tests"); // 5
+        act("new_tab"); act("group_tab:shut"); act("new_tab"); act("group_tab:shut"); // 6, 7
+        act("new_tab"); js("page.customTitle = 'x'"); js("page.failed = page.finished = true"); // 8
+        act("new_tab"); js("page.ownTint = '#ff5533'"); // 9
+        act("fold_group:shut");
+        QTest::qWait(300);
+        QStringList bad;
+        const auto look = [&](const QString &what) {
+            QTest::qWait(30);
+            QStringList now;
+            for (QDeadlineTimer end(2000); !(now = clashes("strip")).isEmpty() && !end.hasExpired();) QTest::qWait(50);
+            for (const QString &s : std::as_const(now)) bad << what + ": " + s;
+        };
+        look("no mouse");
+        for (int i = 0; i < tabs(); ++i) {
+            const QString row = QString("strip.rowAt(%1)").arg(i);
+            if (!js(row + " !== null && " + row + " !== undefined").toBool()) continue;
+            const QPoint p = js(QString("(() => { const t = strip.rowAt(%1), b = t.body || t; const p = b.mapToItem(null, 24, b.height / 2); return Qt.point(p.x, p.y) })()").arg(i)).toPoint();
+            if (!QRect(QPoint(), m_win->size()).contains(p)) continue;
+            moveMouse(p);
+            QTest::qWait(i ? 0 : 300); // a rail opens
+            look("on tab " + QString::number(i + 1));
+        }
+        for (int i : {1, 3, 8}) {
+            act(("goto_tab:" + QString::number(i)).toLatin1().constData());
+            look("tab " + QString::number(i) + " in front");
+        }
+        act("rename_tab");
+        look("renaming");
+        key(Qt::Key_Escape);
+        QVERIFY2(bad.isEmpty(), qPrintable("\n  " + bad.join("\n  ")));
+    }
     void replayShowsAllOfTheScreen()
     {
         // The corner behind the last cell, as it is seen, against what is left above the bar
