@@ -447,7 +447,7 @@ private:
     QTimer m_asking;
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
     QString m_startDir, m_command, m_title, m_cwd, m_process;
@@ -510,6 +510,7 @@ private:
     QList<QByteArray> m_unknown;
     int m_lastExit = -1;
     QString m_id, m_givenTitle, m_givenBadge, m_givenColor;
+    QString m_address; // where the program in here expects axeTerm
     Agent m_agent;
     QList<std::pair<QString, Report>> m_reports; // by id, the latest last
     quint64 m_stamp = 1;

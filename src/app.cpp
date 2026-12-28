@@ -32,6 +32,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <cstdlib>
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef AXETERM_LAYER_SHELL
 #include <LayerShellQt/Window>
@@ -101,7 +102,9 @@ void App::serve(QLocalServer *server)
 void App::alsoListen(const QStringList &sockets)
 {
     for (const QString &name : sockets) {
-        if (name == ownSocket()) continue;
+        if (!name.startsWith('/') || name == ownSocket()) continue;
+        struct stat st{};
+        if (lstat(QFile::encodeName(name).constData(), &st) == 0 && !S_ISSOCK(st.st_mode)) continue; // "env = AXETERM_SOCKET=..." may say anything
         QLocalSocket probe;
         probe.connectToServer(name);
         if (probe.waitForConnected(100)) continue; // somebody else is there
@@ -367,8 +370,10 @@ void App::touch() { m_session->touch(); }
 
 bool App::reopenWindow()
 {
-    const QVariant state = m_session->reopen();
+    QStringList sockets;
+    const QVariant state = m_session->reopen(&sockets);
     if (!state.isValid()) return false;
+    alsoListen(sockets);
     newWindow({}, {}, state);
     return true;
 }

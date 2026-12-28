@@ -38,6 +38,14 @@ static const char *const kinds[] = {"plain", "own", "drop"};
 
 static qint64 now() { return QDateTime::currentMSecsSinceEpoch(); }
 
+static QHash<QString, QString> environment(pid_t pid)
+{
+    QHash<QString, QString> e;
+    if (QFile f(QString("/proc/%1/environ").arg(pid)); f.open(QIODevice::ReadOnly))
+        for (const QByteArray &v : f.readAll().split('\0')) if (const auto i = v.indexOf('='); i > 0) e.insert(QString::fromLocal8Bit(v.left(i)), QString::fromLocal8Bit(v.mid(i + 1)));
+    return e;
+}
+
 static int lockFile(const QString &path, bool wait)
 {
     const int fd = open(QFile::encodeName(path).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
@@ -381,7 +389,7 @@ static QVariantMap saneNode(const QVariant &v, QSet<QString> &seen, int depth = 
         return {{"across", n["across"].typeId() != QMetaType::Bool || n["across"].toBool()}, {"ratio", numberIn(n["ratio"], 0.01, 0.99, 0.5)}, {"a", a}, {"b", b}};
     }
     QVariantMap out;
-    for (const char *k : {"cwd", "profile", "ssh", "command", "type", "started", "shown", "log", "jobs", "url", "givenTitle", "givenBadge", "givenColor"})
+    for (const char *k : {"cwd", "profile", "ssh", "command", "type", "started", "shown", "log", "jobs", "url", "givenTitle", "givenBadge", "givenColor", "address"})
         if (n.contains(k)) out[k] = textIn(n[k]);
     for (const char *k : {"direct", "hold", "readOnly", "gate", "alert", "noMouse"}) if (n[k].typeId() == QMetaType::Bool) out[k] = n[k];
     if (const double f = numberIn(n["font"], 4, 200, 0); f > 0) out["font"] = f;
@@ -444,6 +452,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
     const int all = lockFile(root() + "/lock", true); // two may start at once
     struct Record { QString id, dir; int lock; QJsonObject state; };
     QList<Record> records;
+    QJsonArray sockets;
     bool others = false; // windows of the user's in another axeTerm
     for (const QFileInfo &i : QDir(root()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         if (i.fileName() == m_id || (!only.isEmpty() && i.fileName() != only)) continue;
@@ -509,11 +518,12 @@ Session::Found Session::claim(Kind kind, const QString &only)
         }
         for (const QJsonValue &w : std::as_const(rest)) m_gone << w.toObject();
         fetch(r.state.value("keep").toString());
-        for (const QJsonValue &s : r.state.value("sockets").toArray()) if (!found.sockets.contains(s.toString())) found.sockets << s.toString();
-        if (const QString s = r.state.value("socket").toString(); !s.isEmpty()) found.sockets << s; // written before 2026-12-24
+        for (const QJsonValue &s : r.state.value("sockets").toArray()) sockets << s;
+        if (r.state.contains("socket")) sockets << r.state.value("socket"); // written before 2026-12-24
     }
     std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
     trimGone();
+    found.sockets = addresses(sockets);
     // Programs in panes that were too new to be written down get a tab each.
     QSet<QString> known;
     for (const QJsonObject &w : std::as_const(m_open)) eachPane(w, [&](const QJsonObject &p) { known << p.value("id").toString(); });
@@ -550,7 +560,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
     return found;
 }
 
-QVariant Session::reopen()
+QVariant Session::reopen(QStringList *sockets)
 {
     if (!on()) return {};
     // Windows are often an axeTerm each: look at those that ended, too.
@@ -578,6 +588,7 @@ QVariant Session::reopen()
             }
             std::sort(m_gone.begin(), m_gone.end(), [](const QJsonObject &a, const QJsonObject &b) { return a.value("closed").toDouble() < b.value("closed").toDouble(); });
             fetch(s.value("keep").toString());
+            *sockets = addresses(s.value("sockets").toArray());
             m_heritage << QPair(dir, lock);
             save();
         }
@@ -635,6 +646,26 @@ void Session::fetch(const QString &path)
         } else for (const Alive &l : std::as_const(got)) close(l.fd); // the keeper still has them
     } else if (errno == ECONNREFUSED) QFile::remove(path);
     if (s >= 0) close(s);
+}
+
+// Where the programs that go on expect us: each knows the axeTerm it was started in, which may have been long before the
+// last one. An address that none of them knows is dropped, or there would be one more with every restart.
+QStringList Session::addresses(const QJsonArray &all) const
+{
+    QHash<QString, QString> told;
+    for (const auto *l : {&m_open, &m_gone})
+        for (const QJsonObject &w : *l) eachPane(w, [&](const QJsonObject &p) { told[p.value("id").toString()] = p.value("address").toString(); });
+    QStringList needed;
+    bool sure = true;
+    for (auto it = m_alive.cbegin(); it != m_alive.cend(); ++it) {
+        QString a = told.value(it.key());
+        if (a.isEmpty()) a = environment(it->pid).value("AXETERM_SOCKET"); // too new to be written down, or older than 28 December 2026
+        if (a.isEmpty()) sure = false; // a Mac does not tell
+        else needed << a;
+    }
+    if (!sure) for (const QJsonValue &s : all) needed << s.toString();
+    needed.removeDuplicates();
+    return needed;
 }
 
 Session::Past Session::past(const QString &pane)
@@ -843,14 +874,6 @@ QStringList arguments(pid_t pid)
     QStringList l;
     for (const std::string &a : Pty::commandLine(pid)) l << QString::fromLocal8Bit(a);
     return l;
-}
-
-QHash<QString, QString> environment(pid_t pid)
-{
-    QHash<QString, QString> e;
-    if (QFile f(QString("/proc/%1/environ").arg(pid)); f.open(QIODevice::ReadOnly))
-        for (const QByteArray &v : f.readAll().split('\0')) if (const auto i = v.indexOf('='); i > 0) e.insert(QString::fromLocal8Bit(v.left(i)), QString::fromLocal8Bit(v.mid(i + 1)));
-    return e;
 }
 
 QString shellQuoted(const QString &s)

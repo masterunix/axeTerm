@@ -48,7 +48,7 @@ public:
     bool on() const { return m_lock >= 0; }
     QString id() const { return m_id; }
     Found claim(Kind kind, const QString &only = {});
-    QVariant reopen();                      // the window that was closed last, or nothing
+    QVariant reopen(QStringList *sockets);  // the window that was closed last, or nothing
     void closed(QQuickWindow *w, bool ended, bool killed);
     void touch();                           // tabs, splits or windows changed
     void stir() { if (on() && !m_tick.isActive()) m_tick.start(); } // something was printed
@@ -80,6 +80,7 @@ public:
     static QVariantMap sane(const QVariantMap &window); // a record of a window as it has to be, whatever happened to the file
 private:
     void fetch(const QString &path);
+    QStringList addresses(const QJsonArray &all) const;
     void end(bool forget);
     void dropTexts();
     bool m_begun = false, m_again = false;

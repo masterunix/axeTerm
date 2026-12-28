@@ -50,7 +50,7 @@ bool TerminalView::harmless(const QString &command)
 void TerminalView::setBefore(const QVariantMap &pane)
 {
     m_hold = pane["hold"].toBool();
-    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool()};
+    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool(), pane["address"].toString()};
 }
 
 void TerminalView::typeWhenReady(const QString &text)
@@ -428,6 +428,7 @@ void TerminalView::takeUp(int fd, pid_t pid)
     });
     m_age.start();
     m_direct = m_before.direct;
+    m_address = m_before.address;
     if (m_direct && m_command.isEmpty()) m_command = m_before.command; // to offer it, or to start it again
     m_later.clear();
     listenToPty();
@@ -461,6 +462,7 @@ QVariantMap TerminalView::keepsake() const
     if (m_alertWhenDone) m["alert"] = true;
     if (!m_mouseReporting) m["noMouse"] = true;
     if (m_gate) m["gate"] = true;
+    if (m_pty && !m_exited && !m_address.isEmpty()) m["address"] = m_address;
     if (!m_shellJobs.isEmpty()) { QStringList l; for (int n : m_shellJobs) l << QString::number(n); m["jobs"] = l.join(','); }
     if (m_log.isOpen()) m["log"] = QFileInfo(m_log.fileName()).absolutePath();
     if (!m_title.isEmpty()) m["shown"] = m_title;

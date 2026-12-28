@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """restore.py <build folder> <scenario>: ends a real axeTerm in some way, starts the next one and
 looks at what came back. Everything happens in a folder of its own, without showing a window."""
-import json, os, resource, shutil, signal, socket, subprocess, sys, tempfile, time, zlib
+import json, os, resource, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
 
 BUILD = os.path.abspath(sys.argv[1])
 
@@ -295,6 +295,94 @@ def renewing(w):
     for n, t in back().items():
         t.send("echo kept-$KEPT\r", n)
         t.shows("kept-42", n)
+
+
+def addresses(w):
+    """An axeTerm answers where those before it did, as long as a program knows that address and no longer. However many it has, it is asked to restart once."""
+    def owner(path):
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(path)
+                return struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        except OSError:
+            return 0
+    def where():
+        l = {}
+        for s in w.sockets():
+            if owner(s):
+                l.setdefault(owner(s), set()).add(s)
+        return l
+    def having(pane):
+        return next((t for t in (Term(w, None, s) for s in w.sockets()) if pane in [p["pane"] for p in t.panes()]), None)
+    def renew(*panes):
+        before = set(where())
+        said = subprocess.run([BUILD + "/axeterm", "--restart"], env=w.env, capture_output=True, text=True, timeout=10).stdout
+        assert "Asked 2 axeTerms" in said, said + str(where())
+        w.wait(lambda: len(where()) == 2 and not before & set(where()) and all(map(having, panes)), "the next two", 20)
+        time.sleep(0.3)
+    def known(pane):
+        t = having(pane)
+        t.send("echo at-$AXETERM_SOCKET-\r", pane)
+        t.shows(f"at-{w.run_}", pane)
+        return t.text(pane).split("\nat-")[-1].split("-\n")[0].replace("\n", "")
+    a, b = w.start(), w.start()
+    one, two = a.first(), b.first()
+    old = known(two)
+    assert old == b.path, (old, b.path)
+    for _ in range(3):
+        renew(one, two)
+        assert w.answers(old), where()
+        assert sum(map(len, where().values())) <= 3, where()  # one of their own for each, and that one
+    # Whoever knew it is gone
+    t = having(two)
+    t.act("new_tab")
+    three = w.wait(lambda: [p["pane"] for p in t.panes() if p["pane"] not in (one, two)], "a new tab")[0]
+    t.shows("box$", three)
+    t.send("exit\r", two)
+    w.wait(lambda: not having(two), "the end of the old one")
+    renew(one, three)
+    assert not w.answers(old), where()
+    new = known(three)
+    assert w.answers(new), (new, where())
+    # As versions before 28 December 2026 wrote it down: nothing about who knows what
+    def crash():
+        time.sleep(2.5)
+        os.kill(owner(having(three).path), signal.SIGKILL)
+        w.wait(lambda: not having(three), "its end")
+    crash()
+    for d in os.listdir(w.sessions):
+        f = f"{w.sessions}/{d}/state.json"
+        if os.path.exists(f) and three in cat(f):
+            r = json.loads(cat(f))
+            r["windows"][0]["tabs"][0]["tree"].pop("address", None)
+            r["sockets"] += [f"{w.run_}/axeterm.sock-{n}" for n in range(1, 9)]
+            with open(f, "w") as out:
+                json.dump(r, out)
+    w.start()
+    w.wait(lambda: having(three), "the third one")
+    assert w.answers(new), (new, where())
+    assert not [n for n in range(1, 9) if w.answers(f"{w.run_}/axeterm.sock-{n}")], where()
+    # And when a window is not taken over by the next one, but asked for
+    c = w.start()
+    four = c.first()
+    time.sleep(2.5)
+    c.ends(signal.SIGKILL)
+    having(one).act("reopen_window")
+    w.wait(lambda: having(four), "its window")
+    assert w.answers(c.path), (c.path, where())
+    # Whatever a record says, only sockets are taken away
+    with open(w.dir + "/notes", "w") as f:
+        f.write("precious")
+    crash()
+    for d in os.listdir(w.sessions):
+        f = f"{w.sessions}/{d}/state.json"
+        if os.path.exists(f) and new in cat(f):
+            text = cat(f).replace(new, w.dir + "/notes")
+            with open(f, "w") as out:
+                out.write(text)
+    w.start()
+    w.wait(lambda: having(three), "it once more")
+    assert cat(w.dir + "/notes") == "precious", "a file is gone"
 
 
 def quietChanges(w):
@@ -1490,7 +1578,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, crashing, crashingAtOnce, terminating, restarting, renewing, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, crashing, crashingAtOnce, terminating, restarting, renewing, addresses, several, leaving, dropDownFirst, dropDownLast, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, switchedOff, programs, scripts, atOnce, fullDisk, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

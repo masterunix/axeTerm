@@ -19,6 +19,10 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <cstdio>
+#include <map>
+#include <memory>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 static bool decodePng(void *, const GhosttyAllocator *a, const uint8_t *data, size_t len, GhosttySysImage *out)
@@ -52,6 +56,20 @@ static void bringOldSettings()
     copy(QDir::homePath() + "/.config/itcrt", QDir::homePath() + "/.config/axeterm");
     const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
     copy(state + "/itcrt", state + "/axeterm");
+}
+
+// The process at the other end, or nothing
+static qint64 answering(const QLocalSocket &s)
+{
+#ifdef Q_OS_MACOS
+    pid_t pid = 0;
+    socklen_t n = sizeof pid;
+    return getsockopt(int(s.socketDescriptor()), SOL_LOCAL, LOCAL_PEERPID, &pid, &n) == 0 ? pid : 0;
+#else
+    ucred other{};
+    socklen_t n = sizeof other;
+    return getsockopt(int(s.socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &other, &n) == 0 ? other.pid : 0;
+#endif
 }
 
 int main(int argc, char *argv[])
@@ -95,18 +113,24 @@ int main(int argc, char *argv[])
     cli.process(app);
 
     if (cli.isSet(renew)) {
-        int n = 0;
+        // One of them may have several addresses, see App::alsoListen. All are found before the first is asked, or the one
+        // that takes its place could answer at the next of them and be asked as well.
+        std::map<qint64, std::unique_ptr<QLocalSocket>> found;
+        qint64 unknown = 0;
         const QFileInfo main(App::socketName());
         for (const QString &name : main.dir().entryList({main.fileName() + '*'}, QDir::System | QDir::Files)) {
-            QLocalSocket s;
-            s.connectToServer(main.dir().filePath(name));
-            if (!s.waitForConnected(300)) continue;
-            s.write("action restart_axeterm\n");
-            s.waitForBytesWritten(500);
-            s.disconnectFromServer();
-            ++n;
+            auto s = std::make_unique<QLocalSocket>();
+            s->connectToServer(main.dir().filePath(name));
+            if (!s->waitForConnected(300)) continue;
+            const qint64 pid = answering(*s);
+            found.try_emplace(pid > 0 ? pid : --unknown, std::move(s));
         }
-        printf("Asked %d axeTerm%s to restart\n", n, n == 1 ? "" : "s");
+        for (const auto &[pid, s] : found) {
+            s->write("action restart_axeterm\n");
+            s->waitForBytesWritten(500);
+            s->disconnectFromServer();
+        }
+        printf("Asked %d axeTerm%s to restart\n", int(found.size()), found.size() == 1 ? "" : "s");
         return 0;
     }
 

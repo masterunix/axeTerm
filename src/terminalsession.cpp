@@ -210,6 +210,7 @@ void TerminalView::start()
     env["TERM_PROGRAM"] = "axeTerm";
     env["TERM_PROGRAM_VERSION"] = AXETERM_VERSION;
     for (const QString &e : cfg->list("env")) env.insert(e.section('=', 0, 0).trimmed(), e.section('=', 1).trimmed());
+    m_address = env.value("AXETERM_SOCKET");
 
     const QString shell = QFileInfo(args.value(0)).fileName();
     // Without a shell the program of this pane is all there will ever be in it.
