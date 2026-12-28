@@ -370,6 +370,7 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
         put("\x1b]8;;\x1b\\\x1b[0m\x1b[" + QByteArray::number(qBound(0, h.value("x").toInt(), 2000) + 1) + 'G' + codes(h, "modes"));
     }
     m_commandRunning = h.value("running").toBool();
+    QMetaObject::invokeMethod(this, &TerminalView::runningChanged, Qt::QueuedConnection); // the tab shows it
     m_lastCommand = h.value("command").toString();
     m_commandTimer.start();
     const Mark *began = m_commandRunning ? lastPrompt() : nullptr;

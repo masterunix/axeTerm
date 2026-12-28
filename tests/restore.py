@@ -655,9 +655,12 @@ def commandGoesOn(w):
     a.ends()
     w.wait(lambda: w.answers(a.path), "the next one", 15)
     b = Term(w, None, a.path)
+    busy = lambda t: t.answer("windows")["windows"][0]["tabs"][0]["running"]
+    wrong = [] if busy(b) else ["the tab does not say that something runs"]
     assert time.time() - began < 11, "too slow to tell"
     w.wait(lambda: not b.answer("last_run", pane=one)["running"], "its end", 15)
-    wrong = []
+    if busy(b):
+        wrong.append("the tab says that it still runs")
     try:
         w.wait(lambda: "Command finished" in cat(w.home + "/told"), "word of its end", 3)
     except (AssertionError, OSError) as e:
