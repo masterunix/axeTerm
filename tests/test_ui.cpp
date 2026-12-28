@@ -186,6 +186,19 @@ private slots:
         QVERIFY2(g_warnings.isEmpty(), qPrintable(g_warnings.join('\n')));
     }
 
+    void nothingOfWhoeverRunsThis()
+    {
+        // Settings, logs, downloads and pictures that come from testing never land in the folders of a person. On a Mac setting HOME moves none of them (29 December 2026).
+        for (const auto where : {QStandardPaths::GenericDataLocation, QStandardPaths::GenericCacheLocation, QStandardPaths::GenericConfigLocation, QStandardPaths::GenericStateLocation,
+                                 QStandardPaths::DownloadLocation, QStandardPaths::DocumentsLocation, QStandardPaths::PicturesLocation,
+#ifdef Q_OS_MACOS
+                                 QStandardPaths::RuntimeLocation, // where axeTerm listens
+#endif
+                                 QStandardPaths::HomeLocation}) {
+            const QString path = QStandardPaths::writableLocation(where);
+            QVERIFY2(path.startsWith(m_dir.path()) || path.startsWith(Alone::folder()), qPrintable(path));
+        }
+    }
     void tabsFollowTheAgent()
     {
         m_app->listen();
