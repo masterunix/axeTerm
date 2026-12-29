@@ -101,15 +101,14 @@ qt_add_shaders(axetermcore shaders PREFIX "/axeterm" GLSL "300es,330" HLSL 50 MS
 file(GLOB ui RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS ui/*.qml)
 qt_add_resources(axetermcore ui PREFIX "/axeterm" FILES ${ui})
 
-set_source_files_properties(app/qml/images/allNoise512.png PROPERTIES QT_RESOURCE_ALIAS noise.png)
-qt_add_resources(axetermcore noise PREFIX "/axeterm" FILES app/qml/images/allNoise512.png)
+qt_add_resources(axetermcore noise PREFIX "/axeterm" BASE resources FILES resources/noise.png)
 
-set(font_dir app/qml/fonts)
+set(font_dir resources/fonts)
 set(fonts
     ${font_dir}/jetbrains-mono/JetBrainsMonoNerdFontMono-Regular.ttf
-    resources/fonts/JetBrainsMonoNerdFontMono-Bold.ttf
-    resources/fonts/JetBrainsMonoNerdFontMono-Italic.ttf
-    resources/fonts/JetBrainsMonoNerdFontMono-BoldItalic.ttf
+    ${font_dir}/jetbrains-mono/JetBrainsMonoNerdFontMono-Bold.ttf
+    ${font_dir}/jetbrains-mono/JetBrainsMonoNerdFontMono-Italic.ttf
+    ${font_dir}/jetbrains-mono/JetBrainsMonoNerdFontMono-BoldItalic.ttf
     ${font_dir}/iosevka/IosevkaTermNerdFontMono-Regular.ttf
     ${font_dir}/fira-code/FiraCodeNerdFontMono-Regular.ttf
     ${font_dir}/hack/HackNerdFontMono-Regular.ttf
@@ -192,6 +191,7 @@ if(NOT APPLE)
     install(FILES resources/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps RENAME axeterm.png)
     install(FILES resources/io.github.masterunix.axeterm.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
     install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/axeterm)
+    install(FILES resources/fonts/README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/axeterm RENAME FONTS.md)
     # Packages for Debian and Fedora, see packaging/linux/build.sh
     set(CPACK_PACKAGE_NAME axeterm)
     set(CPACK_PACKAGE_VENDOR "axeTerm")

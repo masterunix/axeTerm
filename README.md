@@ -227,11 +227,12 @@ you can read, and can be switched off.
 
 ## License
 
-axeTerm is free software under the [GNU General Public License, version 3](LICENSE) or later. The fonts that come along have licenses of their own.
+axeTerm is free software under the [GNU General Public License, version 3](LICENSE) or later. The fonts that come along
+have [licenses of their own](resources/fonts/README.md).
 
 ## Thanks
 
-axeTerm began as a fork of [cool-retro-term](https://github.com/Swordfish90/cool-retro-term) by Filippo Scognamiglio (GPL-3.0), whose original
-sources are still in `app/`. The terminal core, libghostty-vt, and the shell integration come from [Ghostty](https://github.com/ghostty-org/ghostty)
+axeTerm began as a fork of [cool-retro-term](https://github.com/Swordfish90/cool-retro-term) by Filippo Scognamiglio (GPL-3.0). Many of its looks, and the
+way they glow, come from there. The terminal core, libghostty-vt, and the shell integration come from [Ghostty](https://github.com/ghostty-org/ghostty)
 by Mitchell Hashimoto and contributors (MIT; the script for zsh is GPL-3.0, from Kitty). [iTerm2](https://iterm2.com) inspired many of the
 conveniences.
