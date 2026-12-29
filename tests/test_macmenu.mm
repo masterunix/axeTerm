@@ -165,9 +165,8 @@ private slots:
     void aClickOnTheIcon()
     {
         QVERIFY(m_cfg->value("keep-running").toBool());
-        m_win->setProperty("closing", true);
-        m_win->close();
-        QTRY_COMPARE(m_app->windows().size(), 0);
+        m_app->windowClosed(m_win, false, false); // Qt does not close one that was never shown
+        QCOMPARE(m_app->windows().size(), 0);
         m_app->firstWindow = {{"visible", false}}; // like everything in here
         NSAppleEventDescriptor *click = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEReopenApplication
             targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
