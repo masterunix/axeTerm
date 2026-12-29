@@ -433,4 +433,7 @@ axeTerm was built with layer-shell-qt, and an ordinary window without a frame el
  `axeterm -e htop` runs a program; add `--hold` to keep the window when it
 has ended, or `--title` to name it.
 
-To open axeTerm wherever your Linux desktop wants a terminal, put `axeterm.desktop` first in `~/.config/xdg-terminals.list`.
+"Make axeTerm the default terminal" in the command palette, or in the axeTerm menu on a Mac, opens it wherever your desktop wants a terminal. On Linux that is a line in
+`~/.config/xdg-terminals.list`, which desktops with `xdg-terminal-exec` go by; on a Mac, axeTerm then opens programs and `.command` files.
+
+On a Mac, drop a folder on the icon in the Dock, or say `open -a axeterm FOLDER`, and a tab opens there. Programs and scripts run after a question, and so do `ssh://` links; `x-man-page://` links show the manual, and `.cast` files are played.

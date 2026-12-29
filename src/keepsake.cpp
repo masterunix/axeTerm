@@ -63,6 +63,7 @@ void TerminalView::setBefore(const QVariantMap &pane)
 void TerminalView::typeWhenReady(const QString &text)
 {
     m_later = text.toUtf8();
+    if (m_pty) QTimer::singleShot(2000, this, &TerminalView::typeLater); // it runs already, and may not tell us about prompts, see start()
 }
 
 // At the first prompt. Typed any earlier it would show twice, once from the terminal and once from the shell.

@@ -223,8 +223,79 @@ void App::remote(const QString &line)
     }
 }
 
+void App::given(const QUrl &url)
+{
+    if (!url.isValid()) return; // Qt leaves out what is wrong with one, and what is left may mean something else
+    QVariantMap what;
+    const auto ask = [&](const QString &question, const QString &about, const QString &verb) { what["question"] = question; what["about"] = about; what["verb"] = verb; };
+    // Any web page may have a link for us, and these words go into a command.
+    static const QRegularExpression name("^[A-Za-z0-9_][A-Za-z0-9._+-]*$"), address("^[0-9A-Fa-f:.]+$"), page("^[A-Za-z0-9_][A-Za-z0-9._:+-]*$");
+    if (url.isLocalFile()) {
+        const QFileInfo f(url.toLocalFile());
+        const QString path = f.absoluteFilePath();
+        static const QStringList scripts{"command", "tool", "sh", "bash", "zsh", "fish", "csh"};
+        if (!f.exists()) return;
+        if (f.isDir()) what["folder"] = path;
+        else if (f.suffix() == "cast") what["play"] = path;
+        else if ((f.isExecutable() || scripts.contains(f.suffix().toLower())) && TerminalView::harmless(path)) { // it is typed, and nothing in a name may act as a key
+            ask(tr("Run this?"), path, tr("Run it"));
+            what["type"] = Platform::joinWords({path}) + '\r';
+            what["in"] = QDir::homePath();
+        } else what["folder"] = f.absolutePath();
+    } else if (url.scheme() == "ssh") {
+        const QString host = url.host(), user = url.userName();
+        if (!(name.match(host).hasMatch() || address.match(host).hasMatch()) || !(user.isEmpty() || name.match(user).hasMatch())) return;
+        QStringList words{QCoreApplication::applicationDirPath() + "/axectl", "ssh"};
+        if (url.port() > 0) words << "-p" << QString::number(url.port());
+        words << (user.isEmpty() ? host : user + '@' + host);
+        ask(tr("Log in to %1?").arg(words.last()), tr("A link asks for that."), tr("Log in"));
+        what["command"] = Platform::joinWords(words);
+    } else if (url.scheme() == "x-man-page") { // x-man-page://ls or x-man-page://3/printf
+        const QStringList words = (url.host() + url.path()).split('/', Qt::SkipEmptyParts);
+        if (words.isEmpty() || words.size() > 2 || !std::all_of(words.cbegin(), words.cend(), [](const QString &w) { return page.match(w).hasMatch(); })) return;
+        what["command"] = Platform::joinWords(QStringList{"man"} + words);
+    } else return;
+    QQuickWindow *w = front();
+    if (!w || w == m_dropDown) { newWindow(); w = m_windows.isEmpty() ? nullptr : m_windows.last().data(); }
+    if (w) QMetaObject::invokeMethod(w, "given", Q_ARG(QVariant, what));
+}
+
+#ifndef __APPLE__
+// What "xdg-terminal-exec" goes by, which more and more desktops ask
+static QString terminalsList() { return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/xdg-terminals.list"; }
+static QStringList terminals()
+{
+    QFile f(terminalsList());
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).split('\n') : QStringList();
+}
+static const QString kDesktopEntry = "axeterm.desktop";
+
+bool App::isDefaultTerminal() const
+{
+    for (const QString &line : terminals()) if (const QString t = line.trimmed(); !t.isEmpty() && !t.startsWith('#')) return t == kDesktopEntry;
+    return false;
+}
+
+bool App::makeDefaultTerminal(bool ours)
+{
+    QStringList l = terminals();
+    l.removeIf([](const QString &line) { return line.trimmed() == kDesktopEntry; });
+    if (ours) l.prepend(kDesktopEntry);
+    while (!l.isEmpty() && l.last().trimmed().isEmpty()) l.removeLast();
+    const QString path = terminalsList();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    const QByteArray all = l.isEmpty() ? QByteArray() : (l.join('\n') + '\n').toUtf8();
+    QSaveFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(all) == all.size() && f.commit();
+}
+#else
+bool App::isDefaultTerminal() const { return MacMenu::isDefaultTerminal(); }
+bool App::makeDefaultTerminal(bool ours) { return MacMenu::makeDefaultTerminal(ours); }
+#endif
+
 bool App::eventFilter(QObject *o, QEvent *e)
 {
+    if (e->type() == QEvent::FileOpen && !m_retired) { given(static_cast<QFileOpenEvent *>(e)->url()); return true; }
     if (m_retired) switch (e->type()) { // nothing that is done here now would last
     case QEvent::Close: e->ignore(); return true;
     case QEvent::KeyPress: case QEvent::KeyRelease: case QEvent::ShortcutOverride: case QEvent::Shortcut: case QEvent::InputMethod: case QEvent::MouseButtonPress: case QEvent::MouseButtonRelease:

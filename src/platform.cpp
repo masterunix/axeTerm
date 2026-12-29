@@ -125,7 +125,8 @@ void Platform::injectShellIntegration(const QString &shell, QStringList &args, Q
 {
     const QString root = resourcesDir(), base = root + "/shell-integration";
     env["GHOSTTY_RESOURCES_DIR"] = root; // the name the bundled scripts look for
-    env["GHOSTTY_SHELL_FEATURES"] = env.value("AXETERM_SSH_WRAP") == "1" ? "title,ssh-axe" : "title";
+    env["GHOSTTY_SHELL_FEATURES"] = env.value("AXETERM_SSH_WRAP") == "1" ? "title,path,ssh-axe" : "title,path";
+    env["AXETERM_BIN_DIR"] = QCoreApplication::applicationDirPath(); // goes to the end of the PATH if it is not there: on a Mac axectl is inside the app. Not Ghostty's name, some take that for a sign of it
     if (shell == "zsh") {
         if (env.contains("ZDOTDIR")) env["GHOSTTY_ZSH_ZDOTDIR"] = env["ZDOTDIR"];
         env["ZDOTDIR"] = base + "/zsh";

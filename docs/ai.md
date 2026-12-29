@@ -59,6 +59,9 @@ Apps with a settings file take this:
 { "mcpServers": { "axeterm": { "command": "axeterm-mcp" } } }
 ```
 
+On a Mac the program is inside the app. Shells in axeTerm find it by themselves; an app that is started from elsewhere needs the whole path,
+`/Applications/axeterm.app/Contents/MacOS/axeterm-mcp`.
+
 **ChatGPT's "Work with Apps" on macOS** reads terminals through the system's accessibility interface, but only those on a list that
 OpenAI keeps: Terminal, iTerm, Warp and Prompt. axeTerm offers its text through that interface, so nothing is missing on this side, but it
 is not on the list.

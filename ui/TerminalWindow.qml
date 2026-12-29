@@ -101,7 +101,7 @@ Window {
         ["Type in one pane only", "broadcast_off"], ["Previous tab group", "previous_group"], ["New window in tmux", "tmux_window"], ["Log out of the server", "ssh_disconnect"],
         ["Title of the window…", "rename_window"], ["Minimize", "minimize"], ["All windows to the front", "bring_all_to_front"], ["Windows side by side", "arrange_windows:row"], ["Cascade windows", "arrange_windows:cascade"], ["Window in the middle", "window_style:centered"],
         ["Text and window in their usual size", "reset_size"], ["Save this window as…", "save_window"], ["Open saved windows from a file…", "load_arrangement"], ["Line at the cursor", "toggle:cursor-guide"], ["Suggestions while typing", "toggle:suggest-commands"],
-        ["Connect Claude Code, or end that", "connect_claude"], ["Check for updates…", "check_updates"], ["About axeTerm", "about"], ["Help", "help"],
+        ["Connect Claude Code, or end that", "connect_claude"], ["Check for updates…", "check_updates"], ["Make axeTerm the default terminal", "make_default"], ["About axeTerm", "about"], ["Help", "help"],
         ["Settings", "settings"], ["Keyboard shortcuts…", "settings:keys"], ["Edit configuration file", "open_config"], ["Reload configuration", "reload_config"]]
 
     ListModel { id: tabs; dynamicRoles: true }
@@ -329,6 +329,18 @@ Window {
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
         if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
         return full ? { tabs: l, undo: allClosed(), current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung, name: fixedTitle } : { tabs: l, current: at, folded: folded, size: [width, height] }
+    }
+    // Something from outside, see App::given(). A window that was only opened for it does not keep its first, empty tab.
+    readonly property real since: Date.now()
+    function given(what) {
+        comeForward()
+        const empty = !restoreState && !command && tabs.count === 1 && page.panes.length === 1 && Date.now() - since < 4000 && !term.busyProcess() && !term.runs(false).length ? page : null
+        const tab = (dir, cmd) => { openTab(dir, cmd, undefined, false); if (empty) removePage(empty) }
+        const go = () => { tab(what.in || "", what.command || ""); if (what.type) term.typeWhenReady(what.type) }
+        if (what.folder) tab(what.folder, "")
+        else if (what.play) perform("play_recording:" + what.play)
+        else if (what.question) dialog.show(what.question, what.about, what.verb, go, true)
+        else go()
     }
     // show() also means "not maximized any more". Hyprland tells every tiled window that it is maximized, and does make it so when it hears that.
     function comeForward() {
@@ -827,6 +839,10 @@ Window {
         case "reset_size": t.resetFont(); if (visibility === Window.Windowed && !locked.width) { width = Config.opts.windowWidth; height = Config.opts.windowHeight } break
         case "about": ask("axeTerm " + App.version(), "A fast, modern terminal with the glow of a CRT.\nFree software under the GPL, version 3 or later.", "Web page", () => App.openOutside("https://github.com/masterunix/axeTerm")); break
         case "help": App.openOutside("https://github.com/masterunix/axeTerm/" + (arg === "licenses" ? "#license" : "blob/master/docs/configuration.md" + (arg ? "#" + arg : ""))); break
+        case "make_default": {
+            const ours = arg !== "other"
+            say(!App.makeDefaultTerminal(ours) ? "That did not work" : ours ? "axeTerm opens now where a terminal is wanted" : "axeTerm is not the default terminal any more"); break
+        }
         case "check_updates": {
             const page = "https://github.com/masterunix/axeTerm/commits/master"
             toast.show("Asking GitHub…")

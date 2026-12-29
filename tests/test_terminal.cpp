@@ -2246,6 +2246,10 @@ private slots:
         QTest::qWait(300);
         QVERIFY(t->copyLastOutput());
         QCOMPARE(QGuiApplication::clipboard()->text().trimmed(), QString("out-one\nout-two"));
+        // What comes with axeTerm is found, also where it is inside an app
+        t->sendBytes("env | grep -c '^PATH=.*:" + QCoreApplication::applicationDirPath().toUtf8() + "'\r");
+        QTRY_VERIFY(t->lastRun()["command"].toString().startsWith("env") && !t->lastRun()["running"].toBool());
+        QCOMPARE(t->lastRun()["output"].toString().trimmed(), QString("1"));
         t->sendBytes("cd /usr\r");
         QTRY_COMPARE(t->cwd(), QString("/usr"));
         // It tells which jobs are its own. What it let go, or what goes on without a terminal, is not lost with it.

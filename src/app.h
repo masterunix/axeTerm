@@ -102,6 +102,10 @@ public:
     Q_INVOKABLE QString updateCommand() const;      // what brings the newest version, for a tab; nothing if that cannot be done here
     void lookForUpdates();                          // once a day, if the settings want that
     Q_INVOKABLE static QString version();           // and what it was built from
+    void given(const QUrl &url);                    // a folder or a file for us, from the Finder or the Dock, or a link
+    // Whether the desktop opens axeTerm where it wants a terminal, and to have it so, or not any more
+    Q_INVOKABLE bool isDefaultTerminal() const;
+    Q_INVOKABLE bool makeDefaultTerminal(bool ours);
     void updatesFrom(const QUrl &answer, const QString &source, bool release = false) { m_updates = answer; m_source = source; m_release = release; } // for the tests
     Q_INVOKABLE void copyText(const QString &text, const QString &html = {});
     Q_INVOKABLE QString writeText(const QString &file, const QString &text); // what went wrong

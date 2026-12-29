@@ -13,6 +13,8 @@ public:
     ~MacMenu() override;
     void update(int menu = -1);          // one of them is about to be seen, or all
     void run(const QString &action);     // somebody chose this
+    static bool isDefaultTerminal();
+    static bool makeDefaultTerminal(bool ours); // or that of Apple again
 
 private:
     QVariantList tree(int menu);

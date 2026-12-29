@@ -80,9 +80,9 @@ if [ -n "$GHOSTTY_BASH_INJECT" ]; then
 fi
 
 # Add Ghostty binary to PATH if the path feature is enabled
-if [[ "$GHOSTTY_SHELL_FEATURES" == *"path"* && -n "$GHOSTTY_BIN_DIR" ]]; then
-  if [[ ":$PATH:" != *":$GHOSTTY_BIN_DIR:"* ]]; then
-    export PATH="$PATH:$GHOSTTY_BIN_DIR"
+if [[ "$GHOSTTY_SHELL_FEATURES" == *"path"* && -n "$AXETERM_BIN_DIR" ]]; then
+  if [[ ":$PATH:" != *":$AXETERM_BIN_DIR:"* ]]; then
+    export PATH="$PATH:$AXETERM_BIN_DIR"
   fi
 fi
 

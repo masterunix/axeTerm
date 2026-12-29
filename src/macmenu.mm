@@ -202,6 +202,23 @@ void MacMenu::update(int menu)
     }
 }
 
+// Who opens programs without a window, and scripts. There is no other list of terminals on a Mac, and iTerm2 goes by this one as well.
+static CFStringRef const kProgram = CFSTR("public.unix-executable");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations" // what came after it asks for every kind of file by itself
+bool MacMenu::isDefaultTerminal()
+{
+    NSString *now = CFBridgingRelease(LSCopyDefaultRoleHandlerForContentType(kProgram, kLSRolesShell)), *us = NSBundle.mainBundle.bundleIdentifier;
+    return now && us && [now caseInsensitiveCompare:us] == NSOrderedSame;
+}
+
+bool MacMenu::makeDefaultTerminal(bool ours)
+{
+    NSString *who = ours ? NSBundle.mainBundle.bundleIdentifier : @"com.apple.Terminal";
+    return who && LSSetDefaultRoleHandlerForContentType(kProgram, kLSRolesShell, (__bridge CFStringRef)who) == noErr;
+}
+#pragma clang diagnostic pop
+
 void MacMenu::run(const QString &action)
 {
     const auto go = [menus = QPointer<QObject>(m_menus), action] { if (menus) QMetaObject::invokeMethod(menus, "run", Q_ARG(QVariant, action)); };

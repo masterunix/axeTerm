@@ -12,3 +12,12 @@ find "$app/Contents" -type f \( -name "*.dylib" -o -path "*/MacOS/*" -o -path "*
 done
 for f in axeterm axectl axeterm-mcp; do if grep -aoE "/(home|Users)/[a-z]+/[ -~]{0,60}" "$app/Contents/MacOS/$f" | grep -v "^/home/linuxbrew/" | sort -u; then echo "$f tells where it was built" >&2; exit 1; fi; done
 bash packaging/works.sh "$app/Contents/MacOS"
+if [ -n "${CI:-}" ]; then # the way the Finder opens it, with a folder. Only where nobody sits in front of it: it uses the real home
+    mkdir -p "$HOME/.config/axeterm" "$tmp/a folder"; echo "api = true" > "$HOME/.config/axeterm/config"
+    open -a "$app" "$tmp/a folder"
+    ctl=$app/Contents/MacOS/axectl
+    for _ in $(seq 80); do "$ctl" list 2>/dev/null | grep -q "/a folder" && break; sleep .5; done
+    "$ctl" list | tee /dev/stderr | grep -q "/a folder" || { echo "\"open -a\" does not bring it to the folder" >&2; exit 1; }
+    [ "$("$ctl" list | grep -o '"pane":' | wc -l)" -eq 1 ] || { echo "there is an empty tab beside it" >&2; exit 1; }
+    pkill -x axeterm; echo "\"open -a\" opens a folder"
+fi

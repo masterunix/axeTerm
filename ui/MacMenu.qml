@@ -36,6 +36,8 @@ QtObject {
             { title: "Show All", native: "unhideAllApplications:" },
             null,
             flag("Secure Keyboard Entry", "secure-keyboard-entry", { key: "Ctrl+Alt+S" }),
+            i("Make axeTerm Default Term", "make_default", { can: () => !App.isDefaultTerminal(), always: true }),
+            i("Make Terminal Default Term", "make_default:other", { can: () => App.isDefaultTerminal(), always: true }),
             null,
             i(() => Api.claudeConnected ? "Uninstall Claude Code Integration" : "Install Claude Code Integration", "connect_claude", { can: () => Api.claudeInstalled }),
             null,

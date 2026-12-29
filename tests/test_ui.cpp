@@ -227,7 +227,7 @@ private slots:
         // Every entry of iTerm2's is there, at the same place. These are left out, because axeTerm does not have it, or does it by itself.
         const QStringList without = {
             "axeTerm > Show Tip of the Day", "axeTerm > Companion Device Settings", "axeTerm > Suppressed Alerts…", "axeTerm > Toggle Debug Logging", "axeTerm > Save Retrospective Debug Logs",
-            "axeTerm > Copy Performance Stats", "axeTerm > Capture GPU Frame", "axeTerm > Check Settings Control Truncation", "axeTerm > Make axeTerm Default Term", "axeTerm > Make Terminal Default Term", "axeTerm > Install Shell Integration",
+            "axeTerm > Copy Performance Stats", "axeTerm > Capture GPU Frame", "axeTerm > Check Settings Control Truncation", "axeTerm > Install Shell Integration",
             "axeTerm > Reinstall Claude Code Integration", "axeTerm > Uninstall Claude Code Integration", "axeTerm > Remove Recent Profiles from Dock Menu", "axeTerm > Install Claude Code Integration",
             "Shell > Archives", "Shell > Workgroups", "Shell > Broadcast Input > Show Background Pattern Indicator", "Shell > Broadcast Input > Current Session is Broadcast Source", "Shell > Toggle Buffer Input",
             "Shell > tmux > Force Detach", "Shell > tmux > New Tmux Window", "Shell > tmux > Pause Pane", "Shell > ssh > Remote host can control axeTerm", "Shell > Page Setup…",
@@ -3270,6 +3270,86 @@ for line in sys.stdin:
         print("\x1b[?1049l");
         QVERIFY(term()->screenText().contains("typed"));
     }
+    // A folder dropped on the icon of a Mac, "open -a axeterm", or a link
+    void openedFromOutside()
+    {
+        const auto give = [](const QUrl &url) { QFileOpenEvent e(url); QCoreApplication::sendEvent(qApp, &e); };
+        const auto file = [&](const QString &name, const QByteArray &all, bool program) {
+            QFile f(m_dir.filePath(name));
+            if (f.open(QIODevice::WriteOnly)) f.write(all);
+            f.close();
+            if (program) f.setPermissions(f.permissions() | QFile::ExeOwner);
+            return f.fileName();
+        };
+        const auto folder = [&] { return QFileInfo(term()->currentDirectory()).canonicalFilePath(); };
+        const QString there = QFileInfo(m_dir.path()).canonicalFilePath() + "/a folder; echo no";
+        QVERIFY(QDir().mkpath(there));
+        act("new_tab"); // so that there is more than the first, empty one
+        give(QUrl::fromLocalFile(there));
+        QCOMPARE(tabs(), 3);
+        QCOMPARE(current(), 2);
+        QTRY_COMPARE(folder(), there);
+        // A program is only run after a question, and one sees what is run
+        const QString run = file("a folder; echo no/it's me.command", "#!/bin/sh\necho ran-$((40+2))\n", true);
+        give(QUrl::fromLocalFile(run));
+        QCOMPARE(tabs(), 3);
+        QVERIFY(js("dialog.open").toBool());
+        QCOMPARE(js("dialog.body").toString(), run);
+        key(Qt::Key_Escape);
+        QCOMPARE(tabs(), 3);
+        give(QUrl::fromLocalFile(run));
+        key(Qt::Key_Return); // it may have been meant for something else: the question came from outside
+        QVERIFY(js("dialog.open").toBool());
+        set("command", "/bin/sh"); // says nothing about its prompt
+        key(Qt::Key_Y);
+        QCOMPARE(tabs(), 4);
+        QTRY_VERIFY2(term()->screenText().contains("ran-42"), qPrintable(term()->screenText()));
+        set("command", "cat");
+        // Its name is typed. With Ctrl+C in it, what comes after that would be a command of its own
+        const QString evil = file(QString("evil\x03" "echo bad\r.sh"), "#!/bin/sh\n", true);
+        give(QUrl::fromLocalFile(evil));
+        QVERIFY(!js("dialog.open").toBool());
+        QCOMPARE(tabs(), 5); // its folder
+        // Other files are nothing to run
+        give(QUrl::fromLocalFile(file("notes.txt", "rm -rf /\n", false)));
+        QVERIFY(!js("dialog.open").toBool());
+        QCOMPARE(tabs(), 6);
+        QTRY_COMPARE(folder(), QFileInfo(m_dir.path()).canonicalFilePath());
+        give(QUrl::fromLocalFile(m_dir.filePath("nowhere")));
+        give(QUrl("https://example.org/"));
+        QCOMPARE(tabs(), 6);
+        // Links come from any page: nothing in them may be an option or a command
+        for (const char *bad : {"ssh://-oProxyCommand=touch%20x/", "ssh://a%3Btouch%20x/", "ssh://-l@host/", "x-man-page://-P/ls", "x-man-page://a/b/c", "x-man-page://ls;x", "ssh:///"}) {
+            give(QUrl(QString::fromLatin1(bad)));
+            QVERIFY2(!js("dialog.open").toBool() && tabs() == 6, bad);
+        }
+        give(QUrl("ssh://me@box.example:2222"));
+        QCOMPARE(js("dialog.heading").toString(), QString("Log in to me@box.example?"));
+        key(Qt::Key_Escape);
+        QCOMPARE(tabs(), 6);
+    }
+    void theTerminalOfTheDesktop()
+    {
+        if (QSysInfo::kernelType() == "darwin") QSKIP("that would change it for whoever runs this");
+        const QString list = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/xdg-terminals.list";
+        QVERIFY2(list.startsWith(m_dir.path()) || list.startsWith(QDir::tempPath()), qPrintable(list));
+        const auto write = [&](const QByteArray &all) { QDir().mkpath(QFileInfo(list).absolutePath()); QFile f(list); return f.open(QIODevice::WriteOnly) && f.write(all) == all.size(); };
+        const auto read = [&] { QFile f(list); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("none"); };
+        QFile::remove(list);
+        QVERIFY(!m_app->isDefaultTerminal());
+        act("make_default");
+        QCOMPARE(read(), QByteArray("axeterm.desktop\n"));
+        QVERIFY(m_app->isDefaultTerminal());
+        QVERIFY(write("# mine\n\nfoot.desktop\naxeterm.desktop\n"));
+        QVERIFY(!m_app->isDefaultTerminal());
+        act("make_default");
+        QCOMPARE(read(), QByteArray("axeterm.desktop\n# mine\n\nfoot.desktop\n"));
+        QVERIFY(m_app->isDefaultTerminal());
+        act("make_default:other");
+        QCOMPARE(read(), QByteArray("# mine\n\nfoot.desktop\n"));
+        QVERIFY(!m_app->isDefaultTerminal());
+        QFile::remove(list);
+    }
     void asksBeforeWhatCannotBeUndone()
     {
         m_cfg->flush();
@@ -4696,7 +4776,7 @@ for line in sys.stdin:
         qputenv("XDG_STATE_HOME", m_dir.path().toUtf8());
         act("split_right");
         act("save_arrangement:My ../work");
-        QTRY_COMPARE(m_app->arrangements(), QStringList("My ../work"));
+        QTRY_VERIFY2(m_app->arrangements().contains("My ../work"), qPrintable(m_app->arrangements().join('|'))); // others may have left some
         const auto before = QGuiApplication::topLevelWindows().size();
         act("restore_arrangement:My ../work");
         QCOMPARE(QGuiApplication::topLevelWindows().size(), before + 1);
