@@ -56,6 +56,7 @@ portable)
         find /app/usr -type f \( -name "*.so*" -o -path "/app/usr/bin/axe*" \) -print0 | xargs -0 -n1 patchelf --print-needed 2>/dev/null | sort -u > /tmp/needed
         for l in /app/usr/lib/libQt6*.so*; do grep -qx "$(basename "$l")" /tmp/needed || rm "$l"; done
     done
+    for l in libcom_err.so.2 libgpg-error.so.0; do cp -L "$(ldconfig -p | awk -v l="$l" '$1 == l {print $NF; exit}')" /app/usr/lib/; done # linuxdeploy believes that everybody has these
     rm -rf /app/usr/share/doc; mv /app/usr /tmp/axeterm; cp packaging/linux/install.sh /tmp/axeterm/
     XZ_OPT=-T0 tar cJf /out/axeterm-linux-x86_64.tar.xz -C /tmp axeterm;;
 *) echo "arch, deb, rpm or portable?" >&2; exit 1;;

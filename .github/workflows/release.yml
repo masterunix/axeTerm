@@ -39,7 +39,7 @@ jobs:
           - { kind: arch, on: "archlinux:latest", file: axeterm-x86_64.pkg.tar.zst, works-on: "archlinux:latest" }
           - { kind: deb, on: "debian:trixie", file: axeterm-amd64.deb, works-on: "debian:trixie ubuntu:26.04" }
           - { kind: rpm, on: "fedora:44", file: axeterm-x86_64.rpm, works-on: "fedora:44 fedora:latest" }
-          - { kind: portable, on: "ubuntu:22.04", file: axeterm-linux-x86_64.tar.xz, works-on: "ubuntu:22.04 ubuntu:24.04 debian:bookworm fedora:latest archlinux:latest" }
+          - { kind: portable, on: "ubuntu:22.04", file: axeterm-linux-x86_64.tar.xz, works-on: "ubuntu:22.04 ubuntu:24.04 debian:bookworm debian:trixie fedora:latest archlinux:latest" }
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
