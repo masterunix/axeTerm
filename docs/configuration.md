@@ -297,9 +297,14 @@ More in [ai.md](ai.md) and [plugins.md](plugins.md).
 
 ## Updates
 
-"Check for updates…" in the command palette, or in the axeTerm menu on a Mac, asks GitHub what is new since your version and shows it. *Update* then brings it into the folder that yours was
-built from, builds it there, runs all the tests and installs it, in a tab where you can watch. If anything goes wrong the version you have stays. Afterwards it changes over when you
-press Enter, and what runs in your tabs goes on. `check-for-updates = true` looks once a day by itself and only says so. Otherwise axeTerm never asks anybody.
+"Check for updates…" in the command palette, or in the axeTerm menu on a Mac, asks GitHub what is new since your version and shows it. *Download* takes you to the page of the new
+release; install it as you did the first time.
+
+If you built axeTerm yourself, it shows the changes since then, and *Update* brings them into the folder it was built from, builds it there, runs all the tests and installs it, in a tab
+where you can watch. If anything goes wrong the version you have stays.
+
+Either way your open windows keep the old version until you say `axeterm --restart` (or press Enter, after an update in a tab). What runs in them goes on.
+`check-for-updates = true` looks once a day by itself and only says so. Otherwise axeTerm never asks anybody.
 
 If a window ever stands still for more than two seconds, axeTerm writes down which of its functions it was in, in `~/.local/state/axeterm/standstills`. There is no text of yours in it, and it
 goes nowhere; it is what a bug report needs.
