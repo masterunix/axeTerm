@@ -16,6 +16,7 @@ grep -q "^## $version\$" CHANGELOG.md || no "CHANGELOG.md has no \"## $version\"
 put() { sed "$1" "$2" > "$2.new" && cat "$2.new" > "$2" && rm "$2.new"; }
 put "s/^project(axeTerm VERSION [0-9.]*/project(axeTerm VERSION $version/" CMakeLists.txt
 put "s/^pkgver=.*/pkgver=$version/" packaging/arch/PKGBUILD
+put "s|<release version=[^>]*>|<release version=\"$version\" date=\"$(date -u +%F)\"/>|" resources/io.github.masterunix.axeterm.metainfo.xml
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then git commit -qam "Release $version"; fi
 git tag -a "v$version" -m "axeTerm $version"
 git push -q origin master "v$version"

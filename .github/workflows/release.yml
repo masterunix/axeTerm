@@ -102,5 +102,6 @@ jobs:
           grep -q "^project(axeTerm VERSION $version " CMakeLists.txt || { echo "The tag says $version, CMakeLists.txt something else"; exit 1; }
           awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
           grep -q '[a-z]' notes.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          sed "s/TAG/$TAG/g" packaging/downloads.md >> notes.md
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           gh release create "$TAG" --draft --verify-tag --title "axeTerm $version" --notes-file notes.md dist/*

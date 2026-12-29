@@ -16,4 +16,7 @@
     <screenshot type="default"><image>https://raw.githubusercontent.com/masterunix/axeTerm/master/docs/images/hero.webp</image></screenshot>
   </screenshots>
   <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-29"/>
+  </releases>
 </component>
