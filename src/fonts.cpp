@@ -98,7 +98,7 @@ static void load(const char *file)
 {
     static QSet<QString> loaded;
     const QString path = QStringLiteral(":/axeterm/fonts/") + QLatin1String(file);
-    if (loaded.contains(path)) return;
+    if (loaded.contains(path) || !Fonts::pack()) return;
     loaded << path;
     QFontDatabase::addApplicationFont(path);
 }
@@ -127,5 +127,6 @@ void Fonts::fallback()
 void Fonts::all()
 {
     settle();
+    pack();
     for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext();) load(it.nextFileInfo().fileName().toLatin1().constData());
 }

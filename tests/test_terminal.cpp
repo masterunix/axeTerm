@@ -258,6 +258,7 @@ private slots:
     void everyFontIsKnownByItsName()
     {
         int n = 0;
+        QVERIFY(Fonts::pack());
         for (QDirIterator it(":/axeterm/fonts", QDir::Files); it.hasNext(); ++n) {
             const QString file = it.next(), family = QRawFont(file, 12).familyName();
             Fonts::need(family);
@@ -1029,7 +1030,7 @@ private slots:
         GlyphCache cache(k);
         const double cw = cache.cellWidth();
         const auto parts = [&](const QString &text, bool wide) { return cache.shape(text, QList<quint16>(text.size(), 0), 0, wide); };
-        const auto has = [](QFontDatabase::WritingSystem s) { return !QFontDatabase::families(s).isEmpty(); };
+        const auto has = [](QFontDatabase::WritingSystem s) { const QStringList l = QFontDatabase::families(s); return std::any_of(l.cbegin(), l.cend(), [](const QString &f) { return !f.startsWith("unscii"); }); };
         const auto left = [](const ShapedGlyph &g) { return g.dx + g.rect.dx; };
         const auto right = [&](const ShapedGlyph &g) { return left(g) + g.rect.w; };
         int looked = 0;

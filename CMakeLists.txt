@@ -133,11 +133,18 @@ set(fonts
     ${font_dir}/pet-me/PetMe64.ttf
     ${font_dir}/oldschool-pc-fonts/PxPlus_IBM_EGA_8x8.ttf
     ${font_dir}/oldschool-pc-fonts/PxPlus_IBM_VGA_8x16.ttf)
+set(pack "${CMAKE_BINARY_DIR}/fonts.rcc") # see src/fontpack.cpp
+set(packed "")
+set(list "<RCC><qresource prefix=\"/axeterm/fonts\">\n")
 foreach(f ${fonts})
     get_filename_component(n ${f} NAME)
-    set_source_files_properties(${f} PROPERTIES QT_RESOURCE_ALIAS ${n})
+    string(APPEND list "<file alias=\"${n}\">${CMAKE_SOURCE_DIR}/${f}</file>\n")
+    list(APPEND packed "${CMAKE_SOURCE_DIR}/${f}")
 endforeach()
-qt_add_resources(axetermcore fonts PREFIX "/axeterm/fonts" FILES ${fonts})
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/fonts.qrc" CONTENT "${list}</qresource></RCC>\n" @ONLY)
+add_custom_command(OUTPUT "${pack}" COMMAND Qt6::rcc --binary "${CMAKE_BINARY_DIR}/fonts.qrc" -o "${pack}" DEPENDS "${CMAKE_BINARY_DIR}/fonts.qrc" ${packed} VERBATIM)
+target_sources(axetermcore PRIVATE src/fontpack.cpp "${pack}")
+set_source_files_properties(src/fontpack.cpp PROPERTIES OBJECT_DEPENDS "${pack}" COMPILE_DEFINITIONS "FONT_PACK=\"${pack}\"" SKIP_PRECOMPILE_HEADERS ON)
 
 file(GLOB themes RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/themes/*)
 file(GLOB_RECURSE shell RELATIVE "${CMAKE_SOURCE_DIR}" CONFIGURE_DEPENDS resources/shell-integration/* resources/claude/* resources/python/*.py)
