@@ -2230,7 +2230,7 @@ private slots:
         file(".zshrc", "PS1='% '\n");
         file(".bashrc", "PS1='$ '\n");
         auto *t = open(shell);
-        QSignalSpy done(t, &TerminalView::commandFinished);
+        QSignalSpy done(t, &TerminalView::commandFinished), begun(t, &TerminalView::commandStarted);
         // Typing before the line editor is up loses characters: wait for quiet.
         QString seen;
         for (int calm = 0, turns = 0; calm < 6 && turns < 40; ++turns) {
@@ -2244,12 +2244,19 @@ private slots:
         QCOMPARE(done.count(), 1);
         QCOMPARE(done[0][0].toInt(), 3);
         QTest::qWait(300);
+        QCOMPARE(begun.count(), 1); // some say it twice
+        QCOMPARE(begun[0][0].toString(), QString("echo out-one; echo out-two; sh -c 'exit 3'"));
         QVERIFY(t->copyLastOutput());
         QCOMPARE(QGuiApplication::clipboard()->text().trimmed(), QString("out-one\nout-two"));
         // What comes with axeTerm is found, also where it is inside an app
         t->sendBytes("env | grep -c '^PATH=.*:" + QCoreApplication::applicationDirPath().toUtf8() + "'\r");
         QTRY_VERIFY(t->lastRun()["command"].toString().startsWith("env") && !t->lastRun()["running"].toBool());
         QCOMPARE(t->lastRun()["output"].toString().trimmed(), QString("1"));
+        // What is typed is known before it runs: "ask-before" goes by that
+        t->sendBytes("echo half");
+        QTRY_COMPARE(t->typedNow(), QString("echo half"));
+        t->sendBytes("\x15");
+        QTRY_COMPARE(t->typedNow(), QString());
         t->sendBytes("cd /usr\r");
         QTRY_COMPARE(t->cwd(), QString("/usr"));
         // It tells which jobs are its own. What it let go, or what goes on without a terminal, is not lost with it.

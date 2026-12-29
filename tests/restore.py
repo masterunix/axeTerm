@@ -2402,6 +2402,7 @@ def wrongDoor(w):
     a, b = w.start(), w.start()
     a.first()
     two = b.first()
+    busy(b, two)
     def ctl(sock, *args, given=None):
         env = dict(w.env, AXETERM_PANE=two, AXETERM_SOCKET=sock)
         return subprocess.run([BUILD + "/axectl", *args], env=env, input=given, capture_output=True, text=True, timeout=10)

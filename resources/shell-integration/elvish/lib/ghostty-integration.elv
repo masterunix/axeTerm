@@ -23,9 +23,12 @@
     printf "\e]133;A;aid="$pid"\a"
   }
 
-  fn mark-output-start {|_|
+  # axeTerm: with the command, each byte as %XX
+  fn mark-output-start {|line|
     set-prompt-state 'pre-exec'
-    printf "\e]133;C\a"
+    printf "\e]133;C;cmdline_url="
+    each {|b| printf '%%%02x' (num $b) } [(str:to-utf8-bytes $line)]
+    printf "\a"
   }
 
   fn mark-output-end {|cmd-info|

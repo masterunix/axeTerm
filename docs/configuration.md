@@ -153,7 +153,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `command-times` | `false` | When each command ran and how long it took, at the right edge |
 | `enquiry-response` `image-storage-limit` | `256` | The answer to ENQ; megabytes for pictures |
 | `env` | | `env = NAME=value`, repeatable |
-| `shell-integration` | `true` | |
+| `shell-integration` | `true` | Prompts, commands and folders are known by themselves in bash, zsh, fish and nushell. In elvish, put `use ghostty-integration` into `rc.elv`; it does not tell where typed text begins, so suggestions and `ask-before` do not work there |
 | `command-marks` | `true` | Ticks beside prompts, red after a failure |
 | `notify-after` | `10` | Notify when a command this long (seconds) ends out of sight; `0` is off |
 | `scrollback-lines` | `100000` | |

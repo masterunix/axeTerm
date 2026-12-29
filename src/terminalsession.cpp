@@ -712,9 +712,11 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         }
         break;
     }
-    case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
+    case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START: {
+        const QString said = QString::fromUtf8(command).trimmed();
+        if (was && (said.isEmpty() || said == m_lastCommand)) break; // fish says it twice: by itself, and through our script
         m_commandRunning = true;
-        m_lastCommand = command.trimmed().isEmpty() ? typedCommand() : QString::fromUtf8(command).trimmed();
+        m_lastCommand = said.isEmpty() ? typedCommand() : said;
         m_lastExit = -1;
         if (!m_lastCommand.isEmpty())
             QMetaObject::invokeMethod(this, [this, command = m_lastCommand] { emit commandStarted(command); }, Qt::QueuedConnection);
@@ -722,6 +724,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         m_ranBefore = 0;
         if (Mark *now = lastPrompt()) { now->at = QDateTime::currentMSecsSinceEpoch(); now->command = m_lastCommand; }
         break;
+    }
     case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: {
         if (!was) break; // an empty line at the prompt
         m_commandRunning = false;

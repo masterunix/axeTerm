@@ -128,6 +128,21 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
         end
     end
 
+    # axeTerm: what is typed begins where the prompt ends. fish says so by itself from 4.3 on, unless it was told not to. In a substitution
+    # the prompt still sees how the last command ended; it may be another one by now, so this is looked at each time.
+    function __axeterm_mark_typed; end
+    if string match -qr '^([0-3]\.|4\.[0-2](\D|$))' -- $version; or not status test-feature mark-prompt 2>/dev/null
+        function __axeterm_mark_typed
+            functions -q fish_prompt; and not functions fish_prompt | string match -q '*__axeterm_prompt*'; or return
+            functions --erase __axeterm_prompt
+            functions --copy fish_prompt __axeterm_prompt
+            function fish_prompt
+                set -l text (__axeterm_prompt $argv | string collect --no-trim-newlines)
+                printf '\e]133;P;k=i\a%s\e]133;B\a' "$text"
+            end
+        end
+    end
+
     # Setup prompt marking
     function __ghostty_mark_prompt_start --on-event fish_prompt --on-event fish_posterror
         # If we never got the output end event, then we need to send it now.
@@ -142,13 +157,15 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
             echo -en "\e]7717;jobs;$left\a"
         end
 
+        __axeterm_mark_typed
         set --global __ghostty_prompt_state prompt-start
         echo -en $__ghostty_prompt_start_mark
     end
 
     function __ghostty_mark_output_start --on-event fish_preexec
         set --global __ghostty_prompt_state pre-exec
-        echo -en "\e]133;C\a"
+        # axeTerm: with the command. fish has said it by itself only since 4.0.1
+        printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$argv" | string collect)
     end
 
     function __ghostty_mark_output_end --on-event fish_postexec
