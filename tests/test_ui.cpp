@@ -10,6 +10,7 @@
 #include "writer.h"
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QDesktopServices>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonDocument>
@@ -147,8 +148,12 @@ class TestUi : public QObject {
         if (seen.isEmpty()) out << "nothing is written in " + panel;
         return out;
     }
+    QList<QUrl> m_opened; // in a browser, if somebody listens for that
     void print(const QByteArray &b) { QMetaObject::invokeMethod(term(), "printForTest", Q_ARG(QByteArray, b)); }
     QStringList offered() { QStringList l; for (const QVariant &v : js("palette.hits.map(h => h.title)").toList()) l << v.toString(); return l; }
+
+public slots:
+    void opened(const QUrl &url) { m_opened << url; }
 
 private slots:
     void initTestCase()
@@ -308,7 +313,8 @@ private slots:
     void updatesAreFound()
     {
         const auto from = [&](const char *name, const QByteArray &answer) { QFile f(m_dir.filePath(name)); if (f.open(QIODevice::WriteOnly)) f.write(answer); return QUrl::fromLocalFile(f.fileName()); };
-        const auto back = qScopeGuard([&] { m_app->updatesFrom({}, {}); });
+        QDesktopServices::setUrlHandler("https", this, "opened");
+        const auto back = qScopeGuard([&] { m_app->updatesFrom({}, {}); QDesktopServices::unsetUrlHandler("https"); });
         const auto heading = [&] { return js("dialog.open").toBool() ? js("dialog.heading").toString() : QString(); };
         const auto body = [&] { return js("dialog.body").toString(); };
         // One that is there already
@@ -345,6 +351,28 @@ private slots:
         QVERIFY(done.open(QIODevice::ReadOnly) && done.readAll().startsWith("updating /"));
         QTest::qWait(100);
         QCOMPARE(tabs(), before + 1);
+        // One that was downloaded looks for the next release, and does not build anything
+        const auto release = [&](const QByteArray &tag, const QByteArray &page) {
+            return from("release.json", "{\"tag_name\":\"" + tag + "\",\"html_url\":\"" + page + "\",\"body\":\"## New\\n- **Faster** `start`\\r\\n* A second thing\\n\\nand text\"}");
+        };
+        m_app->updatesFrom(release("v99.1.0", "https://github.com/masterunix/axeTerm/releases/tag/v99.1.0"), source, true);
+        act("check_updates");
+        QTRY_COMPARE(heading(), QString("axeTerm 99.1.0 is there"));
+        QVERIFY2(body().endsWith("New in it:\n• Faster start\n• A second thing"), qPrintable(body()));
+        QCOMPARE(js("dialog.verb").toString(), QString("Download"));
+        key(Qt::Key_Return);
+        QCOMPARE(m_opened, QList<QUrl>{QUrl("https://github.com/masterunix/axeTerm/releases/tag/v99.1.0")});
+        m_opened.clear();
+        m_app->updatesFrom(release("v99.1.0", "https://example.org/not/ours"), source, true);
+        act("check_updates");
+        QTRY_VERIFY(js("dialog.open").toBool());
+        key(Qt::Key_Return);
+        QTest::qWait(100);
+        QCOMPARE(m_opened, QList<QUrl>{QUrl("https://github.com/masterunix/axeTerm/releases")}); // never anywhere else
+        m_app->updatesFrom(release("v0.0.1", ""), source, true);
+        act("check_updates");
+        QTRY_COMPARE(heading(), QString("axeTerm is up to date"));
+        key(Qt::Key_Escape);
         // And what can go wrong is said
         for (const QByteArray &nonsense : {QByteArray("<html>"), QByteArray("{}"), QByteArray(R"({"status":7,"ahead_by":"x"})")}) {
             m_app->updatesFrom(from("nonsense.json", nonsense), source);
@@ -2020,7 +2048,9 @@ for line in sys.stdin:
         QTest::qWait(400);
         const int then = term()->frames();
         type("-late");
-        QTRY_VERIFY(term()->frames() > then);
+        QTRY_VERIFY(term()->screenText().contains("early-late")); // letter by letter, on a busy computer
+        QTest::qWait(400);
+        QVERIFY(term()->frames() > then);
         act("instant_replay");
         QVERIFY(js("replay.open").toBool());
         auto shown = [&] { return js("replay.view.screenText()").toString(); };
@@ -2243,8 +2273,8 @@ for line in sys.stdin:
             set("tab-position", edge);
             auto size = [&](int i) { auto *t = js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>(); return edge == QString("top") ? t->width() : t->height(); };
             for (int i : {0, 1, 3}) QTRY_VERIFY(js(QString("strip.rowAt(%1)").arg(i)).value<QQuickItem *>()); // rows are made when they are drawn
+            QTRY_VERIFY(size(0) > size(3)); // a name gets its place just before the next picture
             const double plain = size(3), first = size(0);
-            QVERIFY(first > plain);
             act("fold_group");
             QCOMPARE(order(), QString("web web - - -"));
             QCOMPARE(current(), 2); // out of what is hidden now

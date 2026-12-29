@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.masterunix.axeterm</id>
+  <name>axeTerm</name>
+  <summary>A terminal with the glow of an old screen, made for working with AI agents</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <launchable type="desktop-id">axeterm.desktop</launchable>
+  <url type="homepage">https://github.com/masterunix/axeTerm</url>
+  <description>
+    <p>axeTerm shows in every tab what goes on in it: which agent is working, which one waits for you, which command failed. It has tabs on any edge, splits, floating panes, search across all windows, instant replay, and windows that come back with what was running in them.</p>
+    <p>Its phosphor looks go from amber to e-ink, and every effect can be tuned or switched off.</p>
+  </description>
+  <categories><category>System</category><category>TerminalEmulator</category></categories>
+  <screenshots>
+    <screenshot type="default"><image>https://raw.githubusercontent.com/masterunix/axeTerm/master/docs/images/hero.webp</image></screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+</component>

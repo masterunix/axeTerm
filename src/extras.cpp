@@ -667,7 +667,8 @@ QString TerminalView::shownLine(const QByteArray &raw) const
                 if (m.capturedView() == u"\t") out += '\t';
                 from = m.capturedEnd();
             }
-            return out + QStringView(line).sliced(from);
+            out += QStringView(line).sliced(from);
+            return out;
         }
         return line.remove(other);
     }

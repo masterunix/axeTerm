@@ -1,0 +1,106 @@
+# Builds the packages people download. A tag such as v0.2.0 (scripts/release.sh makes it) puts them into a draft of that release, which is
+# published by hand. Started by hand, it only builds and tries them.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core: # the terminal core for Linux, for every x86-64 processor and every system since 2022
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: core
+        with:
+          path: deps/ghostty-vt
+          key: release-core-linux-${{ hashFiles('scripts/build-core.sh') }}
+      - if: steps.core.outputs.cache-hit != 'true'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - if: steps.core.outputs.cache-hit != 'true'
+        run: AXETERM_CPU=baseline scripts/build-core.sh -Dtarget=x86_64-linux-gnu.2.34
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core
+          path: |
+            deps/ghostty-vt/include
+            deps/ghostty-vt/lib/libghostty-vt.a
+            deps/ghostty-vt/revision
+  linux:
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: arch, on: "archlinux:latest", file: axeterm-x86_64.pkg.tar.zst, works-on: "archlinux:latest" }
+          - { kind: deb, on: "debian:trixie", file: axeterm-amd64.deb, works-on: "debian:trixie ubuntu:26.04" }
+          - { kind: rpm, on: "fedora:44", file: axeterm-x86_64.rpm, works-on: "fedora:44 fedora:latest" }
+          - { kind: portable, on: "ubuntu:22.04", file: axeterm-linux-x86_64.tar.xz, works-on: "ubuntu:22.04 ubuntu:24.04 debian:bookworm fedora:latest archlinux:latest" }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: core
+          path: deps/ghostty-vt
+      - run: docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" ${{ matrix.on }} bash /src/packaging/linux/build.sh ${{ matrix.kind }}
+      - name: Install and start it on clean systems
+        run: |
+          for system in ${{ matrix.works-on }}; do
+            docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out:ro" "$system" bash /src/packaging/linux/try.sh ${{ matrix.file }} & all+=($!)
+          done
+          for one in "${all[@]}"; do wait "$one"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.kind }}
+          path: dist/${{ matrix.file }}
+          if-no-files-found: error
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.*
+          modules: qtshadertools
+      - uses: actions/cache@v4
+        with:
+          path: deps/mac-*
+          key: release-core-mac-${{ hashFiles('scripts/build-core.sh', 'packaging/mac/build.sh') }}
+      - run: packaging/mac/build.sh
+      - run: packaging/mac/try.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-mac
+          path: dist/axeterm-macos.dmg
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [linux, mac]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          grep -q "^project(axeTerm VERSION $version " CMakeLists.txt || { echo "The tag says $version, CMakeLists.txt something else"; exit 1; }
+          awk -v v="$version" '/^## /{on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          grep -q '[a-z]' notes.md || { echo "CHANGELOG.md says nothing about $version"; exit 1; }
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$TAG" --draft --verify-tag --title "axeTerm $version" --notes-file notes.md dist/*

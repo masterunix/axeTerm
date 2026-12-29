@@ -7,8 +7,8 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network Sql ShaderTools)
-qt_standard_project_setup(REQUIRES 6.7)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network Sql ShaderTools)
+qt_standard_project_setup(REQUIRES 6.8)
 
 # Ghostty's terminal core. Point GHOSTTY_VT_PREFIX at an installed copy, or let
 # scripts/build-core.sh build the pinned revision (needs Zig).
@@ -41,7 +41,17 @@ if(EXISTS "${CMAKE_SOURCE_DIR}/.git")
         set(changed true)
     endif()
 endif()
-file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/built.h" CONTENT "#pragma once\n#define AXETERM_COMMIT \"@commit@\"\n#define AXETERM_CHANGED @changed@\n#define AXETERM_SOURCE \"@CMAKE_SOURCE_DIR@\"\n#define AXETERM_BUILD \"@CMAKE_BINARY_DIR@\"\n" @ONLY)
+option(AXETERM_RELEASE "For people to download: it looks for newer releases, and not for newer changes" OFF)
+if(AXETERM_RELEASE)
+    set(release true)
+    set(source "") # it is updated by downloading the next one, and where it was built is nobody's business
+    set(build "")
+else()
+    set(release false)
+    set(source "${CMAKE_SOURCE_DIR}")
+    set(build "${CMAKE_BINARY_DIR}")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/built.h" CONTENT "#pragma once\n#define AXETERM_RELEASE @release@\n#define AXETERM_COMMIT \"@commit@\"\n#define AXETERM_CHANGED @changed@\n#define AXETERM_SOURCE \"@source@\"\n#define AXETERM_BUILD \"@build@\"\n" @ONLY)
 target_compile_definitions(axetermcore PUBLIC AXETERM_VERSION="${PROJECT_VERSION}" GHOSTTY_STATIC)
 target_compile_options(axetermcore PRIVATE -Wall -Wextra)
 # The Qt headers are most of what there is to compile.
@@ -151,6 +161,10 @@ target_compile_definitions(axeterm-mcp PRIVATE AXETERM_VERSION="${PROJECT_VERSIO
 set_target_properties(axeterm-mcp PROPERTIES MACOSX_BUNDLE OFF)
 set_target_properties(axectl PROPERTIES AUTOMOC OFF MACOSX_BUNDLE OFF)
 
+set(AXETERM_LEAST_MACOS 13.0) # for Info.plist: what Qt itself needs, or what this is built for
+if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(AXETERM_LEAST_MACOS ${CMAKE_OSX_DEPLOYMENT_TARGET})
+endif()
 set_target_properties(axeterm PROPERTIES
     MACOSX_BUNDLE ON
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/resources/Info.plist.in"
@@ -169,6 +183,28 @@ endif()
 if(NOT APPLE)
     install(FILES resources/axeterm.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES resources/icon.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps RENAME axeterm.png)
+    install(FILES resources/io.github.masterunix.axeterm.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/axeterm)
+    # Packages for Debian and Fedora, see packaging/linux/build.sh
+    set(CPACK_PACKAGE_NAME axeterm)
+    set(CPACK_PACKAGE_VENDOR "axeTerm")
+    set(CPACK_PACKAGE_CONTACT "axeTerm <https://github.com/masterunix/axeTerm>")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/masterunix/axeTerm")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "A fast terminal with the glow of an old screen, made for working with AI agents")
+    set(CPACK_PACKAGE_DESCRIPTION "axeTerm shows in every tab what goes on in it: which agent is working, which one waits for you, which command failed. It has tabs on any edge, splits, floating panes, search across all windows, instant replay, and windows that come back with what was running in them. Its looks go from amber to e-ink, and every effect can be tuned or switched off.")
+    set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
+    set(CPACK_STRIP_FILES ON)
+    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+    set(CPACK_DEBIAN_PACKAGE_SECTION x11)
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qml6-module-qtquick, qml6-module-qtquick-window, qml6-module-qtquick-controls, qml6-module-qtquick-templates, qml6-module-qtquick-dialogs, qml6-module-qtquick-effects, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript, qml6-module-qt-labs-folderlistmodel, qt6-wayland")
+    set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qml6-module-qtwebengine, libsecret-tools, git")
+    set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+    set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-or-later")
+    set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtdeclarative")
+    set(CPACK_RPM_PACKAGE_SUGGESTS "qt6-qtwebengine, libsecret, git")
+    set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION /usr/share/applications /usr/share/icons /usr/share/icons/hicolor /usr/share/icons/hicolor/256x256 /usr/share/icons/hicolor/256x256/apps /usr/share/metainfo /usr/share/licenses)
+    include(CPack)
 endif()
 
 option(AXETERM_TESTS "Build the tests" ON)

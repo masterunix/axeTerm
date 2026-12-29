@@ -833,8 +833,10 @@ Window {
             App.checkForUpdates(r => {
                 if (r.wrong) { ask("Check for updates", r.wrong, "Open the page", () => App.openOutside(page)); return }
                 if (r.state === "current") { ask("axeTerm is up to date", "You have version " + App.version() + ", and there is nothing newer.", "OK", null); return }
+                const cut = c => "• " + (c.length > 58 ? c.slice(0, 57) + "…" : c)
+                if (r.version) { ask("axeTerm " + r.version + " is there", "You have " + App.version() + (r.changes.length ? ". New in it:\n" + r.changes.slice(0, 8).map(cut).join("\n") : "."), "Download", () => App.openOutside(r.page)); return }
                 const cmd = App.updateCommand(), shown = r.changes.slice(0, 7), more = r.count - shown.length
-                ask(r.count > 1 ? r.count + " changes since your version" : "One change since your version", shown.map(c => "• " + (c.length > 58 ? c.slice(0, 57) + "…" : c)).join("\n") + (more > 0 ? "\n… and " + more + " more" : "")
+                ask(r.count > 1 ? r.count + " changes since your version" : "One change since your version", shown.map(cut).join("\n") + (more > 0 ? "\n… and " + more + " more" : "")
                     + (cmd ? "\n\nAn update is built and tested in a tab, and installed if all is well." : ""), cmd ? "Update" : "Open the page", () => {
                     if (!cmd) { App.openOutside(page); return }
                     newTab("", cmd)

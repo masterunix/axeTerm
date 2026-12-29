@@ -1,0 +1,21 @@
+# axeTerm for Arch Linux and what is built on it
+pkgname=axeterm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="A fast terminal with the glow of an old screen, made for working with AI agents"
+arch=(x86_64)
+url="https://github.com/masterunix/axeTerm"
+license=(GPL-3.0-or-later)
+depends=(qt6-base qt6-declarative layer-shell-qt wayland hicolor-icon-theme)
+makedepends=(cmake git qt6-shadertools zig)
+optdepends=("qt6-webengine: web pages in panes" "libsecret: passwords in the keychain" "git: branch and changes in the status bar" "tmux: its windows as tabs")
+options=(!debug)
+source=("axeTerm-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=(SKIP)
+build() {
+    cd "axeTerm-$pkgver"
+    [ -f deps/ghostty-vt/lib/libghostty-vt.a ] || AXETERM_CPU=baseline scripts/build-core.sh
+    cmake -S . -B out -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DAXETERM_RELEASE=ON -DAXETERM_TESTS=OFF
+    cmake --build out
+}
+package() { DESTDIR="$pkgdir" cmake --install "axeTerm-$pkgver/out"; }

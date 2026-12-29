@@ -96,12 +96,13 @@ public:
     Q_INVOKABLE QStringList sshHosts() const; // from ~/.ssh/config
     Q_INVOKABLE QString sshCommand(const QString &host) const;
     Q_INVOKABLE QString clipboardText() const;
-    // Asks GitHub what is new since this version. then({ state: "newer" or "current", count, changes: the latest first } or { wrong })
+    // Asks GitHub what is new since this version. then({ state: "newer" or "current", count, changes: the latest first } or { wrong }).
+    // One that was downloaded asks for the latest release instead: { state, version, changes: what its notes say, page }
     Q_INVOKABLE void checkForUpdates(const QJSValue &then);
     Q_INVOKABLE QString updateCommand() const;      // what brings the newest version, for a tab; nothing if that cannot be done here
     void lookForUpdates();                          // once a day, if the settings want that
     Q_INVOKABLE static QString version();           // and what it was built from
-    void updatesFrom(const QUrl &answer, const QString &source) { m_updates = answer; m_source = source; } // for the tests
+    void updatesFrom(const QUrl &answer, const QString &source, bool release = false) { m_updates = answer; m_source = source; m_release = release; } // for the tests
     Q_INVOKABLE void copyText(const QString &text, const QString &html = {});
     Q_INVOKABLE QString writeText(const QString &file, const QString &text); // what went wrong
     Q_INVOKABLE bool place(QQuickWindow *w, const QString &where); // centered; top, bottom, left, right: at that edge, with full- before it all along it. False where the desktop decides that
@@ -178,6 +179,7 @@ private:
     void askForUpdates(const std::function<void(const QVariantMap &)> &tell);
     class QNetworkAccessManager *m_net = nullptr;
     QUrl m_updates;
+    bool m_release = false;
     QString m_source;
     // These files are written in the background, and other axeTerms write them as well
     QStringList m_visited; // folders, since the list was last written

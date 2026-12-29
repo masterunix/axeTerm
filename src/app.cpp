@@ -411,8 +411,12 @@ void App::toggleDropDown()
         L::Anchors a = across ? L::Anchors(L::AnchorLeft | L::AnchorRight) : L::Anchors(L::AnchorTop | L::AnchorBottom);
         a |= edge == "top" ? L::AnchorTop : edge == "bottom" ? L::AnchorBottom : edge == "left" ? L::AnchorLeft : L::AnchorRight;
         l->setAnchors(a);
-        l->setDesiredSize(across ? QSize(0, size.height()) : QSize(size.width(), 0));
-        l->setWantsToBeOnActiveScreen(where == "mouse"); // only the compositor knows where that is
+        [&](auto *l) { // that of Debian 13 has neither: it goes by the size of the window, and knows the other by an older name
+            if constexpr (requires { l->setDesiredSize(QSize()); }) l->setDesiredSize(across ? QSize(0, size.height()) : QSize(size.width(), 0));
+            // Only the compositor knows where the mouse is.
+            if constexpr (requires { l->setWantsToBeOnActiveScreen(true); }) l->setWantsToBeOnActiveScreen(where == "mouse");
+            else l->setScreenConfiguration(where == "mouse" ? std::remove_pointer_t<decltype(l)>::ScreenFromCompositor : std::remove_pointer_t<decltype(l)>::ScreenFromQWindow);
+        }(l);
         if (where != "mouse") w->setScreen(screen);
         w->show();
         w->requestActivate();
