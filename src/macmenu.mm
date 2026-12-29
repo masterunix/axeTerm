@@ -10,6 +10,7 @@
 #include <QTimer>
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <objc/runtime.h>
 
 static constexpr NSInteger kOurs = 7717; // the other entries are the system's: dictation, emoji, where windows go, the list of them
 
@@ -39,6 +40,21 @@ static constexpr NSInteger kOurs = 7717; // the other entries are the system's: 
 {
     const NSInteger at = [self.bar indexOfItemWithSubmenu:menu];
     if (self.owner && at >= 0) self.owner->update(int(at));
+}
+// The services of other programs: look up, translate, make a note of it. Those that give back a text type it, as with iTerm2.
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board types:(NSArray<NSPasteboardType> *)types
+{
+    const QString s = self.owner ? self.owner->selected() : QString();
+    if (s.isEmpty()) return NO;
+    [board clearContents];
+    return [board setString:s.toNSString() forType:NSPasteboardTypeString];
+}
+- (BOOL)readSelectionFromPasteboard:(NSPasteboard *)board
+{
+    NSString *s = [board stringForType:NSPasteboardTypeString];
+    if (!s.length || !self.owner) return NO;
+    self.owner->insert(QString::fromNSString(s));
+    return YES;
 }
 - (void)reopen:(NSAppleEventDescriptor *)event withReply:(NSAppleEventDescriptor *)reply { if (self.owner) self.owner->reopen(); }
 // Without this all menus would be made anew for every key with cmd. What is in them already is looked through all the same.
@@ -140,6 +156,16 @@ static void fill(NSMenu *menu, const QVariantList &wanted, AxeTermMenus *target)
     }
 }
 
+// macOS asks one after the other who has text for a service, or would take some, and the app's delegate last. That is Qt's, which has no answer.
+static __weak AxeTermMenus *g_forServices;
+static id forServices(id, SEL, NSPasteboardType gives, NSPasteboardType takes)
+{
+    const auto text = [](NSPasteboardType t) { return [t isEqualToString:NSPasteboardTypeString] || [t isEqualToString:@"public.utf8-plain-text"]; };
+    AxeTermMenus *us = g_forServices;
+    if (!us.owner || (!gives && !takes) || (gives && !text(gives)) || (takes && !text(takes))) return nil;
+    return gives && us.owner->selected().isEmpty() ? nil : us;
+}
+
 QVariantList MacMenu::tree(int menu)
 {
     QVariant all;
@@ -179,6 +205,9 @@ MacMenu::MacMenu(QQmlEngine *engine, QObject *parent) : QObject(parent)
                 if (w.visible && w.canBecomeMainWindow && !w.excludedFromWindowsMenu) [NSApp addWindowsItem:w title:w.title filename:NO];
         }
     }
+    g_forServices = (__bridge AxeTermMenus *)m_target;
+    if (NSApp.delegate) class_addMethod(object_getClass(NSApp.delegate), @selector(validRequestorForSendType:returnType:), IMP(forServices), "@@:@@"); // stays as it is if it is there already
+    [NSApp registerServicesMenuSendTypes:@[NSPasteboardTypeString] returnTypes:@[NSPasteboardTypeString]];
     // A click on the icon in the Dock. Qt only says that it is active, which it may have been before.
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:(__bridge AxeTermMenus *)m_target andSelector:@selector(reopen:withReply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
     connect(Config::instance(), &Config::changed, this, [this] { update(); secure(); });
@@ -230,6 +259,13 @@ void MacMenu::run(const QString &action)
     else QTimer::singleShot(0, this, go);                    // once the menu is gone
 }
 
+QString MacMenu::selected()
+{
+    QVariant s;
+    return m_menus && QMetaObject::invokeMethod(m_menus, "selected", Q_RETURN_ARG(QVariant, s)) ? s.toString() : QString();
+}
+
+void MacMenu::insert(const QString &text) { if (m_menus) QMetaObject::invokeMethod(m_menus, "insert", Q_ARG(QVariant, text)); }
 void MacMenu::reopen() { if (m_menus) QMetaObject::invokeMethod(m_menus, "reopen"); }
 
 void MacMenu::secure()

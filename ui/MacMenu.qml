@@ -446,6 +446,9 @@ QtObject {
                 on: e.on ? ask(e.on, false) === true : false, can: e.can ? ask(e.can, false) === true : !!w || !!e.native || e.always === true }
         })
     }
+    // For the services of other programs. Whoever has selected a whole book does not want to wait for a menu
+    function selected() { const w = App.frontWindow(), t = w ? w.term : null; return t && t.hasSelection ? t.selectedText().slice(0, 1000000) : "" }
+    function insert(text) { const w = App.frontWindow(); if (w && w.term) w.term.pasteText(text) }
     // Somebody clicked on the icon in the Dock
     function reopen() { const w = App.frontWindow(); if (w) w.comeForward(); else App.newWindow() }
     function run(action) {

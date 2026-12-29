@@ -14,6 +14,8 @@ public:
     void update(int menu = -1);          // one of them is about to be seen, or all
     void run(const QString &action);     // somebody chose this
     void reopen();                       // or clicked on the icon in the Dock
+    QString selected();                  // for the services of other programs
+    void insert(const QString &text);    // what one of them made of it
     static bool isDefaultTerminal();
     static bool makeDefaultTerminal(bool ours); // or that of Apple again
 

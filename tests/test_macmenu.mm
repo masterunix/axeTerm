@@ -161,6 +161,30 @@ private slots:
         qInfo("all menus made anew: %.1f ms", double(t.nsecsElapsed()) / 20e6);
         QVERIFY(t.elapsed() < 20 * 100);
     }
+    // What is selected goes to the services of other programs, and what they make of it is typed
+    void servicesGetTheSelection()
+    {
+        const auto asked = [](NSString *gives, NSString *takes) { return [NSApp validRequestorForSendType:gives returnType:takes]; };
+        QTRY_VERIFY(js("!!term").toBool());
+        js("term.clearSelection()");
+        QVERIFY(asked(NSPasteboardTypeString, nil) == nil); // nothing to give
+        QVERIFY(asked(nil, NSPasteboardTypeString) != nil);
+        js("term.printForTest(\"for a service\")");
+        QTRY_VERIFY(js("term.screenText()").toString().contains("for a service"));
+        js("term.selectAll()");
+        id<NSServicesMenuRequestor> us = asked(NSPasteboardTypeString, nil);
+        QVERIFY(us != nil);
+        QVERIFY(asked(NSPasteboardTypePNG, nil) == nil);
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName]; // not the one of whoever runs this
+        QVERIFY([us writeSelectionToPasteboard:board types:@[NSPasteboardTypeString]]);
+        QCOMPARE(QString::fromNSString([board stringForType:NSPasteboardTypeString]).trimmed(), QString("for a service"));
+        [board clearContents];
+        [board setString:@"made of it" forType:NSPasteboardTypeString];
+        QVERIFY([us readSelectionFromPasteboard:board]);
+        QTRY_VERIFY(js("term.screenText()").toString().contains("made of it")); // cat says it again
+        [board releaseGlobally];
+        js("term.clearSelection()");
+    }
     // The last window is closed, axeTerm is still in the Dock, and somebody clicks there
     void aClickOnTheIcon()
     {
