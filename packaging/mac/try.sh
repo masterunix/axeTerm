@@ -19,5 +19,11 @@ if [ -n "${CI:-}" ]; then # the way the Finder opens it, with a folder. Only whe
     for _ in $(seq 80); do "$ctl" list 2>/dev/null | grep -q "/a folder" && break; sleep .5; done
     "$ctl" list | tee /dev/stderr | grep -q "/a folder" || { echo "\"open -a\" does not bring it to the folder" >&2; exit 1; }
     [ "$("$ctl" list | grep -o '"pane":' | wc -l)" -eq 1 ] || { echo "there is an empty tab beside it" >&2; exit 1; }
-    pkill -x axeterm; echo "\"open -a\" opens a folder"
+    echo "\"open -a\" opens a folder"
+    "$ctl" action close_window > /dev/null; for _ in $(seq 40); do "$ctl" list 2>/dev/null | grep -q '"pane":' || break; sleep .5; done; sleep 1
+    pgrep -x axeterm > /dev/null || { echo "it does not stay in the Dock without a window" >&2; exit 1; }
+    open -a "$app" # says the same to one that runs as a click on its icon
+    for _ in $(seq 40); do "$ctl" list 2>/dev/null | grep -q '"pane":' && break; sleep .5; done
+    "$ctl" list | grep -q '"pane":' || { echo "a click on the icon does not open a window" >&2; exit 1; }
+    pkill -x axeterm; echo "it stays in the Dock, and a click there opens a window"
 fi
