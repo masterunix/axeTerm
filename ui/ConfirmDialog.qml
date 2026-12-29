@@ -10,11 +10,14 @@ Item {
     property string body
     property string verb
     property var then: null
+    property string picture // left of the text
+    readonly property alias pictureItem: shown
+    readonly property alias bodyItem: said
     property bool careful: false // Enter is what one presses without thinking
     signal done()
     anchors.fill: parent
     visible: open
-    function show(h, b, v, f, c) { careful = c === true; heading = h; body = b; verb = v; then = f; open = true; forceActiveFocus() }
+    function show(h, b, v, f, c, p) { careful = c === true; picture = p || ""; heading = h; body = b; verb = v; then = f; open = true; forceActiveFocus() }
     function finish(yes) { open = false; done(); if (yes && then) then(); then = null }
     Keys.onEscapePressed: finish(false)
     Keys.onReturnPressed: if (!careful) finish(true)
@@ -30,10 +33,18 @@ Item {
         Column {
             id: col
             x: 20; y: 20; width: parent.width - 40; spacing: 12
-            Text { textFormat: Text.PlainText; text: dialog.heading; color: dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
-            Text {
-                width: parent.width; text: dialog.body; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere; maximumLineCount: 10; elide: Text.ElideRight
-                color: dialog.cfg.foreground; opacity: 0.75; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12 }
+            Row {
+                width: parent.width; spacing: 16
+                Image { id: shown; visible: dialog.picture !== ""; source: dialog.picture; width: 64; height: 64; mipmap: true }
+                Column {
+                    width: parent.width - (shown.visible ? shown.width + parent.spacing : 0); spacing: 12
+                    Text { textFormat: Text.PlainText; text: dialog.heading; color: dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 15; bold: true } }
+                    Text {
+                        id: said
+                        width: parent.width; text: dialog.body; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 10; elide: Text.ElideRight
+                        color: dialog.cfg.foreground; opacity: 0.75; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12 }
+                    }
+                }
             }
             Row {
                 anchors.right: parent.right; spacing: 8

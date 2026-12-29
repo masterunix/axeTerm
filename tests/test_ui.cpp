@@ -3271,6 +3271,38 @@ for line in sys.stdin:
         QVERIFY(term()->screenText().contains("typed"));
     }
     // A folder dropped on the icon of a Mac, "open -a axeterm", or a link
+    // The edge of the axe has the colors of the looks. One that changes needs a new icon: scripts/draw-icon.py
+    void iconHasTheColorsOfTheLooks()
+    {
+        for (const int size : {16, 24, 32, 48, 64, 96, 128, 256}) QCOMPARE(QImage(QString(":/axeterm/icons/%1.png").arg(size)).size(), QSize(size, size));
+        const QImage icon(":/axeterm/icons/256.png");
+        const auto pixel = [&](int column, int row) { return QColor(icon.pixel(40 + 8 * column + 4, 48 + 8 * row + 4)).name(); }; // the axe has 22 x 20
+        const QList<QPair<QString, int>> edge = {{"amber", 2}, {"green", 4}, {"ibm-3278", 7}, {"neon-cyan", 10}, {"deep-blue", 14}, {"ghost", 17}, {"plasma", 19}};
+        for (const auto &[look, column] : edge) {
+            act("look:" + look);
+            QCOMPARE(pixel(column, 2), m_cfg->value("text-color").toString());
+        }
+        QCOMPARE(pixel(10, 10), QString("#ffffff"));
+        act("about"); // shows it, and other questions do not
+        QVERIFY(js("dialog.open && dialog.pictureItem.visible && dialog.pictureItem.status === Image.Ready").toBool());
+        key(Qt::Key_Escape);
+        js("ask('One', 'Two', 'Three', null)");
+        QVERIFY(js("dialog.open && !dialog.pictureItem.visible").toBool());
+        key(Qt::Key_Escape);
+    }
+
+    // Two of these words do not fit into a line. Broken anywhere, all three would only take two lines
+    void questionsKeepWordsWhole()
+    {
+        js("ask('One', Array(3).fill('w'.repeat(30)).join(' '), 'OK', null)");
+        QCOMPARE(js("dialog.bodyItem.lineCount").toInt(), 3);
+        key(Qt::Key_Escape);
+        js("ask('One', '/' + 'folder/'.repeat(20), 'OK', null)"); // nothing to break it at
+        QVERIFY(js("dialog.bodyItem.lineCount").toInt() > 1);
+        QVERIFY(js("dialog.bodyItem.contentWidth <= dialog.bodyItem.width").toBool());
+        key(Qt::Key_Escape);
+    }
+
     void openedFromOutside()
     {
         const auto give = [](const QUrl &url) { QFileOpenEvent e(url); QCoreApplication::sendEvent(qApp, &e); };

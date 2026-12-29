@@ -837,7 +837,7 @@ Window {
             break
         }
         case "reset_size": t.resetFont(); if (visibility === Window.Windowed && !locked.width) { width = Config.opts.windowWidth; height = Config.opts.windowHeight } break
-        case "about": ask("axeTerm " + App.version(), "A fast, modern terminal with the glow of a CRT.\nFree software under the GPL, version 3 or later.", "Web page", () => App.openOutside("https://github.com/masterunix/axeTerm")); break
+        case "about": dialog.show("axeTerm " + App.version(), "A fast, modern terminal with the glow of a CRT.\nFree software under the GPL, version 3 or later.", "Web page", () => App.openOutside("https://github.com/masterunix/axeTerm"), false, "qrc:/axeterm/icons/" + (Screen.devicePixelRatio > 1 ? 128 : 64) + ".png"); break
         case "help": App.openOutside("https://github.com/masterunix/axeTerm/" + (arg === "licenses" ? "#license" : "blob/master/docs/configuration.md" + (arg ? "#" + arg : ""))); break
         case "make_default": {
             const ours = arg !== "other"

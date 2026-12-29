@@ -1,4 +1,4 @@
-<p align="center"><img src="resources/icon.svg" width="120" alt=""></p>
+<p align="center"><img src="resources/icons/256.png" width="128" alt=""></p>
 
 <h1 align="center">axeTerm</h1>
 

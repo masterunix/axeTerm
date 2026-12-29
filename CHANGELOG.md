@@ -1,5 +1,12 @@
 # What is new
 
+## 0.1.2
+
+- A new icon: an axe made of glowing pixels, its edge in the colors of the looks. It is drawn for every size by itself, and the window "About axeTerm" shows it too
+- On a Mac, the icon in the Dock is as large as those of the other apps
+- Questions and messages no longer break words in the middle
+- A smaller download of the source: what was left of cool-retro-term's own program is gone
+
 ## 0.1.1
 
 - On a Mac, axeTerm stays in the Dock when its last window is closed, and a click there opens a new one

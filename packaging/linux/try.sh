@@ -17,4 +17,5 @@ esac
 . /etc/os-release; echo "$(basename "$p") on ${PRETTY_NAME:-$ID}"
 for f in axeterm axectl axeterm-mcp; do missing=$(ldd "$(readlink -f "$bin/$f")" | grep "not found" || true); [ -z "$missing" ] || { echo "$f misses $missing" >&2; exit 1; }; done
 for f in axeterm axectl axeterm-mcp; do if grep -aoE "/(home|Users)/[a-z]+/[ -~]{0,60}" "$(readlink -f "$bin/$f")" | grep -v "^/home/linuxbrew/" | sort -u; then echo "$f tells where it was built" >&2; exit 1; fi; done
+for s in 16 24 32 48 64 96 128 256 512; do [ -s "${bin%/bin}/share/icons/hicolor/${s}x$s/apps/axeterm.png" ] || { echo "no icon of $s pixels" >&2; exit 1; }; done
 bash /src/packaging/works.sh "$bin"

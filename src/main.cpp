@@ -170,7 +170,11 @@ int main(int argc, char *argv[])
     }
 
     QGuiApplication::setDesktopFileName(cli.value(cls));
-    QGuiApplication::setWindowIcon(QIcon(":/axeterm/icon.png"));
+#ifndef Q_OS_MACOS // the Dock has that of the app, which leaves as much room around it as everybody else's
+    QIcon icon;
+    for (const int size : {16, 24, 32, 48, 64, 96, 128, 256}) icon.addFile(QString(":/axeterm/icons/%1.png").arg(size));
+    QGuiApplication::setWindowIcon(icon);
+#endif
     QGuiApplication::setQuitOnLastWindowClosed(false);
     QQuickStyle::setStyle("Basic");
     ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, reinterpret_cast<const void *>(&decodePng));
