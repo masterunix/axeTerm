@@ -1,0 +1,16 @@
+# By itself, because GitHub often has no Mac to spare: after 15 minutes without one this fails, and that says nothing about axeTerm.
+name: Mac
+on:
+  push:
+    branches: [master]
+  pull_request:
+concurrency: # one at a time; a newer push replaces one that waits
+  group: mac-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+    with:
+      os: macos-15

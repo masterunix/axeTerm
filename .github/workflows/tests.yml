@@ -1,0 +1,32 @@
+# Builds axeTerm on one system and runs all its tests. ci.yml and mac.yml say on which.
+name: Tests
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: 6.10.*
+          modules: qtshadertools
+      - uses: actions/cache@v4
+        with:
+          path: deps/ghostty-vt
+          key: core-${{ inputs.os }}-${{ hashFiles('scripts/build-core.sh') }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y gdb zsh fish libgl1-mesa-dev libgl1-mesa-dri libxkbcommon-dev xvfb
+      - run: test -f deps/ghostty-vt/lib/libghostty-vt.a || AXETERM_CPU=baseline scripts/build-core.sh
+      - run: cmake -S . -B out -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build out --parallel "$(getconf _NPROCESSORS_ONLN)"
+      - run: ctest --test-dir out --output-on-failure --parallel 3
