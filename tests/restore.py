@@ -2083,6 +2083,45 @@ def arrangedAll(w):
     assert len({p["pane"] for p in a.panes()}) == 12 and len(own.panes()) == 1
 
 
+def withoutWindow(w):
+    """With keep-running an axeTerm stays when its last window is closed, and opens one again when somebody wants it. One that was opened for a program ends with it."""
+    with open(w.home + "/config", "a") as f:
+        f.write("keep-running = true\n")
+    w.start("-e", "sleep", "1").ends()
+    a = w.start()
+    a.first()
+    ask = lambda *args: subprocess.run([BUILD + "/axeterm", *args, "--config", w.home + "/config"], env=w.env, capture_output=True, text=True, timeout=10)
+    a.act("close_window")
+    w.wait(lambda: not a.panes(), "the end of the window")
+    time.sleep(0.5)
+    assert a.p.poll() is None, "it is gone"
+    ask("--action", "new_window")
+    w.wait(lambda: len(a.panes()) == 1, "a window again")
+    a.act("close_window")
+    w.wait(lambda: not a.panes(), "the end of that one")
+    ask("--restart")  # there is nothing to keep, and whoever wants a window next gets the new version
+    a.ends()
+
+
+def withoutScreen(w):
+    """Over ssh there is no screen. What only says something, or tells it to the axeTerm that runs, works all the same."""
+    a = w.start()
+    a.first()
+    bare = {k: v for k, v in w.env.items() if k not in ("QT_QPA_PLATFORM", "WAYLAND_DISPLAY", "DISPLAY")}
+    run = lambda *args: subprocess.run([BUILD + "/axeterm", *args], env=bare, capture_output=True, text=True, timeout=10)
+    r = run("--version")
+    assert r.returncode == 0 and r.stdout.startswith("axeTerm "), r
+    r = run("--help")
+    assert r.returncode == 0 and "--drop-down" in r.stdout, r
+    r = run("--action", "new_tab")
+    assert r.returncode == 0, r
+    w.wait(lambda: len(a.panes()) == 2, "the new tab")
+    a.act("quit")
+    a.ends()
+    r = run("--action=new_tab")
+    assert r.returncode == 1 and "not running" in r.stderr, r
+
+
 def switchedOff(w):
     with open(w.home + "/config", "a") as f:
         f.write("restore-session = false\n")
@@ -2454,7 +2493,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

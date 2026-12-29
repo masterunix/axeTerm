@@ -40,6 +40,7 @@ static constexpr NSInteger kOurs = 7717; // the other entries are the system's: 
     const NSInteger at = [self.bar indexOfItemWithSubmenu:menu];
     if (self.owner && at >= 0) self.owner->update(int(at));
 }
+- (void)reopen:(NSAppleEventDescriptor *)event withReply:(NSAppleEventDescriptor *)reply { if (self.owner) self.owner->reopen(); }
 // Without this all menus would be made anew for every key with cmd. What is in them already is looked through all the same.
 - (BOOL)menuHasKeyEquivalent:(NSMenu *)menu forEvent:(NSEvent *)event target:(id *)target action:(SEL *)action { return NO; }
 @end
@@ -178,6 +179,8 @@ MacMenu::MacMenu(QQmlEngine *engine, QObject *parent) : QObject(parent)
                 if (w.visible && w.canBecomeMainWindow && !w.excludedFromWindowsMenu) [NSApp addWindowsItem:w title:w.title filename:NO];
         }
     }
+    // A click on the icon in the Dock. Qt only says that it is active, which it may have been before.
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:(__bridge AxeTermMenus *)m_target andSelector:@selector(reopen:withReply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
     connect(Config::instance(), &Config::changed, this, [this] { update(); secure(); });
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, &MacMenu::secure);
     secure();
@@ -187,6 +190,7 @@ MacMenu::~MacMenu()
 {
     if (m_secure) DisableSecureEventInput();
     if (!m_target) return;
+    [NSAppleEventManager.sharedAppleEventManager removeEventHandlerForEventClass:kCoreEventClass andEventID:kAEReopenApplication];
     AxeTermMenus *target = (__bridge_transfer AxeTermMenus *)m_target;
     target.owner = nullptr;
 }
@@ -225,6 +229,8 @@ void MacMenu::run(const QString &action)
     if (NSApp.currentEvent.type == NSEventTypeKeyDown) go(); // before what is typed next
     else QTimer::singleShot(0, this, go);                    // once the menu is gone
 }
+
+void MacMenu::reopen() { if (m_menus) QMetaObject::invokeMethod(m_menus, "reopen"); }
 
 void MacMenu::secure()
 {

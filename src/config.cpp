@@ -94,7 +94,7 @@ const QList<Def> &defs()
         {"custom-shader", QString()},     // Shadertoy-style files, separated by commas
         {"custom-shader-animation", true},
         {"undo-timeout", 5},              // seconds a closed tab lives on
-        {"keep-running", false},          // without a window, for --toggle
+        {"keep-running", kMac},           // without a window: for --toggle, and in the Dock of a Mac
         {"secure-keyboard-entry", false}, // a Mac: no other program hears what is typed
         {"notify-focused", false},
         {"text-blink", true},

@@ -113,7 +113,13 @@ int main(int argc, char *argv[])
         argv[i] = nullptr;
         argc = i;
     }
-    QGuiApplication app(argc, argv);
+    // Some only say something, or tell it to the axeTerm that runs. That works without a screen as well, as over ssh.
+    static const auto talks = [](const char *word) {
+        const QByteArray w = QByteArray(word).split('=').value(0);
+        for (const char *one : {"-v", "--version", "-h", "--help", "--help-all", "--restart", "--action", "--save-arrangement"}) if (w == one) return true;
+        return false;
+    };
+    const std::unique_ptr<QCoreApplication> app(std::any_of(argv + 1, argv + argc, talks) ? new QCoreApplication(argc, argv) : new QGuiApplication(argc, argv));
 
     QCommandLineParser cli;
     cli.setApplicationDescription("A fast, modern terminal with the glow of a CRT.");
@@ -137,7 +143,7 @@ int main(int argc, char *argv[])
     for (QCommandLineOption *o : {&adopt, &revive}) o->setFlags(QCommandLineOption::HiddenFromHelp);
     cli.addOptions({renew, adopt, revive, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
-    cli.process(app);
+    cli.process(*app);
 
     if (cli.isSet(renew)) {
         const auto found = running(); // all of them before the first is asked, or the one that takes its place could be asked as well

@@ -220,6 +220,9 @@ void App::remote(const QString &line)
             if (what.startsWith("ai_") || what == "agents") QMetaObject::invokeMethod(w, "comeForward");
             emit action(w, what);
         }
+        // Without a window, see "keep-running"
+        else if (what == "new_window" || what == "new_tab") newWindow();
+        else if (what == "restart_axeterm" || what == "quit") QTimer::singleShot(0, qApp, &QCoreApplication::quit); // there is nothing to keep: whoever wants one next gets the new version
     }
 }
 
@@ -507,7 +510,8 @@ void App::windowClosed(QQuickWindow *w, bool ended, bool killed)
     forget(w);
     countBells();
     w->deleteLater();
-    if (m_windows.isEmpty() && !Config::instance()->value("keep-running").toBool()) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+    // One that was opened for a program ends with that, whatever the settings say
+    if (m_windows.isEmpty() && (m_session->kind() == Session::Own || !Config::instance()->value("keep-running").toBool())) QTimer::singleShot(0, qApp, &QCoreApplication::quit);
 }
 
 void App::quitAll()

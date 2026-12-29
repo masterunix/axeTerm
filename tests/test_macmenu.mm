@@ -161,6 +161,21 @@ private slots:
         qInfo("all menus made anew: %.1f ms", double(t.nsecsElapsed()) / 20e6);
         QVERIFY(t.elapsed() < 20 * 100);
     }
+    // The last window is closed, axeTerm is still in the Dock, and somebody clicks there
+    void aClickOnTheIcon()
+    {
+        QVERIFY(m_cfg->value("keep-running").toBool());
+        m_win->setProperty("closing", true);
+        m_win->close();
+        QTRY_COMPARE(m_app->windows().size(), 0);
+        m_app->firstWindow = {{"visible", false}}; // like everything in here
+        NSAppleEventDescriptor *click = [NSAppleEventDescriptor appleEventWithEventClass:kCoreEventClass eventID:kAEReopenApplication
+            targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+        QVERIFY([click sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:nil]);
+        QTRY_COMPARE(m_app->windows().size(), 1);
+        m_win = qobject_cast<QQuickWindow *>(m_app->windows().value(0).value<QObject *>());
+        QVERIFY(m_win && !m_win->isVisible());
+    }
     void cleanupTestCase()
     {
         m_win->setProperty("closing", true);

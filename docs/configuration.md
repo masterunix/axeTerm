@@ -105,7 +105,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `split-divider-width` | `1` | |
 | `split-preserve-zoom` | `false` | Stay zoomed when splitting |
 | `undo-timeout` | `5` | Seconds a closed tab keeps running, so that reopening it brings back the same shell |
-| `keep-running` | `false` | Stay in the background without a window, ready for `--toggle` |
+| `keep-running` | `false` (macOS `true`) | Stay when the last window is closed: ready for `--toggle`, and on a Mac in the Dock, where a click opens a new one |
 | `secure-keyboard-entry` | `false` | macOS: while axeTerm is in front, no other program hears what you type. Also in the axeTerm menu |
 | `window-padding-x` `window-padding-y` | `-1` | Sides, and top and bottom; -1 goes by `window-padding` |
 | `window-padding-balance` | `false` | Centers the text in what is left over |

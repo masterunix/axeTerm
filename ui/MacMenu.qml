@@ -446,11 +446,14 @@ QtObject {
                 on: e.on ? ask(e.on, false) === true : false, can: e.can ? ask(e.can, false) === true : !!w || !!e.native || e.always === true }
         })
     }
+    // Somebody clicked on the icon in the Dock
+    function reopen() { const w = App.frontWindow(); if (w) w.comeForward(); else App.newWindow() }
     function run(action) {
         const w = App.frontWindow()
         if (action.startsWith("call:")) { const [, at, n] = action.split(":"); const f = (calls[at] || [])[n]; if (f) f() }
         else if (w) w.fromMenu(action)
-        else if (action === "quit") Qt.quit()
+        else if (action === "quit" || action === "restart_axeterm") Qt.quit()
+        else if (action.startsWith("make_default")) App.makeDefaultTerminal(!action.endsWith(":other"))
         else if (action.startsWith("help")) App.openOutside("https://github.com/masterunix/axeTerm")
         else App.newWindow()
     }
