@@ -26,6 +26,7 @@
 #include <atomic>
 #include <csignal>
 #include <dlfcn.h>
+#include <future>
 #include <thread>
 #include <sys/resource.h>
 #include <sys/time.h>
@@ -942,6 +943,81 @@ private slots:
         t->printForTest("\x1b]133;A\x07\r\n$ \x1b]133;B\x07last\r\n\x1b]133;C\x07" "9\r\n\x1b]133;D;0\x07\x1b]133;A\x07\r\n$ ");
         QCOMPARE(t->runs(false).size(), 42);
         QCOMPARE(t->runs(false).last().toMap()["command"].toString(), QString("last"));
+    }
+    // The first prompt after "clear" is in the row where "clear" was typed, and that row is its own from then on.
+    void clearLeavesNoMark()
+    {
+        auto *t = record("");
+        const auto run = [&](const QByteArray &command, const QByteArray &output, const QByteArray &code) {
+            t->printForTest("\x1b]133;A\x07$ \x1b]133;B\x07" + command + "\r\n\x1b]133;C\x07" + output + "\x1b]133;D;" + code + "\x07");
+        };
+        const auto marked = [&] {
+            bool alternate = false;
+            QStringList l;
+            const QByteArray all = t->contents(&alternate);
+            for (const QJsonValue &m : QJsonDocument::fromJson(all.left(all.indexOf('\n'))).object().value("marks").toArray()) l << QString("%1 %2 %3").arg(m["l"].toInt()).arg(m["command"].toString()).arg(m["exit"].toInt());
+            return l;
+        };
+        t->printForTest("\x1b[2J\x1b[H");
+        run("first", "1\r\n2\r\n", "0");
+        run("clear", "\x1b[H\x1b[2J", "0");
+        run("clear", "\x1b[H\x1b[2J", "0");
+        run("make", "3\r\n4\r\n", "2");
+        t->printForTest("\x1b]133;A\x07$ \x1b]133;B\x07");
+        QCOMPARE(marked(), (QStringList{"0 make 2", "3  -1"}));
+        // A note in the row stays, and so does the order when the text is put back
+        t->addMark("look here");
+        const QStringList before = marked();
+        QVERIFY(t->fold("all") > 0);
+        QVERIFY(t->unfold(-1));
+        QCOMPARE(marked(), before);
+        QCOMPARE(t->runs(false).size(), 1);
+        QCOMPARE(t->runs(false).at(0).toMap()["exit_code"].toInt(), 2);
+    }
+    // After folding, and in a new window after a restart, the text is put back. What is typed at the prompt has to be known as that
+    // afterwards: suggestions go by it, and the question before a command one does not want to run by accident.
+    void whatIsTypedStaysKnown()
+    {
+        auto *t = record("");
+        const QByteArray prompt = "\x1b]133;A\x07\x1b[1m$ \x1b[0m\x1b]133;B\x07";
+        const auto last = [&] { return t->runs(false).value(0).toMap(); };
+        t->printForTest("\x1b[2J\x1b[H" + prompt + "make\r\n\x1b]133;C\x07\r\none\r\n\r\ntwo\r\n\x1b]133;D;3\x07" + prompt);
+        QCOMPARE(t->typedNow(), QString());
+        QCOMPARE(t->fold("all"), 4); // with the empty line it begins with
+        QCOMPARE(t->screenText().trimmed(), QString::fromUtf8("$ make\n▸ 4 lines\n$"));
+        QCOMPARE(last()["exit_code"].toInt(), 3);
+        t->printForTest("git ");
+        QCOMPARE(t->typedNow(), QString("git "));
+        QVERIFY(t->unfold(-1));
+        QCOMPARE(last()["exit_code"].toInt(), 3);
+        QCOMPARE(last()["output"].toString(), QString("one\n\ntwo"));
+        QCOMPARE(t->typedNow(), QString("git "));
+        // The time at the right edge was not typed
+        t->printForTest("\x1b[s\x1b[40G\x1b]133;P;k=r\x07" "12:30\x1b[u\x1b]133;B\x07" "pull");
+        QVERIFY(t->fold("all") > 0);
+        t->printForTest("\r\n\x1b]133;C\x07" "done\r\n\x1b]133;D;0\x07" + prompt);
+        QCOMPARE(t->lastRun()["command"].toString(), QString("git pull"));
+        // Colors, wide letters, a line that wraps, and a second one
+        t->printForTest(QString::fromUtf8("\u001b[32mcommit\u001b[0m -m '界e\u0301' && echo ").toUtf8() + QByteArray(150, 'x') + "\r\n\x1b]133;A;k=s\x07> \x1b]133;B\x07" "y ");
+        const QString typed = t->typedNow(), shown = t->screenText();
+        QVERIFY2(typed.startsWith(QString::fromUtf8("commit -m '界e\u0301' && echo xxx")) && typed.endsWith("xxx\ny "), qPrintable(typed));
+        bool alternate = false;
+        const auto text = [&] { const QByteArray all = t->contents(&alternate); return all.mid(all.indexOf('\n')); };
+        QVERIFY(t->unfold(-1));
+        const QByteArray colored = text();
+        QVERIFY(t->fold("all") > 0);
+        QCOMPARE(t->typedNow(), typed);
+        QCOMPARE(t->screenText(), shown);
+        QVERIFY(t->unfold(-1));
+        QCOMPARE(t->typedNow(), typed);
+        QCOMPARE(text(), colored);
+        t->printForTest("z");
+        QCOMPARE(t->typedNow(), typed + 'z');
+        // A command that has printed nothing so far: what comes is its output
+        t->printForTest("\r\n\x1b]133;C\x07");
+        QVERIFY(t->fold("all") > 0);
+        t->printForTest("late\r\n\x1b]133;D;0\x07" + prompt);
+        QCOMPARE(t->runs(false).last().toMap()["output"].toString().trimmed(), QString("late"));
     }
     void partsOfACharacterStayTogether()
     {
@@ -2181,7 +2257,39 @@ private slots:
         QTRY_COMPARE(t->cwd(), QString("/"));
         QTRY_COMPARE(t->unfinished(), QStringList("sleep (in the background)")); // nohup takes a moment to get there
         t->sendBytes("kill %1\r");
-        QTRY_COMPARE(t->unfinished(), QStringList());
+        // Fish starts a program for that. While it does, what is in front changes from one look to the next, and QTRY_COMPARE takes two
+        QVERIFY(QTest::qWaitFor([&] { return t->unfinished().isEmpty(); }, 20000));
+        QTest::qWait(300);
+        QCOMPARE(t->unfinished(), QStringList());
+    }
+
+    // It takes milliseconds to look through all processes. What ends in that time is not left over as a job without a name.
+    void whatEndsMeanwhileIsNoJob()
+    {
+        int go[2];
+        QCOMPARE(pipe(go), 0);
+        std::vector<pid_t> all;
+        for (int i = 0; i < 40; ++i) { // each ends when it gets a letter
+            const pid_t p = fork();
+            if (!p) { setpgid(0, 0); close(go[1]); for (char c; read(go[0], &c, 1) < 0;) ; _exit(0); }
+            setpgid(p, p);
+            all.push_back(p);
+        }
+        close(go[0]);
+        const auto end = qScopeGuard([&] { close(go[1]); for (const pid_t p : all) waitpid(p, nullptr, 0); });
+        // Shells of other tests are children of this program, too
+        const auto ours = [&](const std::vector<Pty::Job> &jobs) { return size_t(std::count_if(jobs.begin(), jobs.end(), [&](const Pty::Job &j) { return std::find(all.begin(), all.end(), j.group) != all.end(); })); };
+        QCOMPARE(ours(Pty::jobsOf(getpid())), all.size());
+        std::thread others([&] { for (size_t i = 0; i < all.size(); ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); if (::write(go[1], "x", 1) != 1) break; } });
+        size_t left = all.size(), nameless = 0;
+        for (QDeadlineTimer until(20000); left && !until.hasExpired();) {
+            const auto jobs = Pty::jobsOf(getpid());
+            left = ours(jobs);
+            for (const Pty::Job &j : jobs) nameless += j.name.empty();
+        }
+        others.join();
+        QCOMPARE(left, size_t(0)); // though nobody has asked yet how they ended
+        QCOMPARE(nameless, size_t(0));
     }
 
     void earlyFailureStaysVisible()
@@ -2323,14 +2431,16 @@ private slots:
         rlimit none = usual;
         none.rlim_cur = 5;
         const auto before = signal(SIGXFSZ, SIG_IGN);
-        c.set("font-size", 20.0);
-        setrlimit(RLIMIT_FSIZE, &none);
-        c.reload(); // on its way to the disk
-        QVERIFY(c.errors().isEmpty());
-        QCOMPARE(c.value("font-size").toDouble(), 20.0);
-        c.flush();
-        setrlimit(RLIMIT_FSIZE, &usual);
-        signal(SIGXFSZ, before);
+        auto go = std::make_shared<std::promise<void>>(); // until then the writer has something else to do, or it would be a matter of luck who is first
+        Writer::disk().start([f = go->get_future().share()]() -> Writer::Then { f.wait(); return {}; }, "something else");
+        {
+            const auto end = qScopeGuard([&] { go->set_value(); c.flush(); setrlimit(RLIMIT_FSIZE, &usual); signal(SIGXFSZ, before); }); // also if it fails here: others want to write as well
+            c.set("font-size", 20.0);
+            setrlimit(RLIMIT_FSIZE, &none);
+            c.reload(); // on its way to the disk
+            QVERIFY(c.errors().isEmpty());
+            QCOMPARE(c.value("font-size").toDouble(), 20.0);
+        }
         QVERIFY2(c.errors().value(0).startsWith("Not saved"), qPrintable(c.errors().join('|')));
         QCOMPARE(read(p), QByteArray("look = plain\nfont-size = 11\n"));
         c.reload();

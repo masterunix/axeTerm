@@ -353,6 +353,9 @@ private:
     static Text parse(const QByteArray &contents);
     static QList<QByteArray> styles(const QList<QByteArray> &lines, qsizetype count);
     static int hide(Text &t, const QList<std::pair<int, int>> &ranges);
+    bool wraps(GhosttyPointTag where, uint32_t y) const;
+    std::pair<int, int> typedIn(GhosttyPointTag where, uint32_t y) const;
+    void sayWhatWasTyped(const QJsonArray &typed);
     void replay(const Text &t);
     void resume(const Text &t);
     static QMap<int, QByteArray> placed(const QJsonArray &places, const QByteArray &pictures); // by line: the codes that put them there

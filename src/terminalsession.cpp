@@ -658,6 +658,7 @@ void TerminalView::dropPlaces()
     GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
     if (screen != GHOSTTY_TERMINAL_SCREEN_PRIMARY) return;
+    uint32_t next = UINT32_MAX; // the row of the prompt after this one: after "clear" it is in the row where that was typed, or above
     for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) {
         if (!it->ref || (it->manual && it->fold.isEmpty())) continue; // one's own marks stay
         GhosttyPointCoordinate at{};
@@ -670,7 +671,10 @@ void TerminalView::dropPlaces()
         if (ghostty_tracked_grid_ref_snapshot(it->ref, &r) != GHOSTTY_SUCCESS) continue;
         if (it->manual) { if (ghostty_grid_ref_cell(&r, &cell) == GHOSTTY_SUCCESS) ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &first); }
         else if (ghostty_grid_ref_row(&r, &row) == GHOSTTY_SUCCESS) ghostty_row_get(row, GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &kind);
-        if (it->manual ? first == 0x25b8 : kind != GHOSTTY_ROW_SEMANTIC_NONE) continue; // see hide() for the first
+        if (it->manual ? first == 0x25b8 : kind != GHOSTTY_ROW_SEMANTIC_NONE && at.y < next) { // see hide() for the first
+            if (!it->manual) next = at.y;
+            continue;
+        }
         ghostty_tracked_grid_ref_free(std::exchange(it->ref, nullptr));
     }
 }

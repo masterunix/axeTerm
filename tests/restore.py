@@ -1252,6 +1252,12 @@ def picturesComeBack(w):
     assert where(again) == where(got) and look(py) == look(px), (again, got)
 
 
+def busy(t, pane):
+    """An agent is believed as long as something runs there. Back at the prompt there is none any more."""
+    t.send("sleep 1000\r", pane)
+    t.w.wait(lambda: [p for p in t.panes() if p["pane"] == pane][0]["process"] == "sleep", "a program that runs")
+
+
 def agentsEverywhere(w):
     """Windows are often an axeTerm each. Whoever needs somebody is found in all of them."""
     a, b, c = w.start(), w.start(), w.start()
@@ -1260,6 +1266,7 @@ def agentsEverywhere(w):
         t.act("split_right")  # so that the one with the agent is not the one in front
     focused = lambda t: [p["pane"] for p in t.panes() if p["focused"]]
     assert focused(a) != [one] and focused(c) != [three]
+    busy(a, one), busy(c, three)
     c.answer("status", pane=three, state="working", text="Builds", agent="claude")
     b.act("next_agent")  # nobody needs anything
     time.sleep(0.6)
@@ -1361,7 +1368,7 @@ def allInOne(w):
     a.shows("from-b", two)
     a.send("\x03echo here-$((40+2))\r", two)
     a.shows("here-42", two)
-    w.wait(lambda: a.text(two).rstrip().endswith("box$"), "the prompt")  # after which no agent is there any more
+    busy(a, two)
     # Programs know the address they were started with
     for t in (a, b, c):
         assert w.answers(t.path), t.path

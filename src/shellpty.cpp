@@ -393,10 +393,11 @@ std::vector<Pty::Job> Pty::jobsOf(pid_t shell)
             add(pid, pid_t(p.pbi_pgid), p.pbi_status == SSTOP);
 #else
     const Seen self = look(shell);
-    for (const pid_t pid : childrenOf(shell))
-        if (const Seen s = look(pid); s.group > 0 && s.group != self.group && s.group != self.front) add(pid, s.group, s.state == 'T');
+    for (const pid_t pid : everybody()) // one look at each: with a second one, what ended in between would still count
+        if (const Seen s = look(pid); s.parent == shell && s.state != 'Z' && s.group > 0 && s.group != self.group && s.group != self.front) add(pid, s.group, s.state == 'T');
 #endif
     for (Job &j : jobs) j.name = jobName(j.group);
+    std::erase_if(jobs, [](const Job &j) { return j.name.empty(); }); // ended meanwhile
     return jobs;
 }
 

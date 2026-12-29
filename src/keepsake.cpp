@@ -12,6 +12,12 @@
 
 static const QByteArray kBanner = "\xe2\x94\x80\xe2\x94\x80 restored, last seen "; // "── restored, …"
 
+static QString withoutCodes(const QByteArray &line)
+{
+    static const QRegularExpression codes("\x1b(?:\\[[0-9;:]*m|\\]8;[^\x1b]*\x1b\\\\)");
+    return QString::fromUtf8(line).remove(codes);
+}
+
 static QByteArray format(GhosttyTerminal term, GhosttyFormatterExtras extras, bool unwrap, const GhosttySelection *s)
 {
     GhosttyFormatter f = nullptr;
@@ -231,8 +237,8 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
 
     // Which line each prompt is on
     QMultiMap<uint32_t, const Mark *> marks;
-    for (const Mark &m : m_marks)
-        if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) marks.insert(c.y, &m);
+    for (auto m = m_marks.crbegin(); m != m_marks.crend(); ++m) // several in one row: the map has the last one put into it first
+        if (GhosttyPointCoordinate c{}; ghostty_tracked_grid_ref_point(m->ref, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y >= from) marks.insert(c.y, &*m);
     // And when each was printed, the last time if several
     QMap<uint32_t, qint64> stamps;
     for (const Stamp &t : m_times)
@@ -243,6 +249,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     auto picture = pictures.cbegin();
     QJsonArray list, times, shown;
     int line = 0, cut = -1;
+    uint32_t asked = total; // the row of the last prompt
     if (!marks.isEmpty() || !stamps.isEmpty() || !pictures.isEmpty() || lineOf) {
         // Where the output of each begins, or it could not be told from the prompt afterwards
         QHash<uint32_t, QList<qsizetype>> outputs;
@@ -258,7 +265,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
             for (; when != stamps.cend() && when.key() == y; ++when) times << QJsonArray{line, double(when.value())};
             for (; it != marks.cend() && it.key() == y; ++it) {
                 const Mark &m = *it.value();
-                if (!m.manual) cut = line;
+                if (!m.manual) { cut = line; asked = y; }
                 QJsonObject o{{"l", line}, {"exit", m.exit}, {"at", double(m.at)}, {"ms", m.ms}, {"command", m.command}, {"note", m.note}, {"manual", m.manual}};
                 if (!m.fold.isEmpty()) o["fold"] = QString::fromLatin1(m.fold.toBase64());
                 GhosttySelection out{};
@@ -274,11 +281,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
                 outputs.erase(o);
             }
             if (lineOf) *lineOf << line;
-            GhosttyGridRef r{};
-            GhosttyRow row = 0;
-            bool wraps = false;
-            if (at(GHOSTTY_POINT_TAG_SCREEN, 0, y, &r) && ghostty_grid_ref_row(&r, &row) == GHOSTTY_SUCCESS) ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wraps);
-            if (!wraps) ++line;
+            if (!wraps(GHOSTTY_POINT_TAG_SCREEN, y)) ++line;
         }
     }
     h["marks"] = list;
@@ -289,6 +292,16 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     h["idle"] = !m_commandRunning && cut >= 0 && typedCommand().isEmpty();
     h["running"] = m_commandRunning;
     h["command"] = m_lastCommand;
+    if (cut >= 0 && !m_commandRunning && total - asked <= uint32_t(m_rows)) { // what is typed there, see sayWhatWasTyped()
+        QJsonArray typed;
+        int down = 0, before = 0;
+        for (uint32_t y = asked; y < total; ++y) {
+            const auto [begin, end] = typedIn(GHOSTTY_POINT_TAG_SCREEN, y);
+            if (end > begin) typed << QJsonArray{down, before + begin, end - begin};
+            if (wraps(GHOSTTY_POINT_TAG_SCREEN, y)) before += m_cols; else { ++down; before = 0; }
+        }
+        h["typed"] = typed;
+    }
 
     // For programs that go on: the cursor, seen from the last row with something in it, and the modes
     const int cy = get(GHOSTTY_TERMINAL_DATA_CURSOR_Y, uint16_t(0)), cx = get(GHOSTTY_TERMINAL_DATA_CURSOR_X, uint16_t(0));
@@ -312,6 +325,72 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     return QJsonDocument(h).toJson(QJsonDocument::Compact) + '\n' + format(m_term, GHOSTTY_FORMATTER_EXTRAS_NONE, true, &s);
 }
 
+bool TerminalView::wraps(GhosttyPointTag where, uint32_t y) const
+{
+    GhosttyPoint p{};
+    p.tag = where;
+    p.value.coordinate = {0, y};
+    GhosttyGridRef r{};
+    GhosttyRow row = 0;
+    bool wraps = false;
+    if (ghostty_terminal_grid_ref(m_term, p, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_row(&r, &row) == GHOSTTY_SUCCESS) ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wraps);
+    return wraps;
+}
+
+// The cells of that row from the first to the last one that somebody typed at the prompt
+std::pair<int, int> TerminalView::typedIn(GhosttyPointTag where, uint32_t y) const
+{
+    int begin = 0, end = 0;
+    for (int x = 0; x < m_cols; ++x) {
+        GhosttyPoint p{};
+        p.tag = where;
+        p.value.coordinate = {uint16_t(x), y};
+        GhosttyGridRef r{};
+        GhosttyCell c = 0;
+        GhosttyCellSemanticContent kind = GHOSTTY_CELL_SEMANTIC_OUTPUT;
+        if (ghostty_terminal_grid_ref(m_term, p, &r) == GHOSTTY_SUCCESS && ghostty_grid_ref_cell(&r, &c) == GHOSTTY_SUCCESS) ghostty_cell_get(c, GHOSTTY_CELL_DATA_SEMANTIC_CONTENT, &kind);
+        if (kind != GHOSTTY_CELL_SEMANTIC_INPUT) continue;
+        if (!end) begin = x;
+        end = x + 1;
+    }
+    return {begin, end};
+}
+
+// The core tells what somebody typed from what a program printed by the marks around it. replay() writes whole lines, so what stands at the prompt is
+// written into its place once more, as typed. Suggestions go by that, and the question before a command that "ask-before" names.
+void TerminalView::sayWhatWasTyped(const QJsonArray &typed)
+{
+    const auto put = [&](const QByteArray &b) { ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())); };
+    GhosttyPointCoordinate prompt{};
+    const Mark *asked = lastPrompt();
+    if (!asked || ghostty_tracked_grid_ref_point(asked->ref, GHOSTTY_POINT_TAG_ACTIVE, &prompt) != GHOSTTY_SUCCESS) return;
+    m_replaying = true;
+    int down = 0, row = int(prompt.y);
+    for (const QJsonValue &v : typed) {
+        while (down < v[0].toInt() && row < m_rows) if (!wraps(GHOSTTY_POINT_TAG_ACTIVE, uint32_t(row++))) ++down;
+        const int from = qMax(0, v[1].toInt()), y = row + from / m_cols, x = from % m_cols;
+        if (y >= m_rows) break;
+        QByteArray again = "\x1b[" + QByteArray::number(y + 1) + ';' + QByteArray::number(x + 1) + "H\x1b]133;B\x07";
+        for (int i = x; i < qMin<qint64>(m_cols, qint64(x) + v[2].toInt()); ++i) {
+            GhosttyPoint p{};
+            p.tag = GHOSTTY_POINT_TAG_ACTIVE;
+            p.value.coordinate = {uint16_t(i), uint32_t(y)};
+            GhosttySelection one{};
+            GhosttyCell c = 0;
+            GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+            if (ghostty_terminal_grid_ref(m_term, p, &one.start) != GHOSTTY_SUCCESS) continue;
+            if (ghostty_grid_ref_cell(&one.start, &c) == GHOSTTY_SUCCESS) ghostty_cell_get(c, GHOSTTY_CELL_DATA_WIDE, &wide);
+            if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
+            one.end = one.start;
+            const QByteArray cell = format(m_term, GHOSTTY_FORMATTER_EXTRAS_NONE, false, &one);
+            again += "\x1b[0m\x1b]8;;\x1b\\" + cell + (withoutCodes(cell).isEmpty() ? " " : "");
+        }
+        put(again);
+    }
+    put("\x1b]133;B\x07"); // and so is what comes next
+    m_replaying = false;
+}
+
 static QByteArray codes(const QJsonObject &head, const char *key) { return QByteArray::fromBase64(head.value(key).toString().toLatin1()); }
 
 // After replay(): what a program and its terminal have agreed on, and the text in the same rows, because programs count them from the top of the screen
@@ -330,6 +409,7 @@ void TerminalView::resume(const Text &t)
     // Pictures below the last text
     for (auto p = t.pictures.lowerBound(int(t.lines.size())); p != t.pictures.cend(); ++p)
         if (const qint64 row = qint64(y) + p.key() - t.lines.size() + 1; row >= 0 && row < rows) put("\x1b[" + QByteArray::number(row + 1) + 'H' + *p);
+    if (head.contains("typed")) sayWhatWasTyped(head.value("typed").toArray());
     put("\x1b]8;;\x1b\\\x1b[0m" + codes(head, "first") + codes(head, "then"));
     if (y != last && !mode(GHOSTTY_MODE_ORIGIN)) put("\x1b[" + QByteArray::number(qBound(0, y - up, rows - 1) + 1) + ';' + QByteArray::number(qBound(0, head.value("x").toInt(), 2000) + 1) + 'H');
 }
@@ -352,10 +432,9 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
         const int cut = h.value("cut").toInt(-1);
         const bool again = m_later.endsWith('\r'); // what ran is typed once more
         if (cut >= 0 && cut < lines.size() && (h.value("idle").toBool() || again)) lines.resize(cut);
-        static const QRegularExpression codes("\x1b(?:\\[[0-9;:]*m|\\]8;[^\x1b]*\x1b\\\\)");
         qsizetype needed = 0; // a picture is on lines without text
         for (const QJsonValue &v : h.value("pictures").toArray()) if (const int l = v["l"].toInt(); l < lines.size() && !v["U"].toInt()) needed = qMax<qsizetype>(needed, l + qBound(1, v["tall"].toInt(), 1000));
-        while (lines.size() > needed && (QString::fromUtf8(lines.last()).remove(codes).trimmed().isEmpty() || lines.last().contains(kBanner))) lines.removeLast();
+        while (lines.size() > needed && (withoutCodes(lines.last()).trimmed().isEmpty() || lines.last().contains(kBanner))) lines.removeLast();
         t.marks.removeIf([&](const QJsonObject &m) { return m.value("l").toInt() >= lines.size(); });
     }
     replay(t);
@@ -728,6 +807,7 @@ void TerminalView::replay(const Text &t)
         if (i + 1 < t.lines.size()) chunk += "\r\n";
     }
     put(chunk);
+    if (!inOutput && t.head.value("running").toBool()) put("\x1b]133;C\x07"); // it has printed nothing so far
     m_replaying = false;
 }
 
@@ -810,7 +890,9 @@ int TerminalView::fold(const QString &what)
         for (qsizetype i = t.marks.size() - 1; i >= 0; --i) {
             const QJsonObject &m = t.marks[i];
             if (m.value("manual").toBool()) continue;
-            const int out = m.value("out").toInt(-1), end = std::exchange(next, m.value("l").toInt()) - 1;
+            int out = m.value("out").toInt(-1);
+            const int asked = m.value("l").toInt(), end = std::exchange(next, asked) - 1;
+            while (out - 1 > asked && out <= t.lines.size() && withoutCodes(t.lines[out - 1]).trimmed().isEmpty()) --out; // the core leaves out empty lines before the text
             if (out >= 0 && m.value("exit").toInt(-1) >= 0 && end > out) runs.prepend({out, end});
         }
         if (runs.isEmpty()) return 0;
