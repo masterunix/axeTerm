@@ -124,7 +124,8 @@ axeterm.run(main)
 ### Arch Linux, Omarchy and relatives
 
 ```sh
-sudo pacman -U https://github.com/masterunix/axeTerm/releases/latest/download/axeterm-x86_64.pkg.tar.zst
+curl -LO https://github.com/masterunix/axeTerm/releases/latest/download/axeterm-x86_64.pkg.tar.zst
+sudo pacman -U axeterm-x86_64.pkg.tar.zst
 ```
 
 ### Fedora 44 or later
