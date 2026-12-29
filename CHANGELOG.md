@@ -1,5 +1,11 @@
 # What is new
 
+## 0.1.1
+
+- On a Mac, axeTerm stays in the Dock when its last window is closed, and a click there opens a new one
+- `axeterm --version`, `--help`, `--restart` and `--action` work without a screen, for example over ssh
+- The README says how to install it on Arch Linux so that pacman takes it
+
 ## 0.1.0
 
 The first release. There is a tour of everything in the [README](https://github.com/masterunix/axeTerm#readme), and these are the big things:
