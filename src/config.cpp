@@ -196,7 +196,7 @@ const QList<Def> &defs()
         {"api", false},                   // scripts may read and control panes
         {"default-profile", QString()},
         {"ssh-integration", true},
-        {"ssh-splits", true},             // splits and tabs open on the same server
+        {"ssh-splits", false},            // splits and tabs open on the same server
         {"term", QStringLiteral("xterm-256color")},  // known to every host you may ssh into
         {"wait-after-command", false},
         {"enquiry-response", QString()},

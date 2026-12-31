@@ -38,6 +38,7 @@ Item {
     // windows up; elsewhere Qt rounds to the nearest.
     readonly property bool soft: on && o.softText
     readonly property real res: soft ? Math.max(1, Qt.platform.pluginName.startsWith("wayland") ? Math.ceil(scale100.ratio) : Math.round(scale100.ratio)) : scale100.ratio
+    readonly property real softens: soft && res === 1 ? 0.7 : 0 // nothing is enlarged there, which softens the letters elsewhere
     property real time: 1
     property real lastUpdate: 0
     property real prevLastUpdate: 0
@@ -198,7 +199,7 @@ Item {
                 property real burnInLastUpdate: fx.lastUpdate
                 property real scanlines: fx.o.scanlines
                 property real scanSize: Math.max(2, fx.o.scanlineSize * fx.res)
-                property real textBlur: fx.o.textBlur
+                property real textBlur: fx.o.textBlur + fx.softens
                 property real overText: fx.o.scanlinesOverText ? 1 : 0
                 property real raster: ["lines", "pixels", "subpixels"].indexOf(fx.o.scanlineStyle)
                 property real chroma: 1 - fx.o.phosphor

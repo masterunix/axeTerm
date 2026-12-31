@@ -22,8 +22,8 @@ A look is a set of colors and effects. Start from a built-in one and change anyt
 | `scanlines` `scanline-size` | Strength, and thickness in pixels |
 | `scanlines-over-text` | `false` keeps letters solid with the lines behind them; `true` cuts through them |
 | `scanline-style` | `lines` `pixels` `subpixels`, when they go over the text |
-| `soft-text` | Draw text at 100 % and enlarge it with the display scale, for softer letters. Shows on scaled displays; for others there is `text-blur` |
-| `text-blur` | More softness on any display, 0 to 2 pixels |
+| `soft-text` | Softer letters, as on a tube: drawn at 100 % and enlarged with the display scale, or blurred a little on a display at 100 % |
+| `text-blur` | More softness, 0 to 2 pixels |
 | `noise` `flicker` `jitter` `horizontal-sync` `rgb-shift` `vignette` | 0 to 1 |
 | `theme` | `auto` uses the look's colors. Or a bundled, Ghostty or iTerm2 theme, or a path. `light:one,dark:other` follows the desktop |
 | `minimum-contrast` | Keeps text readable on any background: a WCAG ratio from 1 (off) to 21 |
@@ -261,7 +261,7 @@ working-directory = ~/Work
 With shell integration on, `ssh` from an axeTerm shell works as always and brings along what axeTerm needs: prompts, folders, command
 times and agents on the server show up as if they were here. Nothing stays installed there.
 
-- New tabs and splits open on the same server. "New tab on this computer" gives you a local one.
+- New tabs and splits are on this computer. "New tab on the same server" and "Split on the same server" are in the palette; with `ssh-splits = true` all of them go there.
 - Drop files on the pane to upload them into its folder. axeTerm asks first.
 - "Download a file from the server…" fetches one into your downloads. Nothing there is overwritten.
 - When the connection breaks, Enter connects again.
@@ -270,7 +270,7 @@ times and agents on the server show up as if they were here. Nothing stays insta
 | Option | Default | |
 |---|---|---|
 | `ssh-integration` | `true` | Off: `ssh` is left alone |
-| `ssh-splits` | `true` | New tabs and splits open on the same server |
+| `ssh-splits` | `false` | New tabs and splits open on the same server. Without it they are on this computer; "New tab on the same server" and "Split on the same server" are in the palette |
 
 ### tmux
 
@@ -362,7 +362,7 @@ Without a default (on a Mac most of these have the key iTerm2 gives them): `sett
 `toggle_tool:notes`, `mode:Bracketed paste`, `rename_window:title`, `minimize`, `bring_all_to_front`, `save_window:name`, `load_arrangement`, `window_style:centered` (`normal` `fullscreen` `maximized` `plain` `top` `bottom` `left` `right`, `full-top` and so on; `-plain` after it for no
 title bar), `arrange_windows:row` (`cascade`), `resize_window:wider` (`narrower` `taller` `shorter`), `connect_claude`, `check_updates`, `about`, `help`, `tab_to_new_window`, `tab_to_window` (`tab_to_window:pane` to the window that has this one), `merge_windows`, `next_group`, `move_float:left`, `clear_replay`, `save_recording`, `play_recording:file`, `modes`, `download:file`,
 `add_trigger`, `toggle_triggers`, `new_script`, `scripts_folder`, `print:screen` (`selection` `all` `color`), `copy_last_command`, `show_as:json` (`decoded` `encoded`),
-`find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `nest_group:name`, `unnest_group`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `tmux`, `tmux:session`, `tmux_detach`,
+`find_cursor`, `show_selection`, `last_used_tab`, `goto_pane:2`, `stay_awake`, `smart_select`, `float_pane`, `new_float`, `toggle_floats`, `group_tab:name`, `ungroup_tab`, `nest_group:name`, `unnest_group`, `fold_group:name`, `script:name`, `toggle_line_times`, `toggle_toolbelt`, `browser:address`, `profiles`, `profile:name`, `set_profile:name`, `ssh`, `ssh:server`, `new_local_tab`, `new_tab_there`, `split_there:right`, `tmux`, `tmux:session`, `tmux_detach`,
 `ai_explain`, `ai_fix`, `ai_command`, `previous_mark`, `next_mark`, `command_history`, `paste_slowly`, `search:text`, `adjust_selection:left`, `save_arrangement:name`,
 `restore_arrangement:name`, `reopen_window`, `restart_axeterm`, `switch_tab` (`switch_tab:back`), `tmux_sessions`, `lock_size`, `next_note`, `previous_note`, `copy_last_run` (`copy_last_run:markdown`), `copy_runs` (`copy_runs:markdown` `html` `commands` `output`; those the selection touches, or all), `show_changes`, `read` (Markdown and tables, also those of `df`, `ls -l` or `docker ps`, as they are meant to look), `fold` (`fold:selection` `fold:output` `fold:all`), `unfold`, `clear_above`, `pin_tab`, `choose_tabs`, `close_chosen_tabs`, `group_chosen_tabs:name`, `chain:new_tab|split_right`, `toggle_maximize`, `scroll_lines:-5`, `set_font_size:14`, `run:htop`, `esc:` and `csi:`.
 

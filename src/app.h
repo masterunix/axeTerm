@@ -85,6 +85,11 @@ public:
     // Tabs on their way to another window, with the desktop's own drag and drop. then(somebody took them)
     Q_INVOKABLE void carry(QQuickWindow *from, const QStringList &panes, const QString &title, const QJSValue &then);
     Q_INVOKABLE bool ours(double process) const { return qint64(process) == QCoreApplication::applicationPid(); }
+    Q_INVOKABLE bool special() const; // opened for a program, or with a title of its own
+    Q_INVOKABLE void askFor(const QString &address, const QStringList &panes, const QVariantMap &to, const QJSValue &then); // tabs of another axeTerm, which takes over our window for that
+    Q_INVOKABLE void offer(const QString &address, const QStringList &panes, const QStringList &to, int at, const QJSValue &then); // tabs of ours, for that one to fetch
+    void takeTabs(const QVariantMap &from, const QStringList &to, int at, QString *wrong);
+    void sendTabs(const QStringList &panes, const QVariantMap &to, QString *wrong);
     Q_INVOKABLE void join(const QString &address, const QJSValue &then); // the windows of another axeTerm become ours, where they are. then(what went wrong)
     bool quiet() const { return m_quiet; }
     Q_INVOKABLE void blurBehind(QQuickWindow *window, bool on);
@@ -225,7 +230,7 @@ private:
     // is clear that they will not come.
     bool putAway();                          // everything is on the disk, for whoever comes
     void retire(const QString &otherwise);   // and what to say if nobody does
-    QString handOver(class QLocalSocket *to, const QString &config, QString *error);
+    QString handOver(class QLocalSocket *to, const QString &config, bool byHand, QString *error);
     bool receive(const Api::Answer &from, QVariantList *windows, QString *wrong); // the other side of that: true if it is ours now
     void heard(char what);                   // t: it has our terminals, s: and its windows show, 0: it is gone
     void goOn();

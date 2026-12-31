@@ -51,6 +51,7 @@ public:
     void begin(Kind kind, const QJsonObject &start); // from now on we are remembered
     bool on() const { return m_lock >= 0; }
     Kind kind() const { return m_kind; }
+    void becomePlain() { if (m_kind == Own) { m_kind = Plain; touch(); } }
     QString id() const { return m_id; }
     Found claim(Kind kind, const QString &only = {});
     QVariant reopen(QStringList *sockets);  // the window that was closed last, or nothing

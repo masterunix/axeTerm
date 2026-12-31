@@ -24,6 +24,9 @@ Item {
     property var renaming: null // the page whose name is being typed
     readonly property alias marked: list.currentIndex // the one that is drawn as the active tab
     function rowAt(i) { return list.itemAtIndex(i) }
+    readonly property alias tabsAt: list.at     // how far the tabs are scrolled, and how far they can be
+    readonly property alias tabsMore: list.more
+    readonly property alias tabsRoom: list.room
 
     property bool glassy: false // the effects see to the transparency
     readonly property color ownInk: { strip.cfg.opts.tabBarForeground; return strip.cfg.colorOption("tab-bar-foreground") }
@@ -74,8 +77,11 @@ Item {
             required property int index
             readonly property Item tab: list.currentItem
             readonly property real end: strip.vertical ? strip.height : strip.width
-            readonly property real from: tab ? strip.vertical ? list.y + tab.y + tab.body.y - list.contentY : list.x + tab.x + tab.body.x - list.contentX : end
-            readonly property real to: tab ? from + (strip.vertical ? tab.body.height : tab.body.width) : end
+            readonly property real near: strip.vertical ? list.y : list.x // of the tabs; one that is scrolled out of sight leaves no gap
+            function inside(v) { return Math.max(near, Math.min(near + list.room, v)) }
+            readonly property real place: tab ? strip.vertical ? list.y + tab.y + tab.body.y - list.contentY : list.x + tab.x + tab.body.x - list.contentX : end
+            readonly property real from: tab ? inside(place) : end
+            readonly property real to: tab ? inside(place + (strip.vertical ? tab.body.height : tab.body.width)) : end
             readonly property real start: index ? Math.min(end, to - 1) : 0
             readonly property real stop: index ? end : Math.max(0, from + 1)
             color: strip.line
@@ -84,6 +90,18 @@ Item {
             width: strip.vertical ? 1 : Math.max(0, stop - start)
             height: strip.vertical ? Math.max(0, stop - start) : 1
         }
+    }
+    Rectangle { // which of them are in sight, if not all are
+        visible: list.more > 1
+        z: 2
+        readonly property real part: Math.max(24, list.room * list.room / (list.room + list.more))
+        readonly property real along: (strip.vertical ? list.y : list.x) + (list.room - part) * list.at / Math.max(1, list.more)
+        color: strip.cfg.accent
+        opacity: hover.hovered ? 0.8 : 0.35
+        x: strip.vertical ? (strip.edge === "left" ? 0 : strip.width - 2) : along
+        y: strip.vertical ? along : (strip.edge === "top" ? 0 : strip.height - 2)
+        width: strip.vertical ? 2 : part
+        height: strip.vertical ? part : 2
     }
     MouseArea { // empty space: move the window, double-click for a new tab
         anchors.fill: parent
@@ -111,6 +129,28 @@ Item {
             topMargin: strip.vertical ? 8 : 0
             rightMargin: strip.vertical ? 0 : tools.width + 12
             bottomMargin: strip.vertical ? tools.height + 14 : 0
+        }
+        readonly property real begin: strip.vertical ? originY : originX
+        readonly property real room: strip.vertical ? height : width
+        readonly property real more: Math.max(0, (strip.vertical ? contentHeight : contentWidth) - room) // so much of them is out of sight
+        readonly property real at: (strip.vertical ? contentY : contentX) - begin
+        function scroll(by) { const to = begin + Math.max(0, Math.min(more, at + by)); if (strip.vertical) contentY = to; else contentX = to }
+        onMoreChanged: scroll(0) // some have gone, or there is more room now
+        WheelHandler { // a wheel turns up and down, also over tabs that lie side by side
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            orientation: Qt.Vertical
+            target: null
+            onWheel: e => list.turned(e)
+        }
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            orientation: Qt.Horizontal
+            target: null
+            onWheel: e => list.turned(e)
+        }
+        function turned(e) {
+            const most = p => Math.abs(p.y) >= Math.abs(p.x) ? p.y : p.x
+            scroll(-(e.hasPixelDelta || e.pixelDelta.x || e.pixelDelta.y ? most(e.pixelDelta) : most(e.angleDelta) / 120 * (strip.vertical ? 68 : 90)))
         }
         readonly property int pins: { strip.win.groupStamp; strip.tabs.count; return strip.win.pins() }
         readonly property int pinWidth: 48
@@ -304,8 +344,20 @@ Item {
                     const w = mapToItem(null, m.x, m.y), beyond = Math.max(-w.x, -w.y, w.x - strip.win.width, w.y - strip.win.height) // the window
                     out = !tab.page.tmux && (away > 90 || beyond > 40)
                     if (out) { if (beyond > 0) strip.win.carry(tab.page); return }
-                    const p = mapToItem(list.contentItem, m.x, m.y), to = list.placeFor(tab.index, strip.vertical ? p.y : p.x)
+                    const l = mapToItem(list, m.x, m.y)
+                    last = strip.vertical ? l.y : l.x
+                    follow()
+                }
+                property real last: 0 // where the mouse is, in what one sees of the tabs
+                function follow() {
+                    const to = list.placeFor(tab.index, last + list.begin + list.at)
                     if (to !== tab.index) strip.win.moveTab(tab.index, to)
+                }
+                Timer { // at the end of what is in sight the others come along
+                    readonly property real push: area.last < 24 ? area.last - 24 : area.last > list.room - 24 ? area.last - list.room + 24 : 0
+                    interval: 16; repeat: true
+                    running: area.pressed && area.dragging && !area.out && list.more > 0 && push !== 0
+                    onTriggered: { list.scroll(Math.max(-12, Math.min(12, push / 3))); area.follow() }
                 }
                 onClicked: m => {
                     if (m.button === Qt.MiddleButton) { if (!tab.page.pinned) strip.win.closeTab(tab.index) }

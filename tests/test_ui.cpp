@@ -848,7 +848,24 @@ for line in sys.stdin:
         key(Qt::Key_Return);
         QTRY_COMPARE(term()->cwd(), d.filePath("up"));
         TerminalView *first = term();
-        act("split_right");
+        // Who wants to be there, too, says so. Otherwise a new one is on this computer, or there would be no way back to it
+        const int there = current(), many = tabs();
+        for (const char *how : {"new_tab", "new_tab_same", "new_tab_beside", "split_down"}) {
+            act(how);
+            QVERIFY(term() != first);
+            QTest::qWait(150);
+            QCOMPARE(term()->sshHost(), QString());
+            act("close_pane");
+            act("goto_tab:" + QString::number(there + 1));
+            QTRY_COMPARE(tabs(), many);
+            QTRY_COMPARE(term(), first);
+        }
+        act("new_tab_there");
+        QTRY_COMPARE(term()->sshHost(), QString("testbox"));
+        act("close_pane");
+        QTRY_COMPARE(tabs(), many);
+        act("goto_tab:" + QString::number(there + 1));
+        act("split_there:right");
         QVERIFY(term() != first);
         QTRY_COMPARE(term()->sshHost(), QString("testbox"));
         QTRY_COMPARE(term()->cwd(), d.filePath("up"));
@@ -4941,6 +4958,70 @@ for line in sys.stdin:
         act("save_arrangement:x");
         QVERIFY(js("toast.said").toString().startsWith("Could not make the folder")); // and it says so
         block.remove();
+    }
+    void softLettersOnAnyScreen()
+    {
+        QCOMPARE(js("effects.ratio").toDouble(), 1.0); // a screen at 100 %, where nothing has to be enlarged
+        set("effects", true);
+        for (const bool on : {true, false}) {
+            set("soft-text", on);
+            QCOMPARE(js("effects.softens").toDouble() > 0, on);
+        }
+        m_cfg->unset("soft-text");
+        m_cfg->unset("effects");
+    }
+    void moreTabsThanRoom()
+    {
+        const auto wheel = [&](QPoint at, int notches) {
+            for (int i = 0; i < qAbs(notches); ++i) {
+                QWheelEvent e(at, m_win->mapToGlobal(at), {}, {0, notches < 0 ? 120 : -120}, Qt::NoButton, {}, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(m_win, &e);
+            }
+            QTest::qWait(20);
+        };
+        const auto seen = [&](int i) { return js(QString("(() => { const t = strip.rowAt(%1), a = t.mapToItem(strip, 0, 0), l = strip.vertical ? a.y : a.x; return l >= 0 && l + 20 < (strip.vertical ? strip.height : strip.width) })()").arg(i)).toBool(); };
+        for (const char *edge : {"left", "top", "right", "bottom"}) {
+            set("tab-position", edge);
+            while (tabs() < 30) act("new_tab");
+            QTRY_VERIFY(js("strip.tabsMore").toDouble() > 100);
+            const QPoint on = js("(() => { const p = strip.mapToItem(null, strip.vertical ? 12 : 200, strip.vertical ? 150 : 12); return Qt.point(p.x, p.y) })()").toPoint();
+            act("goto_tab:1");
+            QTRY_VERIFY(seen(0) && !seen(29));
+            QTest::qWait(250);
+            wheel(on, 3);
+            QVERIFY2(js("strip.tabsAt").toDouble() > 100, edge);
+            QCOMPARE(current(), 0); // looking is not going there
+            wheel(on, 60);
+            QVERIFY(seen(29) && !seen(0));
+            QCOMPARE(js("strip.tabsAt").toDouble(), js("strip.tabsMore").toDouble()); // and no further
+            wheel(on, -80);
+            QVERIFY(seen(0) && !seen(29));
+            QCOMPARE(js("strip.tabsAt").toDouble(), 0.0);
+            // Whoever goes to a tab sees it
+            act("goto_tab:30");
+            QTRY_VERIFY(seen(29));
+            act("goto_tab:2");
+            QTRY_VERIFY(seen(1));
+            // One that is dragged to the end takes the others along
+            QTest::qWait(250);
+            wheel(on, -80);
+            const QPoint from = js("(() => { const t = strip.rowAt(1), p = t.mapToItem(null, 12, 12); return Qt.point(p.x, p.y) })()").toPoint();
+            const QPoint end = js("(() => { const p = strip.mapToItem(null, strip.vertical ? 12 : strip.tabsRoom, strip.vertical ? strip.tabsRoom + 2 : 12); return Qt.point(p.x, p.y) })()").toPoint();
+            js("page.customTitle = 'dragged'");
+            QTest::mousePress(m_win, Qt::LeftButton, {}, from);
+            moveMouse(from + QPoint(8, 8));
+            moveMouse(from + (end - from) / 2);
+            moveMouse(end);
+            QTRY_VERIFY2(current() > 20, qPrintable(QString("%1: %2").arg(edge).arg(current())));
+            QCOMPARE(js("page.customTitle").toString(), QString("dragged"));
+            QTest::mouseRelease(m_win, Qt::LeftButton, {}, end);
+            js("page.customTitle = ''");
+            // With fewer of them there is nothing to scroll
+            while (tabs() > 3) { js("shut(tabModel.get(tabModel.count - 1).page)"); QTest::qWait(2); }
+            QTRY_COMPARE(js("strip.tabsMore").toDouble(), 0.0);
+            QVERIFY(seen(0));
+        }
+        m_cfg->unset("tab-position");
     }
     void readsWhatIsThere()
     {

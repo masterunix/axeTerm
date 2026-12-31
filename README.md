@@ -80,7 +80,7 @@ ask, and passwords and keys are taken out first where they can be recognized.
 ### Feel at home on your servers
 
 `ssh` works as always, and prompts, folders, command times and agents over there show up as if they were here. Nothing stays installed on the
-server. New splits open on the same machine, files you drop on a pane are uploaded, and when the connection breaks, Enter brings it back.
+server. One click puts another tab or split on the same machine, files you drop on a pane are uploaded, and when the connection breaks, Enter brings it back.
 tmux sessions open as ordinary tabs and panes, on your computer or over there. [More about servers](docs/configuration.md#servers)
 
 ### Change anything, and see it at once

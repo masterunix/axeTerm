@@ -166,13 +166,15 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
             out["result"] = QJsonObject{{"ok", true}};
         } else error = "not a cookie of mine";
     }
-    else if (const QString what = in.value("method").toString(); QStringList{"agents", "visit", "find", "standing", "places", "hand_over", "arrangement"}.contains(what)) { // between axeTerms
+    else if (const QString what = in.value("method").toString(); QStringList{"agents", "visit", "find", "standing", "places", "hand_over", "arrangement", "send_tabs", "take_tabs"}.contains(what)) { // between axeTerms
         const QJsonObject p = in.value("params").toObject();
         if (Pty::processName(pid_t(Platform::peer(*s))) != Pty::processName(getpid())) error = "only another axeTerm may ask that";
         else if (what == "agents") out["result"] = QJsonObject{{"process", qint64(getpid())}, {"agents", QJsonArray::fromVariantList(ownAgents())}};
         else if (what == "places") out["result"] = QJsonObject{{"windows", places(p.value("config").toString())}};
         else if (what == "arrangement") out["result"] = QJsonObject{{"windows", arrangement(p.value("config").toString())}};
-        else if (what == "hand_over") out["result"] = QJsonObject{{"session", handOver(s, p.value("config").toString(), &error)}};
+        else if (what == "hand_over") out["result"] = QJsonObject{{"session", handOver(s, p.value("config").toString(), p.value("byHand").toBool(), &error)}};
+        else if (what == "take_tabs") { const auto texts = [&](const char *k) { QStringList l; for (const QJsonValue &v : p.value(QLatin1StringView(k)).toArray()) l << v.toString(); return l; }; takeTabs({{"address", p.value("address").toString()}, {"process", 0}, {"panes", texts("panes")}}, texts("to"), p.value("at").toInt(-1), &error); out["result"] = QJsonObject{{"ok", true}}; }
+        else if (what == "send_tabs") { QStringList panes; for (const QJsonValue &v : p.value("panes").toArray()) panes << v.toString(); sendTabs(panes, p.value("to").toObject().toVariantMap(), &error); out["result"] = QJsonObject{{"ok", true}}; }
         else if (what == "standing") out["result"] = standing();
         else if (what == "find") out["result"] = QJsonObject{{"hits", QJsonArray::fromVariantList(finder(p.value("text").toString()))}};
         else { reveal(p.value("pane").toString(), p.value("look").toString(), p.value("line").toString(), p.value("same").toInt()); out["result"] = QJsonObject{{"ok", true}}; }

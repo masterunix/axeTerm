@@ -8,6 +8,7 @@ Window {
     property string command: ""
     property var restoreState: null
     property string fixedTitle: ""
+    property string appClass: "" // if not that of all windows
     onFixedTitleChanged: App.touch()
     property bool plainFrame: false // without a title bar, whatever the settings say
     property bool hold: false
@@ -52,7 +53,7 @@ Window {
 
     // What the palette offers and the settings give shortcuts to.
     readonly property var actions: [
-        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Sessions and windows of tmux…", "tmux_sessions"], ["Switch between tabs as last used", "switch_tab"], ["Lock the size of the window", "lock_size"], ["Pin or unpin tab", "pin_tab"], ["Choose all tabs", "choose_tabs"], ["Close the chosen tabs", "close_chosen_tabs"], ["Group the chosen tabs…", "group_chosen_tabs"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Tab used before this", "last_used_tab"], ["Keep the computer awake", "stay_awake"], ["Select what belongs together at the pointer", "smart_select"], ["Last tab", "last_tab"],
+        ["New tab", "new_tab"], ["New tab with a profile…", "profiles"], ["New tab on this computer", "new_local_tab"], ["New tab on the same server", "new_tab_there"], ["Split on the same server", "split_there:right"], ["Log in to a server…", "ssh"], ["Open tmux with its windows as tabs", "tmux"], ["Detach from tmux", "tmux_detach"], ["Sessions and windows of tmux…", "tmux_sessions"], ["Switch between tabs as last used", "switch_tab"], ["Lock the size of the window", "lock_size"], ["Pin or unpin tab", "pin_tab"], ["Choose all tabs", "choose_tabs"], ["Close the chosen tabs", "close_chosen_tabs"], ["Group the chosen tabs…", "group_chosen_tabs"], ["Next tab", "next_tab"], ["Previous tab", "previous_tab"], ["Tab used before this", "last_used_tab"], ["Keep the computer awake", "stay_awake"], ["Select what belongs together at the pointer", "smart_select"], ["Last tab", "last_tab"],
         ["Rename tab", "rename_tab"], ["Color of tab…", "pick_tab_color"], ["Remove color of tab", "tab_color:"],
         ["Duplicate tab", "duplicate_tab"], ["Move tab left", "move_tab_left"], ["Move tab right", "move_tab_right"],
         ["Close tab", "close_tab"], ["Close other tabs", "close_other_tabs"], ["Close tabs after this one", "close_tabs_after"],
@@ -605,14 +606,25 @@ Window {
     function detach(p) { if (indexOf(p) >= 0) pagesToNewWindow(p.chosen ? chosenPages() : [p]) }
     function brief() { return { panes: allPages().reduce((l, p) => l.concat(p.panes.map(q => q.term.paneId)), []), title: ownTitle, tabs: tabs.count } }
     // To a window that has these panes. It may be one of another axeTerm: then all of that comes to us first, and stays where it is.
-    function send(l, to) {
+    function send(l, to, sure) {
         const go = () => {
             const w = App.windows().find(w => w.allPages().some(p => p.panes.some(q => to.panes.includes(q.term.paneId)))), all = l.filter(p => allPages().includes(p))
             if (!w || w === win || !all.length) say("That window is gone")
-            else w.takePages(win, all)
+            else w.takePages(win, all, to.at >= 0 ? to.at : undefined)
         }
-        if (to.address) App.join(to.address, wrong => { if (wrong) say(wrong); else go() })
+        if (to.address && App.special() && !sure) App.offer(to.address, l.reduce((all, p) => all.concat(p.panes.map(q => q.term.paneId)), []), to.panes, to.at >= 0 ? to.at : -1, wrong => { if (wrong) say(wrong) })
+        else if (to.address) App.join(to.address, wrong => { if (wrong) say(wrong); else go() })
         else go()
+    }
+    function sendPanes(panes, to) { // true: they are here
+        const l = inBar().filter(p => !p.tmux && p.panes.some(q => panes.includes(q.term.paneId)))
+        if (l.length) Qt.callLater(() => send(l, to, true))
+        return l.length > 0
+    }
+    function takeOffered(t, to, at) { // true: it is this window that is meant
+        if (!allPages().some(p => p.panes.some(q => to.includes(q.term.paneId)))) return false
+        Qt.callLater(() => welcome(t, at >= 0 ? at : undefined, true))
+        return true
     }
     function takePages(from, l, at) {
         let q = null
@@ -638,7 +650,7 @@ Window {
             if (!taken && allPages().includes(p)) detach(p)
         }))
     }
-    function welcome(t, at) {
+    function welcome(t, at, sure) { // sure: the other one has left it to us
         const theirs = p => p.panes.some(q => t.panes.includes(q.term.paneId)), come = () => {
             const from = App.windows().find(w => w.inBar().some(theirs))
             if (!from) { say("That tab is gone"); return }
@@ -648,6 +660,7 @@ Window {
             else for (const p of l) moveTab(indexOf(p), Math.min(at++, tabs.count - 1))
         }
         if (App.ours(t.process)) come()
+        else if (App.special() && !sure) App.askFor(t.address, t.panes, { panes: brief().panes, at: at === undefined ? -1 : at }, wrong => { if (wrong) say(wrong) })
         else App.join(t.address, wrong => { if (wrong) say(wrong); else come() })
     }
     function pagesToNewWindow(l) {
@@ -803,6 +816,8 @@ Window {
         case "set_profile": t.profile = arg; toast.show(arg ? "This pane uses the profile " + arg : "This pane uses the main settings"); break
         case "profiles": palette.choose("Open a tab with a profile", [["Main settings", ""]].concat(Config.profiles().map(n => [n, n])).map(([title, n]) => ({ title: title, hint: "", run: () => newTab("", "", n) }))); break
         case "new_local_tab": newTab("", ""); break
+        case "new_tab_there": { const there = t ? t.sshCommand() : ""; if (there) newTab("", there); else say("This tab is on this computer"); break }
+        case "split_there": { if (!t || !t.sshCommand()) say("This pane is on this computer"); else page.split(arg !== "down", "", false, undefined, true); break }
         case "new_tab_beside": openTab("", t && Config.opts.sshSplits ? t.sshCommand() : "", undefined, true); break
         case "new_tab_same": newTab(t ? t.currentDirectory() : "", t && Config.opts.sshSplits ? t.sshCommand() : ""); break
         case "new_window_same": App.newWindow("", "", { tabs: [{ tree: { cwd: t.currentDirectory(), profile: t.profile, ssh: t.sshCommand() } }], current: 0, size: [width, height] }); break

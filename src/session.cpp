@@ -210,6 +210,7 @@ QJsonObject Session::look(QQuickWindow *w, bool full)
         m_lastPlaces.start();
     }
     o["used"] = w->property("used").toDouble();
+    if (const QString cls = w->property("appClass").toString(); !cls.isEmpty()) o["class"] = cls;
     o["size"] = QJsonArray{w->width(), w->height()};
     if (const auto v = w->visibility(); v == QWindow::Maximized || v == QWindow::FullScreen) o["shown"] = v == QWindow::Maximized ? "maximized" : "fullscreen";
     if (!QGuiApplication::platformName().startsWith("wayland")) o["at"] = QJsonArray{w->x(), w->y()}; // there it is not known
@@ -573,6 +574,8 @@ QVariantMap Session::sane(const QVariantMap &w)
     if (const int rung = int(numberIn(w["rung"], 1, 99, 0)); rung > 0) out["rung"] = rung;
     if (const QString s = textIn(w["shown"]); !s.isEmpty()) out["shown"] = s;
     if (const QString s = textIn(w["name"]); !s.isEmpty()) out["name"] = s.left(300);
+    static const QRegularExpression cls("^[\\w.-]{1,100}$");
+    if (const QString s = textIn(w["class"]); cls.match(s).hasMatch()) out["class"] = s;
     auto pair = [&](const char *k, double least, double most) {
         const QVariantList l = w[k].typeId() == QMetaType::QVariantList ? w[k].toList() : QVariantList();
         const double a = numberIn(l.value(0), least, most, 1e9), b = numberIn(l.value(1), least, most, 1e9);
@@ -663,6 +666,7 @@ Session::Found Session::claim(Kind kind, const QString &only)
         for (const QJsonValue &v : std::as_const(wanted)) {
             QJsonObject w = v.toObject();
             w.remove("closed");
+            if (!only.isEmpty() && !cls.isEmpty() && !w.contains("class") && cls != QGuiApplication::desktopFileName()) w["class"] = cls; // the desktop knows it by that
             m_open << w;
             if (w.value("dropDown").toBool()) found.drop = w.toVariantMap();
             else found.windows << w.toVariantMap();

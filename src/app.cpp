@@ -87,8 +87,10 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
         }
         return l;
     };
-    Api::instance()->handOver = [this](QLocalSocket *to, const QString &config, QString *error) { return handOver(to, config, error); };
-    Api::instance()->places = [this](const QString &config) { return m_session->on() && m_session->kind() == Session::Plain && config == Config::instance()->path() ? places() : QJsonArray(); };
+    Api::instance()->handOver = [this](QLocalSocket *to, const QString &config, bool byHand, QString *error) { return handOver(to, config, byHand, error); };
+    Api::instance()->takeTabs = [this](const QVariantMap &from, const QStringList &to, int at, QString *wrong) { takeTabs(from, to, at, wrong); };
+    Api::instance()->sendTabs = [this](const QStringList &panes, const QVariantMap &to, QString *wrong) { sendTabs(panes, to, wrong); };
+    Api::instance()->places = [this](const QString &config) { return m_session->on() && m_session->kind() != Session::Drop && config == Config::instance()->path() ? places() : QJsonArray(); };
     Api::instance()->saveWindows = [this](const QString &name, const Saved &done) { saveWindows(name, done); };
     Api::instance()->arrangement = [this](const QString &config) { return m_session->kind() == Session::Plain && config == Config::instance()->path() ? windowStates() : QJsonArray(); };
     TerminalView::installAccess();
@@ -378,7 +380,11 @@ void App::newWindow(const QString &dir, const QString &command, const QVariant &
         if (const QVariantMap ok = Session::sane(m); !ok.isEmpty()) p["restoreState"] = ok;
     } else if (state.isValid()) p["restoreState"] = state;
     p.insert(std::exchange(firstWindow, {}));
+    // One that came from an axeTerm with another class keeps it: Qt has one for all windows, and looks at it when a window appears.
+    const QString usual = QGuiApplication::desktopFileName(), cls = p["restoreState"].toMap()["class"].toString();
+    if (!cls.isEmpty()) { QGuiApplication::setDesktopFileName(cls); p["appClass"] = cls; }
     auto *w = qobject_cast<QQuickWindow *>(m_component.createWithInitialProperties(p));
+    if (!cls.isEmpty()) QGuiApplication::setDesktopFileName(usual);
     if (!w) {
         qCritical("%s", qPrintable(m_component.errorString()));
         QTimer::singleShot(0, qApp, [] { QCoreApplication::exit(1); });
@@ -627,9 +633,10 @@ void App::goOn()
 }
 
 // Somebody wants to have all windows in one. A window that was opened for some program stays, and so does one with other settings.
-QString App::handOver(QLocalSocket *to, const QString &config, QString *error)
+QString App::handOver(QLocalSocket *to, const QString &config, bool byHand, QString *error)
 {
-    if (m_session->kind() != Session::Plain || config != Config::instance()->path()) return {};
+    // For a single tab, which somebody takes by hand, also from a window that was opened for a program.
+    if (m_session->kind() == Session::Drop || (m_session->kind() == Session::Own && !byHand) || config != Config::instance()->path()) return {};
     if (m_retired || m_gathering) *error = tr("it is busy itself");
     else if (!putAway()) *error = tr("what runs there could not be kept running");
     if (!error->isEmpty()) return {};
@@ -747,20 +754,21 @@ void App::join(const QString &address, const QJSValue &then)
 {
     const auto done = [then](const QString &wrong) { if (then.isCallable()) then.call({wrong}); };
     if (const QFileInfo main(socketName()), that(address); that.path() != main.path() || !that.fileName().startsWith(main.fileName())) { done(tr("That is no axeTerm")); return; }
-    if (m_session->kind() != Session::Plain) { done(tr("This window was opened for a program, and stays what it is")); return; } // its class would be theirs
+    if (m_session->kind() == Session::Drop) { done(tr("The drop-down keeps its tabs")); return; }
     if (m_gathering || m_retired) { done(tr("Not now: windows are on their way")); return; }
     if (!m_session->on()) { done(tr("Windows of other axeTerms come here only with restore-session = true")); return; }
     m_gathering = true;
     trimAddresses();
-    Api::instance()->askOne(address, "hand_over", {{"config", Config::instance()->path()}}, 6000, {}, [this, done](const Api::Answer &a) {
+    Api::instance()->askOne(address, "hand_over", {{"config", Config::instance()->path()}, {"byHand", true}}, 6000, {}, [this, done](const Api::Answer &a) {
         m_gathering = false;
         QVariantList windows;
         QString wrong;
         if (!receive(a, &windows, &wrong)) {
             if (a.socket) a.socket->disconnectFromServer();
-            done(wrong.isEmpty() ? tr("That window was opened for a program, and stays what it is") : tr("That window stays: %1").arg(wrong));
+            done(wrong.isEmpty() ? tr("That window has other settings, or is the drop-down") : tr("That window stays: %1").arg(wrong));
             return;
         }
+        m_session->becomePlain(); // it is one of the user's own now, whatever it was opened for
         setQuiet(m_session->quietly());
         open(windows, true, [s = a.socket, done] {
             if (s) { s->write("s"); s->flush(); s->disconnectFromServer(); }
@@ -769,6 +777,46 @@ void App::join(const QString &address, const QJSValue &then)
         m_session->touch();
     });
 }
+
+// Another axeTerm wants tabs of ours in a window of its own, but we have the user's ordinary windows: so that one comes to us, and they stay where they are.
+void App::sendTabs(const QStringList &panes, const QVariantMap &to, QString *wrong)
+{
+    for (const QVariant &v : windows()) {
+        QVariant has;
+        auto *w = v.value<QQuickWindow *>();
+        if (QMetaObject::invokeMethod(w, "sendPanes", Q_RETURN_ARG(QVariant, has), Q_ARG(QVariant, panes), Q_ARG(QVariant, to)) && has.toBool()) return;
+    }
+    *wrong = tr("That tab is gone");
+}
+
+void App::askFor(const QString &address, const QStringList &panes, const QVariantMap &to, const QJSValue &then)
+{
+    QVariantMap here = to;
+    here["address"] = ownSocket();
+    Api::instance()->askOne(address, "send_tabs", {{"panes", QJsonArray::fromStringList(panes)}, {"to", QJsonObject::fromVariantMap(here)}}, 3000, {}, [then](const Api::Answer &a) {
+        if (a.socket) a.socket->disconnectFromServer();
+        if (then.isCallable()) then.call({a.error.startsWith("unknown") || a.error.startsWith("not allowed") ? tr("That is an older axeTerm, which axeterm --restart renews") : a.error});
+    });
+}
+
+void App::offer(const QString &address, const QStringList &panes, const QStringList &to, int at, const QJSValue &then)
+{
+    Api::instance()->askOne(address, "take_tabs", {{"address", ownSocket()}, {"panes", QJsonArray::fromStringList(panes)}, {"to", QJsonArray::fromStringList(to)}, {"at", at}}, 3000, {}, [then](const Api::Answer &a) {
+        if (a.socket) a.socket->disconnectFromServer();
+        if (then.isCallable()) then.call({a.error.startsWith("unknown") || a.error.startsWith("not allowed") ? tr("That is an older axeTerm, which axeterm --restart renews") : a.error});
+    });
+}
+
+void App::takeTabs(const QVariantMap &from, const QStringList &to, int at, QString *wrong)
+{
+    for (const QVariant &v : windows()) {
+        QVariant is;
+        if (QMetaObject::invokeMethod(v.value<QQuickWindow *>(), "takeOffered", Q_RETURN_ARG(QVariant, is), Q_ARG(QVariant, from), Q_ARG(QVariant, to), Q_ARG(QVariant, at)) && is.toBool()) return;
+    }
+    *wrong = tr("That window is gone");
+}
+
+bool App::special() const { return m_session->kind() == Session::Own; }
 
 QJsonArray App::places() const
 {

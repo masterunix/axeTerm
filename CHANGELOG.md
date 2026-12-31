@@ -21,6 +21,10 @@
 - With `restore-lines = 0`, a restart keeps commands, their exit codes and what programs switched on, still without writing down anything of the screen
 - A log that cannot go on says so
 - On Linux, a new shell starts without copying anything of axeTerm first, which takes a few milliseconds less for every window and tab
+- New tabs and splits are on this computer, also from a tab that is logged in to a server. "New tab on the same server" is in the palette, and `ssh-splits = true` brings back how it was
+- Tabs can be dragged into and out of windows that were opened for a program, such as `axeterm -e` or with `--title`
+- With more tabs than there is room for, the tab bar scrolls: with the wheel, and with a tab that is dragged to its end
+- Soft text also shows on screens at 100 %
 - Questions and messages no longer break words in the middle
 - A smaller download of the source: what was left of cool-retro-term's own program is gone
 

@@ -1530,11 +1530,6 @@ def tabsChangeHands(w):
         t.send(f"exec sh -c 'echo {say}; exec cat'\r", pane)
         t.shows("\n" + say, pane)
     a.saved()
-    special = c.panes()[0]["pane"]
-    a.act("tab_to_window:" + special)  # opened for a program: not one to go to, nor to come from
-    c.act("tab_to_window:" + two)
-    time.sleep(0.6)
-    assert len(a.panes()) == 3 and [p["pane"] for p in c.panes()] == [special] and len(b.panes()) == 2 and b.p.poll() is None
     a.act("tab_to_window:" + three)
     w.wait(lambda: len(a.panes()) == 5, "their windows")
     for _ in range(2): h.appear(a.p.pid)
@@ -1548,6 +1543,42 @@ def tabsChangeHands(w):
     assert w.answers(b.path)
     places = sorted((x["workspace"]["name"], x["at"]) for x in h.ours(a.p.pid))
     assert places[1:] == [("2", [0, 0]), ("3", [70, 80])], places
+
+
+def openedForAProgram(w):
+    """A window that was opened for a program stays by itself when all others are brought together. But somebody may put a tab there, and take one from there, and it keeps its class."""
+    a = w.start()
+    one = a.first()
+    a.act("new_tab")
+    two = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] != one], "a tab")[0]
+    c = w.start("--title=Special", "--class=org.example.special", "-e", "bash", "-c", "echo special; exec cat")
+    special = w.wait(lambda: c.panes(), "a pane")[0]["pane"]
+    c.shows("special", special)
+    for pane, say in ((one, "alpha"), (two, "beta")):
+        a.send(f"exec sh -c 'echo {say}; exec cat'\r", pane)
+        a.shows("\n" + say, pane)
+    a.saved()
+    a.act("merge_windows")
+    time.sleep(0.6)
+    assert len(a.panes()) == 2 and [p["pane"] for p in c.panes()] == [special] and c.p.poll() is None
+    look = lambda t: sorted(sorted(q for x in v["tabs"] for q in x["panes"]) for v in t.answer("windows")["windows"])
+    # One of ours goes there: it is that window that changes hands, not all of ours
+    a.act("tab_to_window:" + special, two)
+    w.wait(lambda: look(a) == sorted([[one], sorted([two, special])]), "the tab in that window")
+    c.ends()
+    for pane, say in ((one, "one"), (two, "two"), (special, "three")):
+        a.send(say + "\r", pane)
+        a.shows(f"{say}\n{say}", pane)
+    a.saved()
+    states = [json.loads(cat(f"{w.sessions}/{d}/state.json") or "{}") for d in os.listdir(w.sessions)]
+    windows = [v for s in states for v in s.get("windows", []) if not v.get("closed")]
+    assert sorted(v.get("class", "") for v in windows) == ["", "org.example.special"], windows
+    # And the other way, from another one of that kind, asked by hand from there
+    d = w.start("--title=Other", "-e", "bash", "-c", "echo other; exec cat")
+    other = w.wait(lambda: d.panes(), "a pane")[0]["pane"]
+    d.shows("other", other)
+    d.act("tab_to_window:" + one)
+    w.wait(lambda: any(look(t) and any({one, other} <= set(v) for v in look(t)) for t in (a, d)), "its tab in the ordinary window")
 
 
 def sameNumbers(w):
@@ -2776,7 +2807,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, outputEnds, goesOnWithoutText, picturesAgain, halfTheWayIn, arrangedAll, arrangedPatiently, arrangedInOrder, arrangedWhoever, arrangedFromOutside, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, openedForAProgram, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, outputEnds, goesOnWithoutText, picturesAgain, halfTheWayIn, arrangedAll, arrangedPatiently, arrangedInOrder, arrangedWhoever, arrangedFromOutside, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))
