@@ -196,6 +196,7 @@ const QList<Def> &defs()
         {"api", false},                   // scripts may read and control panes
         {"default-profile", QString()},
         {"ssh-integration", true},
+        {"programs-in-tabs", false},     // what "axeterm -e" opens is a tab of the window used last
         {"ssh-splits", false},            // splits and tabs open on the same server
         {"term", QStringLiteral("xterm-256color")},  // known to every host you may ssh into
         {"wait-after-command", false},

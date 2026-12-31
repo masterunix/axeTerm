@@ -723,6 +723,7 @@ Rectangle {
                 Heading { text: "Servers" }
                 Toggle { text: "Follow prompts and folders over ssh"; key: "ssh-integration"; prop: "sshIntegration" }
                 Toggle { text: "Splits and tabs open on the same server"; key: "ssh-splits"; prop: "sshSplits" }
+                Toggle { text: "Programs others open get a tab, not a window"; key: "programs-in-tabs"; prop: "programsInTabs" }
                 Note { text: "Servers from ~/.ssh/config are in the command palette. Drop a file on a pane to upload it." }
 
                 Heading { text: "Scrolling" }

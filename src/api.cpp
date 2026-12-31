@@ -166,7 +166,7 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
             out["result"] = QJsonObject{{"ok", true}};
         } else error = "not a cookie of mine";
     }
-    else if (const QString what = in.value("method").toString(); QStringList{"agents", "visit", "find", "standing", "places", "hand_over", "arrangement", "send_tabs", "take_tabs"}.contains(what)) { // between axeTerms
+    else if (const QString what = in.value("method").toString(); QStringList{"agents", "visit", "find", "standing", "places", "hand_over", "arrangement", "send_tabs", "take_tabs", "open_tab"}.contains(what)) { // between axeTerms
         const QJsonObject p = in.value("params").toObject();
         if (Pty::processName(pid_t(Platform::peer(*s))) != Pty::processName(getpid())) error = "only another axeTerm may ask that";
         else if (what == "agents") out["result"] = QJsonObject{{"process", qint64(getpid())}, {"agents", QJsonArray::fromVariantList(ownAgents())}};
@@ -176,6 +176,7 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
         else if (what == "take_tabs") { const auto texts = [&](const char *k) { QStringList l; for (const QJsonValue &v : p.value(QLatin1StringView(k)).toArray()) l << v.toString(); return l; }; takeTabs({{"address", p.value("address").toString()}, {"process", 0}, {"panes", texts("panes")}}, texts("to"), p.value("at").toInt(-1), &error); out["result"] = QJsonObject{{"ok", true}}; }
         else if (what == "send_tabs") { QStringList panes; for (const QJsonValue &v : p.value("panes").toArray()) panes << v.toString(); sendTabs(panes, p.value("to").toObject().toVariantMap(), &error); out["result"] = QJsonObject{{"ok", true}}; }
         else if (what == "standing") out["result"] = standing();
+        else if (what == "open_tab") { openTab(p.value("folder").toString(), p.value("command").toString(), p.value("title").toString(), p.value("hold").toBool()); out["result"] = QJsonObject{{"ok", true}}; }
         else if (what == "find") out["result"] = QJsonObject{{"hits", QJsonArray::fromVariantList(finder(p.value("text").toString()))}};
         else { reveal(p.value("pane").toString(), p.value("look").toString(), p.value("line").toString(), p.value("same").toInt()); out["result"] = QJsonObject{{"ok", true}}; }
     }

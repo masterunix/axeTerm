@@ -522,6 +522,68 @@ def renewing(w):
         t.shows("again-42", n)
 
 
+def inAService(w):
+    """systemd ends what is left in a service when its first process has ended, as after "systemd-run --user axeterm". What runs in axeTerm goes on all the same."""
+    bus = f"unix:path=/run/user/{os.getuid()}/bus"
+    real = {**w.env, "DBUS_SESSION_BUS_ADDRESS": bus, "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    def service(n, **env):
+        """An axeTerm as the first process of a service, and how to talk to it"""
+        known = set(w.sockets())
+        name = f"{os.path.basename(w.dir)}-{n}"
+        e = {**w.env, "DBUS_SESSION_BUS_ADDRESS": bus, **env}
+        subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--unit=" + name, *(f"--setenv={k}={v}" for k, v in e.items() if "\n" not in v and not k.startswith("BASH_FUNC")), BUILD + "/axeterm", "--config", w.home + "/config"], env=real, check=True, timeout=10)
+        w.wait(lambda: any(w.answers(s) for s in set(w.sockets()) - known), "a socket")
+        t = Term(w, None, next(s for s in set(w.sockets()) - known if w.answers(s)))
+        w.wait(t.panes, "a pane")
+        return t
+    def gone(pid):
+        return not os.path.exists(f"/proc/{pid}") or cat(f"/proc/{pid}/stat").rsplit(")", 1)[-1].split()[:1] == ["Z"]
+    if not shutil.which("systemd-run") or subprocess.run(["systemd-run", "--user", "--quiet", "--wait", "true"], env=real, capture_output=True, timeout=20).returncode:
+        print("no systemd for users here")
+        w.end()
+        sys.exit(77)
+    main = lambda t: struct.unpack("3i", _peer(t.path))[0]
+    t = service("a")
+    one, old = t.first(), main(t)
+    t.send("KEPT=$((40+2)); sleep 1000 & echo started\r", one)
+    t.shows("\nstarted", one)
+    t.saved()
+    t.act("restart_axeterm")
+    w.wait(lambda: gone(old), "the old one to end")
+    time.sleep(1)  # systemd takes a moment as well
+    t = w.wait(lambda: next((x for s in w.sockets() if w.answers(s) for x in [Term(w, None, s)] if x.panes()), None), "the next one")
+    t.send("echo restarted-$KEPT\r", one)
+    t.shows("restarted-42", one)
+    t.saved()
+    # A crash
+    old = main(t)
+    os.kill(old, signal.SIGKILL)
+    w.wait(lambda: gone(old), "the crash")
+    time.sleep(1)
+    w.env["DBUS_SESSION_BUS_ADDRESS"] = bus
+    t = w.start()
+    w.wait(lambda: any(p["pane"] == one for p in t.panes()), "the pane after the crash")
+    t.send("echo crashed-$KEPT\r", one)
+    t.shows("crashed-42", one)
+    # One that is still in such a service, as an older one would be, gives its windows to us
+    b = service("b", DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent")
+    two, old = b.first(), main(b)
+    b.send("KEPT=$((40+3))\r", two)
+    b.saved()
+    t.act("merge_windows")
+    w.wait(lambda: any(p["pane"] == two for p in t.panes()), "its pane")
+    w.wait(lambda: gone(old), "that one to end")
+    time.sleep(1)
+    t.send("echo merged-$KEPT\r", two)
+    t.shows("merged-43", two)
+
+
+def _peer(path):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(path)
+        return s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+
+
 def addresses(w):
     """An axeTerm answers where those before it did, as long as a program knows that address and no longer. However many it has, it is asked to restart once."""
     def owner(path):
@@ -1555,6 +1617,35 @@ def tabsChangeHands(w):
     assert w.answers(b.path)
     places = sorted((x["workspace"]["name"], x["at"]) for x in h.ours(a.p.pid))
     assert places[1:] == [("2", [0, 0]), ("3", [70, 80])], places
+
+
+def programsInTabs(w):
+    """axeterm --tab, and with programs-in-tabs every axeterm -e, is a tab of the ordinary window used last"""
+    def run(*args):
+        return subprocess.run([BUILD + "/axeterm", "--config", w.home + "/config", *args], env=w.env, cwd=w.work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    a = w.start()
+    one = a.first()
+    c = w.start("--title=Special", "-e", "sleep", "1000")  # opened last, but it is there for its program
+    windows = lambda t: [[x["title"] for x in l["tabs"]] for l in t.answer("windows")["windows"]]
+    assert run("--tab", "--title", "Codex: here", "-e", "sh", "-c", "echo 'in  a'; pwd; exec cat").returncode == 0
+    two = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] != one], "a tab")[0]
+    a.shows(f"in  a\n{w.work}", two)
+    assert len(windows(a)) == 1 and windows(a)[0][1] == "Codex: here", windows(a)
+    assert len(c.panes()) == 1
+    with open(w.home + "/config", "a") as f:
+        f.write("programs-in-tabs = true\n")
+    before = len(w.started)
+    assert run("--title", "Codex: too", "-e", "cat").returncode == 0
+    w.wait(lambda: len(a.panes()) == 3, "another tab")
+    assert windows(a)[0][2] == "Codex: too", windows(a)
+    d = w.start("--class=org.example.special", "-e", "cat")  # that one wants a window of its own kind
+    assert len(d.panes()) == 1 and len(a.panes()) == 3
+    for t in (c, d):
+        t.ends(signal.SIGKILL)
+    a.act("quit")
+    a.ends()
+    e = w.start("--tab", "-e", "sh", "-c", "echo alone; exec cat")  # nobody there: a window
+    e.shows("alone", w.wait(e.panes, "a pane")[0]["pane"])
 
 
 def openedForAProgram(w):
@@ -2819,7 +2910,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, openedForAProgram, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, outputEnds, goesOnWithoutText, picturesAgain, halfTheWayIn, arrangedAll, arrangedPatiently, arrangedInOrder, arrangedWhoever, arrangedFromOutside, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, inAService, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, programsInTabs, openedForAProgram, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, outputEnds, goesOnWithoutText, picturesAgain, halfTheWayIn, arrangedAll, arrangedPatiently, arrangedInOrder, arrangedWhoever, arrangedFromOutside, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

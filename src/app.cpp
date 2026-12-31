@@ -1,4 +1,5 @@
 // axeTerm - windows, shortcuts, remote control. GPL-3.0-or-later.
+#include "unit.h"
 #include "ai.h"
 #include "api.h"
 #include "app.h"
@@ -77,7 +78,14 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
         double used = 0;
         bool active = false;
         for (const auto &w : std::as_const(m_windows)) if (w) { used = qMax(used, w->property("used").toDouble()); active |= w->isActive(); }
-        return QJsonObject{{"used", used}, {"active", active}, {"drop", m_dropDown || !m_dropState.isEmpty()}};
+        return QJsonObject{{"used", used}, {"active", active}, {"drop", m_dropDown || !m_dropState.isEmpty()}, {"special", special()}};
+    };
+    Api::instance()->openTab = [this](const QString &folder, const QString &command, const QString &title, bool hold) {
+        QQuickWindow *best = nullptr; // the one used last, and the drop-down only if there is no other
+        const auto rank = [this](QQuickWindow *w) { return std::pair(w != m_dropDown, w->isActive() ? 1e15 : w->property("used").toDouble()); };
+        for (const auto &w : std::as_const(m_windows)) if (w && (!best || rank(w) > rank(best))) best = w;
+        if (!best || best == m_dropDown) { firstWindow = {{"fixedTitle", title}, {"hold", hold}}; newWindow(folder, command); return; }
+        QMetaObject::invokeMethod(best, "openProgram", Q_ARG(QVariant, folder), Q_ARG(QVariant, command), Q_ARG(QVariant, title), Q_ARG(QVariant, hold));
     };
     Api::instance()->finder = [this](const QString &text) {
         QVariantList l;
@@ -658,6 +666,7 @@ bool App::receive(const Api::Answer &from, QVariantList *windows, QString *wrong
     if (id.isEmpty() || !from.socket) return false;
     const Session::Found found = m_session->claim(m_session->kind(), id);
     if (!found.any) { *wrong = tr("it cannot be taken over"); return false; } // it goes on when we hang up
+    Unit::leave(pid_t(Platform::peer(*from.socket))); // or what runs in there would end together with that one
     from.socket->write("t");
     from.socket->flush();
     alsoListen(found.sockets);

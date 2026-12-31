@@ -30,7 +30,7 @@ endif()
 qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/fonts.cpp src/fonts.h src/bidi.cpp src/bidi.h src/blur.cpp src/blur.h src/glyphs.cpp src/glyphs.h
-    src/extras.cpp src/kwin.cpp src/kwin.h src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
+    src/extras.cpp src/kwin.cpp src/kwin.h src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h src/unit.cpp src/unit.h
     src/tmux.cpp src/tmux.h src/updates.cpp src/watch.cpp src/watch.h src/writer.cpp src/writer.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
 target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}" PRIVATE "${CMAKE_BINARY_DIR}/generated")
@@ -265,9 +265,9 @@ if(AXETERM_TESTS)
     if(Python3_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux") # reads /proc
         add_library(slowdisk SHARED tests/slowdisk.c)
         target_link_libraries(slowdisk PRIVATE ${CMAKE_DL_LIBS})
-        foreach(how quitting withoutWindow withoutScreen quietChanges zoomedAway jobsAreKnown tmuxGoesOn tmuxEndedMeanwhile agreementsHold fullScreenIsOver wildNumbers commandGoesOn picturesComeBack inTheMiddle signsStay noRoomForThreads crashing crashingAtOnce backAtOnce terminating restarting renewing nextOneFails noGapBetween onHyprland addresses agentsEverywhere listedEverywhere foundEverywhere allInOne gatheredHalfway addressesGo killedInBetween tabsChangeHands openedForAProgram sameNumbers several leaving dropDownFirst dropDownLast rightOneAnswers withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths keeperGone keeperIsSlow fewerLines programTwice programAgain staysAsSet folded arranged outputEnds goesOnWithoutText picturesAgain halfTheWayIn arrangedAll arrangedPatiently arrangedInOrder arrangedWhoever arrangedFromOutside switchedOff programs scripts atOnce fullDisk slowDisk startsLight elevenWindows writeRetry damaged wrongDoor nowhere reconnecting)
+        foreach(how quitting withoutWindow withoutScreen quietChanges zoomedAway jobsAreKnown tmuxGoesOn tmuxEndedMeanwhile agreementsHold fullScreenIsOver wildNumbers commandGoesOn picturesComeBack inTheMiddle signsStay noRoomForThreads crashing crashingAtOnce backAtOnce terminating restarting renewing inAService nextOneFails noGapBetween onHyprland addresses agentsEverywhere listedEverywhere foundEverywhere allInOne gatheredHalfway addressesGo killedInBetween tabsChangeHands programsInTabs openedForAProgram sameNumbers several leaving dropDownFirst dropDownLast rightOneAnswers withoutText screens fewLines switchedOn twoCrashes quickRestart longPaths keeperGone keeperIsSlow fewerLines programTwice programAgain staysAsSet folded arranged outputEnds goesOnWithoutText picturesAgain halfTheWayIn arrangedAll arrangedPatiently arrangedInOrder arrangedWhoever arrangedFromOutside switchedOff programs scripts atOnce fullDisk slowDisk startsLight elevenWindows writeRetry damaged wrongDoor nowhere reconnecting)
             add_test(NAME restore-${how} COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/restore.py ${CMAKE_BINARY_DIR} ${how})
-            set_tests_properties(restore-${how} PROPERTIES TIMEOUT 90)
+            set_tests_properties(restore-${how} PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
         endforeach()
         add_test(NAME kde COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/kde.py ${CMAKE_BINARY_DIR})
         set_tests_properties(kde PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)

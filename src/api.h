@@ -59,6 +59,7 @@ public:
     static constexpr QLatin1StringView silence{"no answer"}; // the error of an axeTerm that is there and says nothing
     std::function<void(const QString &name, const std::function<void(const QString &wrong, qsizetype windows)> &)> saveWindows; // for axeterm --save-arrangement
     std::function<QJsonArray(const QString &config)> arrangement; // our windows, for one of all of them
+    std::function<void(const QString &folder, const QString &command, const QString &title, bool hold)> openTab; // for axeterm --tab
     std::function<QJsonObject()> standing;       // which of several is meant: when it was used last, whether it has the drop-down window
     std::function<QVariantList(const QString &)> finder; // lines with that in it, in all our windows
     std::function<QVariantList()> outline;       // windows, tabs and panes

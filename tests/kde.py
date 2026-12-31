@@ -59,7 +59,12 @@ def nothing_left(how):
 
 seen = set()  # every axeTerm there was
 try:
-    helpers.append(subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--address=" + bus], env=w.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    # A bus that starts nobody: the portals and wallets of the real KDE would come, find no screen, and fill the list of crashes
+    with open(w.dir + "/bus.conf", "w") as f:
+        f.write(f"""<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>{bus}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>""")
+    helpers.append(subprocess.Popen(["dbus-daemon", "--nofork", "--config-file=" + w.dir + "/bus.conf"], env=w.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     w.wait(lambda: os.path.exists(w.dir + "/bus"), "a message bus")
     with open(said, "w") as f:
         wm = {k: v for k, v in w.env.items() if k != "WAYLAND_DISPLAY"}

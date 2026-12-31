@@ -1,4 +1,5 @@
 // axeTerm. GPL-3.0-or-later.
+#include "unit.h"
 #include "api.h"
 #include "platform.h"
 #include "app.h"
@@ -78,7 +79,7 @@ static std::map<qint64, std::unique_ptr<QLocalSocket>> running()
 
 // Which of them is meant by a key of the desktop: the one with the drop-down window, or the one used last. That need not be
 // the one with the common address. Nothing if none is open.
-static std::unique_ptr<QLocalSocket> meant(bool dropDown)
+static std::unique_ptr<QLocalSocket> meant(bool dropDown, bool plain = false)
 {
     auto all = running();
     std::unique_ptr<QLocalSocket> best;
@@ -89,7 +90,8 @@ static std::unique_ptr<QLocalSocket> meant(bool dropDown)
             s->write("{\"id\":1,\"method\":\"standing\"}\n");
             while (!s->canReadLine() && s->waitForReadyRead(400)) {}
             const QJsonObject is = QJsonDocument::fromJson(s->readLine()).object().value("result").toObject(); // empty from an older one
-            points += dropDown ? (is.value("drop").toBool() ? 1 : 0) : is.value("active").toBool() ? 1e15 : is.value("used").toDouble();
+            if (plain && is.value("special").toBool()) points = -0.5; // a window for one program: only if there is no other
+            else points += dropDown ? (is.value("drop").toBool() ? 1 : 0) : is.value("active").toBool() ? 1e15 : is.value("used").toDouble();
         }
         if (points > most) { most = points; best = std::move(s); }
     }
@@ -135,13 +137,14 @@ int main(int argc, char *argv[])
     const QCommandLineOption arrangement("arrangement", "Open the windows saved as <name>, or in a file.", "name");
     const QCommandLineOption keep("save-arrangement", "Save all windows that are open as <name>.", "name");
     const QCommandLineOption title("title", "Title of the window.", "text");
+    const QCommandLineOption tab("tab", "Open it as a tab of the axeTerm that was used last. Without one that runs it gets a window.");
     const QCommandLineOption hold("hold", "Stay open when the command has ended.");
     const QCommandLineOption drop("drop-down", "Show or hide a window at the edge of the screen; start axeTerm if it is not open.");
     const QCommandLineOption renew("restart", "Change every open axeTerm over to the version that is installed. What runs in them goes on.");
     QCommandLineOption adopt("adopt", "Take over from an axeTerm that has ended.", "id");
     QCommandLineOption revive("revive", "The same after a crash; ends if somebody else has done so.", "id");
     for (QCommandLineOption *o : {&adopt, &revive}) o->setFlags(QCommandLineOption::HiddenFromHelp);
-    cli.addOptions({renew, adopt, revive, arrangement, keep, drop, dir, config, cls, title, hold, act, toggle, exec, importCrt});
+    cli.addOptions({renew, adopt, revive, arrangement, keep, drop, dir, config, cls, title, tab, hold, act, toggle, exec, importCrt});
     cli.addPositionalArgument("command", "Command for -e.", "[command...]");
     cli.process(*app);
 
@@ -214,6 +217,17 @@ int main(int argc, char *argv[])
     }
     for (const QString &e : cfg.errors()) fprintf(stderr, "axeTerm config: %s\n", qPrintable(e));
 
+    // A tab in the axeTerm that is there. The setting is for those who are started by somebody else, and not for what asks for a window of its own kind.
+    const bool program = !command.isEmpty() && cli.value(cls) == "axeterm" && cfg.value("programs-in-tabs").toBool();
+    if ((cli.isSet(tab) || program) && !cli.isSet(adopt) && !cli.isSet(revive) && !cli.isSet(arrangement)) {
+        if (const auto s = meant(false, true)) {
+            const QString folder = cli.isSet(dir) ? QDir(cli.value(dir)).absolutePath() : isatty(STDIN_FILENO) || !command.isEmpty() ? QDir::currentPath() : QString();
+            s->write(QJsonDocument(QJsonObject{{"id", 1}, {"method", "open_tab"}, {"params", QJsonObject{{"folder", folder}, {"command", Platform::joinWords(command)}, {"title", cli.value(title)}, {"hold", cli.isSet(hold)}}}}).toJson(QJsonDocument::Compact) + '\n');
+            while (!s->canReadLine() && s->waitForReadyRead(3000)) {}
+            if (QJsonDocument::fromJson(s->readLine()).object().contains("result")) return 0;
+        } // an older one does not know that: a window, then
+    }
+    Unit::leave(getpid());
     QQmlEngine engine;
     App axeterm(&engine, &cfg);
     const bool heir = cli.isSet(adopt) && Session::await(cli.value(adopt)); // only then its socket is free

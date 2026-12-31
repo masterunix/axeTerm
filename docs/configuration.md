@@ -94,6 +94,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `tab-title` | `title` | `title` `folder` `process` |
 | `tab-numbers` `tab-activity` | `true` | Numbers; the spinner and the dot for new output |
 | `tab-new-position` `tab-close-focus` | `end` `right` | New tabs at the `end` or after the `current` one; which neighbor follows a closed tab |
+| `programs-in-tabs` | `false` | What somebody opens with `axeterm -e program` is a tab in the window you used last. For one of them: `axeterm --tab -e program` |
 | `status-bar` `status-bar-items` | `false` | A line at the bottom: `folder git changes agent process tmux tmux-status size plugins cpu cpu-graph load memory memory-graph network network-graph battery clock host user`; `clock:ddd_HH:mm:ss` for a format of your own; other words are shown as they are |
 | `status-bar-panes` | `false` | One below each pane instead |
 | `badge` `badge-opacity` `badge-size` | | Large faint text in the corner: `{title} {folder} {path} {process} {host} {user} {size}` |
@@ -431,7 +432,8 @@ axeTerm was built with layer-shell-qt, and an ordinary window without a frame el
 
 `axeterm --action new_tab` runs any action in the window that was used last. `axeterm --toggle` shows or hides it, or starts it:
  `axeterm -e htop` runs a program; add `--hold` to keep the window when it
-has ended, or `--title` to name it.
+has ended, or `--title` to name it. With `--tab` it is a tab in the window you used last, and `programs-in-tabs = true` does that for everybody who opens axeTerm
+with a program (`-e`), unless it asks for a `--class` of its own. A program in a tab gets the environment of that axeTerm, not of whoever has started it.
 
 "Make axeTerm the default terminal" in the command palette, or in the axeTerm menu on a Mac, opens it wherever your desktop wants a terminal. On Linux that is a line in
 `~/.config/xdg-terminals.list`, which desktops with `xdg-terminal-exec` go by; on a Mac, axeTerm then opens programs and `.command` files.

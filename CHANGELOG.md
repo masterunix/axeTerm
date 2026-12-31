@@ -2,6 +2,8 @@
 
 ## 0.1.3
 
+- What runs in axeTerm goes on when it was started as a systemd service, as with `systemd-run --user axeterm`: after a restart, a crash or "Bring all windows together", systemd used to end everything in it
+- `axeterm --tab -e program` opens a program as a tab of the window you used last. With `programs-in-tabs = true` every `axeterm -e` does
 - On KDE Plasma, nothing of axeTerm stays in the window manager when it was restarted or has crashed, and axeTerm finds its way back when the window manager itself starts anew
 
 ## 0.1.2

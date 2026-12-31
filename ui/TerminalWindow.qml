@@ -487,6 +487,12 @@ Window {
         if (size) p.current.term.fontSize = size
         p.settle(p.current)
     }
+    function openProgram(dir, cmd, title, hold) { // axeterm --tab
+        openTab(dir, cmd, "", false)
+        if (title) page.customTitle = title
+        if (hold) term.hold = true
+        comeForward()
+    }
     // A closed tab keeps running out of sight for a few seconds, so that
     // reopening it brings back the real thing.
     function part(p) {
