@@ -3855,6 +3855,7 @@ for line in sys.stdin:
         QCOMPARE(term()->property("suggestion").toString(), QString());
         // Until the shell has printed it, it would fit once more
         QVERIFY(term()->typedNow() != QString("git p"));
+        QTRY_VERIFY(term()->screenText().contains("git push origin main")); // the echo of it, which else came after the next prompt on a slow machine
         print("\r\n\x1b]133;A\x07$ \x1b]133;B\x07git ");
         QTRY_COMPARE(term()->property("suggestion").toString(), QString("commit -m x")); // the space counts
         QTest::keyClick(m_win, Qt::Key_X);

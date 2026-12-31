@@ -1123,7 +1123,7 @@ def fullScreenIsOver(w):
     b = w.start()
     b.shows("it-is-over", one)
     b.send("\r", two)
-    b.shows("fifth-row", two)
+    w.wait(lambda: any(r.startswith("fifth-row") for r in b.text(two).splitlines()), "what the program prints")  # it is in the command as well
     rows = b.text(two).splitlines()
     at = next(i for i, r in enumerate(rows) if r.startswith("fifth-row"))
     assert at >= 4 and not "".join(rows[at - 4:at]).strip(), rows[max(0, at - 8):]
