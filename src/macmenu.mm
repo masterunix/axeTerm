@@ -156,14 +156,27 @@ static void fill(NSMenu *menu, const QVariantList &wanted, AxeTermMenus *target)
     }
 }
 
-// macOS asks one after the other who has text for a service, or would take some, and the app's delegate last. That is Qt's, which has no answer.
+// macOS asks one after the other who has text for a service, or would take some, and the app itself last. Whoever answered before still does.
 static __weak AxeTermMenus *g_forServices;
-static id forServices(id, SEL, NSPasteboardType gives, NSPasteboardType takes)
+static IMP g_askedBefore;
+static id forServices(id app, SEL which, NSPasteboardType gives, NSPasteboardType takes)
 {
+    if (g_askedBefore) if (id other = reinterpret_cast<id (*)(id, SEL, NSPasteboardType, NSPasteboardType)>(g_askedBefore)(app, which, gives, takes)) return other;
     const auto text = [](NSPasteboardType t) { return [t isEqualToString:NSPasteboardTypeString] || [t isEqualToString:@"public.utf8-plain-text"]; };
     AxeTermMenus *us = g_forServices;
     if (!us.owner || (!gives && !takes) || (gives && !text(gives)) || (takes && !text(takes))) return nil;
     return gives && us.owner->selected().isEmpty() ? nil : us;
+}
+
+static void answerForServices(AxeTermMenus *target)
+{
+    g_forServices = target;
+    if (g_askedBefore || !NSApp) return;
+    const SEL which = @selector(validRequestorForSendType:returnType:);
+    const Class app = object_getClass(NSApp);
+    const Method there = class_getInstanceMethod(app, which);
+    g_askedBefore = method_getImplementation(there);
+    if (!class_addMethod(app, which, IMP(forServices), method_getTypeEncoding(there))) method_setImplementation(there, IMP(forServices)); // Qt has a class of its own for the app, usually
 }
 
 QVariantList MacMenu::tree(int menu)
@@ -205,8 +218,7 @@ MacMenu::MacMenu(QQmlEngine *engine, QObject *parent) : QObject(parent)
                 if (w.visible && w.canBecomeMainWindow && !w.excludedFromWindowsMenu) [NSApp addWindowsItem:w title:w.title filename:NO];
         }
     }
-    g_forServices = (__bridge AxeTermMenus *)m_target;
-    if (NSApp.delegate) class_addMethod(object_getClass(NSApp.delegate), @selector(validRequestorForSendType:returnType:), IMP(forServices), "@@:@@"); // stays as it is if it is there already
+    answerForServices((__bridge AxeTermMenus *)m_target);
     [NSApp registerServicesMenuSendTypes:@[NSPasteboardTypeString] returnTypes:@[NSPasteboardTypeString]];
     // A click on the icon in the Dock. Qt only says that it is active, which it may have been before.
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:(__bridge AxeTermMenus *)m_target andSelector:@selector(reopen:withReply:) forEventClass:kCoreEventClass andEventID:kAEReopenApplication];
