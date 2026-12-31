@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- Transparency and the blur behind the window have a section of their own in the settings, under "Look", and names one can find in the command palette
 - Questions such as "Close this tab?" can be answered from the keyboard: Y or N, or the arrows, Tab and Enter, and you see which button is chosen
 
 ## 0.1.3

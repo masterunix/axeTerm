@@ -110,6 +110,9 @@ Rectangle {
         property real from: 0
         property real to: 1
         property int digits: 2
+        property bool turned: false // it says the opposite of the option: how much is missing to 1
+        readonly property real now: turned ? 1 - panel.o[prop] : panel.o[prop]
+        function put(v) { panel.target.set(key, turned ? Math.round((1 - v) * 100) / 100 : v) }
         readonly property bool changed: { panel.revision; return panel.target.isSet(key) }
         TextInput { // type an exact value
             id: number
@@ -121,13 +124,13 @@ Rectangle {
             selectByMouse: true
             selectionColor: panel.accent
             font { family: panel.o.fontFamily; pixelSize: 12 }
-            readonly property string shown: Number(panel.o[amount.prop]).toFixed(amount.digits)
+            readonly property string shown: Number(amount.now).toFixed(amount.digits)
             text: shown
             onShownChanged: if (!activeFocus) text = shown
             function done() {
                 const n = Number(text.replace(",", "."))
                 if (text.trim() !== "" && !isNaN(n) && n !== Number(shown))
-                    panel.target.set(amount.key, Math.max(amount.from, Math.min(amount.to, amount.digits ? n : Math.round(n))))
+                    amount.put(Math.max(amount.from, Math.min(amount.to, amount.digits ? n : Math.round(n))))
                 text = Qt.binding(() => shown)
             }
             onActiveFocusChanged: activeFocus ? selectAll() : done()
@@ -148,8 +151,8 @@ Rectangle {
             from: amount.from; to: amount.to
             stepSize: amount.digits === 0 ? 1 : amount.digits === 1 ? 0.5 : 0.01
             snapMode: Slider.SnapAlways
-            value: panel.o[amount.prop]
-            onMoved: panel.target.set(amount.key, amount.digits === 0 ? Math.round(value) : value)
+            value: amount.now
+            onMoved: amount.put(amount.digits === 0 ? Math.round(value) : value)
             background: Rectangle {
                 x: slider.leftPadding; y: slider.topPadding + slider.availableHeight / 2 - 1
                 width: slider.availableWidth; height: 2; radius: 1
@@ -553,6 +556,12 @@ Rectangle {
                 Hue { text: "Status bar text"; key: "status-bar-foreground" }
                 Hue { text: "Badge"; key: "badge-color" }
 
+                Heading { text: "Transparency" }
+                Amount { text: "Transparency"; key: "background-opacity"; prop: "backgroundOpacity"; to: 0.7; turned: true }
+                Toggle { text: "Blur what is behind the window"; key: "background-blur"; prop: "backgroundBlur" }
+                Toggle { text: "Also where programs color the background"; key: "background-opacity-cells"; prop: "backgroundOpacityCells" }
+                Note { text: "The blur shows once there is some transparency. How strong it is, your desktop decides." }
+
                 Heading { text: "Background picture" }
                 Field { text: "File"; key: "background-image"; prop: "backgroundImage"; hint: "~/Pictures/wall.png" }
                 Amount { text: "Strength"; key: "background-image-opacity"; prop: "backgroundImageOpacity" }
@@ -673,8 +682,6 @@ Rectangle {
                 Hue { text: "Unfocused panes fade to"; key: "unfocused-split-fill" }
 
                 Heading { text: "Window" }
-                Amount { text: "Opacity"; key: "background-opacity"; prop: "backgroundOpacity"; from: 0.3 }
-                Toggle { text: "Blur what shines through"; key: "background-blur"; prop: "backgroundBlur" }
                 Amount { text: "Padding"; key: "window-padding"; prop: "windowPadding"; to: 48; digits: 0 }
                 Amount { text: "Padding, sides"; key: "window-padding-x"; prop: "windowPaddingX"; from: -1; to: 48; digits: 0 }
                 Amount { text: "Padding, ends"; key: "window-padding-y"; prop: "windowPaddingY"; from: -1; to: 48; digits: 0 }

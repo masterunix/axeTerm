@@ -5546,6 +5546,45 @@ for line in sys.stdin:
         act("settings");
         QTRY_VERIFY(!js("settings.visible").toBool());
     }
+    void transparencyIsEasyToFind()
+    {
+        act("settings");
+        js("settings.section = 0");
+        js("settings.find('transparency')");
+        QQuickItem *row = nullptr, *slider = nullptr;
+        const auto look = [&] {
+            row = slider = nullptr;
+            QList<QQuickItem *> all{js("settings").value<QQuickItem *>()};
+            while (!all.isEmpty()) {
+                QQuickItem *i = all.takeFirst();
+                if (!i->isVisible()) continue;
+                if (i->property("key").toString() == "background-opacity") row = i;
+                if (row && !slider && row->isAncestorOf(i) && i->property("visualPosition").isValid()) slider = i;
+                all += i->childItems();
+            }
+            return row && slider;
+        };
+        QTRY_VERIFY(look());
+        QTest::qWait(300);
+        // To the right is more to see through, though the option counts the other way
+        const auto click = [&](double at) { QTest::mouseClick(m_win, Qt::LeftButton, {}, slider->mapToScene(QPointF(slider->width() * at, slider->height() / 2)).toPoint()); };
+        QCOMPARE(slider->property("value").toDouble(), 0.0);
+        click(0.5);
+        QTRY_VERIFY(std::abs(m_cfg->value("background-opacity").toDouble() - 0.65) < 0.04);
+        QVERIFY(std::abs(slider->property("value").toDouble() - 0.35) < 0.04);
+        click(0.99);
+        QTRY_VERIFY(std::abs(m_cfg->value("background-opacity").toDouble() - 0.3) < 0.03);
+        QVERIFY(!js("win.blurs").toBool());
+        act("toggle:background-blur");
+        QVERIFY(js("win.blurs").toBool());
+        act("toggle_opacity");
+        QCOMPARE(m_cfg->value("background-opacity").toDouble(), 1.0);
+        QVERIFY(!js("win.blurs").toBool());
+        m_cfg->unset("background-blur");
+        m_cfg->unset("background-opacity");
+        js("settings.find('')");
+        key(Qt::Key_Escape);
+    }
     // Every option there is, changed under a running terminal and put back.
     void everyOptionIsLive()
     {

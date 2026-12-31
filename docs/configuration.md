@@ -115,7 +115,7 @@ after the other, with Ghostty's `iCurrentCursor`, `iPreviousCursor`, `iTimeCurso
 | `resize-overlay-position` `resize-overlay-duration` | `center` `750` | Where the size shows while it changes (`top-left` … `bottom-right`), and for how many milliseconds |
 | `window-width` `window-height` `window-padding` | `1040` `660` `14` | |
 | `window-decoration` | `true` | |
-| `background-opacity` | `1` | |
+| `background-opacity` | `1` | Less than 1 lets shine through what is behind the window. In the settings it is "Transparency", which counts the other way: 0.3 there is 0.7 here |
 | `background-blur` | `false` | What shines through is out of focus. KDE Plasma and macOS do that when they are asked; Hyprland goes by its own setting (`decoration.blur`). Other desktops need `ext-background-effect-v1` for it |
 | `unfocused-split-opacity` | `0.7` | |
 

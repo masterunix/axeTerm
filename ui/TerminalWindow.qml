@@ -93,7 +93,7 @@ Window {
         ["Larger text", "increase_font"], ["Smaller text", "decrease_font"], ["Default text size", "reset_font"],
         ["Next look", "next_look"], ["Text color…", "pick_text_color"], ["Screen color…", "pick_screen_color"],
         ["Toggle effects", "toggle_effects"], ["Toggle status bar", "toggle_status_bar"], ["Toggle tab bar", "toggle_tab_bar"], ["Toolbelt: notes, folders, jobs", "toggle_toolbelt"], ["Open a web page beside this…", "browser"], ["Time of every line", "toggle_line_times"],
-        ["Toggle title bar", "toggle_decoration"], ["Toggle see-through background", "toggle_opacity"],
+        ["Toggle title bar", "toggle_decoration"], ["Transparent background, on or off", "toggle_opacity"], ["Blur behind a transparent window, on or off", "toggle:background-blur"],
         ["Read-only pane", "toggle_read_only"], ["Mouse for programs", "toggle_mouse_reporting"], ["Maximize", "toggle_maximize"], ["Inspector", "inspector"], ["Fullscreen", "toggle_fullscreen"], ["Command palette", "command_palette"],
         ["New window with this profile", "new_window_same"], ["New tab beside this one", "new_tab_beside"], ["Duplicate window", "duplicate_window"], ["Split right with a profile…", "split_with:right"], ["Split down with a profile…", "split_with:down"],
         ["Save the selection…", "save_selection"], ["Open the selection", "open_selection"], ["Select the output of the last command", "select_output"], ["Select the last command", "select_command"],
