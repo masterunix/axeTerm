@@ -27,11 +27,15 @@
 #include <csignal>
 #include <dlfcn.h>
 #include <future>
+#include <langinfo.h>
+#include <locale.h>
 #include <thread>
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <langinfo.h>
+#include <locale.h>
 #include <QtTest>
 #ifdef Q_OS_LINUX
 #include <pty.h>
@@ -58,6 +62,24 @@ static constexpr auto kCtrl = Qt::MetaModifier;
 #else
 static constexpr auto kCtrl = Qt::ControlModifier;
 #endif
+
+// Keeps the thread that writes busy until it is let go. Without room, nothing longer than a few bytes can be written then.
+struct Busy {
+    std::shared_ptr<std::promise<void>> go = std::make_shared<std::promise<void>>();
+    rlimit usual{};
+    sighandler_t before = signal(SIGXFSZ, SIG_IGN);
+    Busy() { getrlimit(RLIMIT_FSIZE, &usual); Writer::disk().start([f = go->get_future().share()]() -> Writer::Then { f.wait(); return {}; }, "something else"); }
+    void end(Config &c, bool room)
+    {
+        rlimit none = usual;
+        none.rlim_cur = 5;
+        if (!room) setrlimit(RLIMIT_FSIZE, &none);
+        go->set_value();
+        c.flush();
+        setrlimit(RLIMIT_FSIZE, &usual);
+        signal(SIGXFSZ, before);
+    }
+};
 
 class TestTerminal : public QObject {
     Q_OBJECT
@@ -453,6 +475,89 @@ private slots:
         QCOMPARE(qgetenv("PATH"), QByteArray("/mine:/bin"));
         QCOMPARE(qgetenv("LANG"), QByteArray("de_DE.UTF-8"));
 #endif
+    }
+    void languagesWithoutTheirCharacters()
+    {
+#ifdef Q_OS_MACOS
+        QSKIP("names of languages are complete there");
+#else
+        // "en_IN" is UTF-8 without saying so, and tmux goes by the name: _ for every letter beyond English and for the ends of copied lines (31 December 2026).
+        QHash<const char *, QByteArray> was;
+        for (const char *k : {"LC_ALL", "LC_CTYPE", "LANG"}) { was[k] = qgetenv(k); qunsetenv(k); }
+        const auto back = qScopeGuard([&] { for (auto it = was.cbegin(); it != was.cend(); ++it) it->isNull() ? qunsetenv(it.key()) : qputenv(it.key(), *it); });
+        const auto after = [&](const char *key, const QByteArray &name) {
+            for (const char *k : {"LC_ALL", "LC_CTYPE", "LANG"}) qunsetenv(k);
+            qputenv(key, name);
+            Platform::completeEnvironment();
+            return QByteArray(qgetenv("LC_ALL") + '|' + qgetenv("LC_CTYPE") + '|' + qgetenv("LANG"));
+        };
+        QCOMPARE(after("LANG", "C.UTF-8"), QByteArray("||C.UTF-8")); // it says so already
+        QCOMPARE(after("LANG", "C"), QByteArray("||C")); // somebody wants no more than that
+        QCOMPARE(after("LANG", "xx_YY"), QByteArray("||xx_YY")); // nobody knows it
+        QByteArray name;
+        for (const char *n : {"en_IN", "hi_IN", "en_US", "de_DE"})
+            if (const locale_t l = newlocale(LC_CTYPE_MASK, n, nullptr)) {
+                const bool wide = !qstrcmp(nl_langinfo_l(CODESET, l), "UTF-8"), full = [&] { const locale_t f = newlocale(LC_CTYPE_MASK, (QByteArray(n) + ".UTF-8").constData(), nullptr); if (f) freelocale(f); return f != nullptr; }();
+                freelocale(l);
+                if (wide && full) { name = n; break; }
+            }
+        if (name.isEmpty()) QSKIP("no such language here");
+        QCOMPARE(after("LANG", name), QByteArray("|" + name + ".UTF-8|" + name)); // only the letters: dates and words stay with what was chosen
+        QCOMPARE(after("LC_CTYPE", name), QByteArray("|" + name + ".UTF-8|"));
+        QCOMPARE(after("LC_ALL", name), QByteArray(name + ".UTF-8||")); // that one outdoes the others
+#endif
+    }
+    void foldersEndWithoutASlash()
+    {
+        // The script that comes with systems for another terminal says "/usr/" for "/usr": the same folder twice in lists, and "//" before the names of files.
+        auto *t = record("");
+        const QByteArray host = QSysInfo::machineHostName().toUtf8();
+        for (const auto &[said, meant] : {std::pair<QByteArray, QString>{"file://" + host + "/usr/", "/usr"}, {"file:///usr/lib//", "/usr/lib"}, {"/usr/", "/usr"}, {"file:///", "/"}}) {
+            t->printForTest("\x1b]7;" + said + "\x07");
+            QTRY_COMPARE(t->cwd(), meant);
+        }
+        t->setSsh("server", {});
+        t->printForTest("\x1b]7;file://server/srv/\x07");
+        QTRY_COMPARE(t->cwd(), QString("/srv"));
+    }
+    void whatIsRecorded()
+    {
+        // What was about to be taken down when somebody emptied it does not come afterwards
+        auto *t = open("sh -c \"echo EARLY; sleep 0.8; echo LATEST; exec sleep 30\"");
+        QTRY_VERIFY(t->screenText().contains("LATEST"));
+        t->forgetFrames();
+        QTest::qWait(500);
+        QCOMPARE(t->frames(), 0);
+        // Another size is another picture, though nothing is printed
+        t = open("sleep 30");
+        t->printForTest("HELLO");
+        t->remember();
+        QCOMPARE(t->frames(), 1);
+        t->setSize({540, 480});
+        QTRY_COMPARE(t->frames(), 2);
+        QCOMPARE(t->frame(1)["grid"].toSize(), t->gridSize());
+        QTest::qWait(400);
+        QCOMPARE(t->frames(), 2); // and only once
+        t->setSize({700, 480});
+        const QString file = t->saveRecording(m_dir.filePath("sizes.cast")); // at once: with the size it has now
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray all = f.readAll();
+        QVERIFY2(all.contains(QString("\"r\",\"%1x%2\"").arg(t->gridSize().width()).arg(t->gridSize().height()).toUtf8()), all);
+    }
+    void typedBelowALongPrompt()
+    {
+        // With a prompt of two lines there was an empty line before what is typed: "ask-before" and the suggestions did not know it (31 December 2026).
+        auto *t = record("");
+        for (const QByteArray &above : {QByteArray("~/work main\r\n"), QByteArray("\r\n~/work\r\nmain\r\n")}) {
+            t->printForTest("\x1b[2J\x1b[H\x1b]133;A\x07" + above + "> \x1b]133;B\x07");
+            QCOMPARE(t->typedNow(), QString());
+            t->printForTest("git push");
+            QCOMPARE(t->typedNow(), QString("git push"));
+            t->printForTest(" \\\r\n\x1b]133;P;k=s\x07. \x1b]133;B\x07--all"); // and it may go on below
+            QCOMPARE(t->typedNow(), QString("git push \\\n--all"));
+            t->printForTest("\r\n\x1b]133;C\x07" "done\r\n\x1b]133;D;0\x07");
+        }
     }
     void finishedFramesAreSeen()
     {
@@ -2468,6 +2573,263 @@ private slots:
         QCOMPARE(again.value("font-size").toDouble(), 50.0);
         QCOMPARE(again.entries("env").size(), 40);
     }
+    static QByteArray textOf(const QString &p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }
+    void somebodyElseWritesMeanwhile()
+    {
+        // An editor saves the same file while ours is on its way there: both changes have to be in it.
+        for (const bool replaced : {false, true}) {
+            const QString p = file("both", "look = plain\nfont-size = 11\n");
+            Config c(p);
+            Busy busy;
+            c.set("font-size", 18.0);
+            c.reload(); // which saves it first
+            c.setListed("env", "N=1", true);
+            const QByteArray more = "# added in editor\ncursor-style = bar\n";
+            if (replaced) QVERIFY(Writer::write(p, textOf(p) + more));
+            else { QFile f(p); QVERIFY(f.open(QIODevice::Append)); f.write(more); }
+            busy.end(c, true);
+            QCOMPARE(textOf(p), QByteArray("look = plain\nfont-size = 18\n# added in editor\ncursor-style = bar\nenv = N=1\n"));
+            QTRY_COMPARE(c.value("cursor-style").toString(), QString("bar"));
+            QCOMPARE(c.value("font-size").toDouble(), 18.0);
+            QVERIFY2(c.errors().isEmpty(), qPrintable(c.errors().join('|')));
+        }
+    }
+    void whatCouldNotBeSavedIsNotLost_data()
+    {
+        QTest::addColumn<int>("how");
+        for (int i = 0; i < 6; ++i) QTest::newRow(qPrintable(QString::number(i))) << i;
+    }
+    void whatCouldNotBeSavedIsNotLost()
+    {
+        QFETCH(int, how);
+        const QByteArray start = "look = amber\nbackground = #ee44ee\nfont-size = 12\nenv = OLD=1\n";
+        const auto change = [&](Config &c) {
+            if (how == 0) QVERIFY(c.setShortcut("copy", Qt::Key_X, kCtrl));
+            if (how == 1) QCOMPARE(c.addLine("trigger", "notify Success"), QString());
+            if (how == 2) c.setListed("env", "N=1", true);
+            if (how == 3) c.setListed("env", "OLD=1", false);
+            if (how == 4) c.applyLook("plain");
+            if (how == 5) { c.set("font-size", 22.0); c.applyLook("plain"); c.set("background", "#010203"); c.setListed("env", "N=1", true); c.set("bloom", 0.25); c.reload(); }
+        };
+        // As it is when nothing goes wrong
+        const QString good = file("good", start), bad = file("bad", start);
+        { Config c(good); change(c); c.set("cursor-style", "bar"); c.flush(); }
+        Config c(bad);
+        Busy busy;
+        change(c);
+        const auto now = [&] { return c.background().name() + QString(" %1 %2 ").arg(c.entries("env").size()).arg(c.triggers().size()) + c.actionForChord(Qt::Key_X, int(kCtrl)) + c.value("font-size").toString() + c.value("bloom").toString(); };
+        const QString wanted = now();
+        busy.end(c, false);
+        for (int i = 0; i < 2; ++i) {
+            QCOMPARE(textOf(bad), start);
+            QVERIFY2(c.errors().value(0).startsWith("Not saved"), qPrintable(c.errors().join('|')));
+            QCOMPARE(now(), wanted); // it holds until we end
+            QTest::qWait(230); // the folder has changed, and it is read again
+        }
+        c.set("cursor-style", "bar"); // the next one takes it along
+        c.flush();
+        QCOMPARE(textOf(bad), textOf(good));
+        QVERIFY(c.errors().isEmpty());
+        QCOMPARE(now(), wanted);
+    }
+    void onlyWhatAnOptionMayBeIsSet()
+    {
+        const QByteArray start = "look = plain\ncursor-blink = false\nfont-size = 17\ntab-position = left\npalette = 0=#112233\ntext-color = #123456\n";
+        const QString p = file("strict", start);
+        Config c(p);
+        for (const auto &[key, value] : {std::pair<const char *, const char *>{"font-size", "oops"}, {"font-size", "22pt"}, {"font-size", ""}, {"cursor-blink", "off"}, {"cursor-blink", ""}, {"tab-position", "nothing"},
+                                         {"font-pixels", "1.5"}, {"text-color", "reddish"}, {"palette", "bad=#ee3322"}, {"palette", "=#ee3322"}, {"palette", "256=#334455"}, {"palette", "-1=#334455"}, {"palette", "3=oops"},
+                                         {"palette", "#ee3322"}, {"palette", "99999999999=#334455"}, {"background", "nope"}, {"look", "a\nb"}, {"nonsense", "1"}}) {
+            QVERIFY2(!c.set(key, value), qPrintable(QString("%1=%2").arg(key, value)));
+            c.flush();
+            QCOMPARE(textOf(p), start);
+        }
+        QCOMPARE(c.color("0").name(), QString("#112233"));
+        QVERIFY(!c.value("cursor-blink").toBool());
+        QVERIFY(c.set("font-size", "20.5") && c.set("cursor-blink", "true") && c.set("tab-position", "top") && c.set("palette", "3=#554433") && c.set("palette", "255 = #010203") && c.set("palette", "0=#445566") && c.set("text-color", ""));
+        c.flush();
+        Config again(p);
+        QCOMPARE(again.value("font-size").toDouble(), 20.5);
+        QVERIFY(again.value("cursor-blink").toBool() && again.errors().isEmpty());
+        QCOMPARE(again.color("0").name() + again.color("3").name() + again.color("255").name(), QString("#445566#554433#010203"));
+    }
+    void quotesAreKept()
+    {
+        const QString p = file("quotes", "look = plain\ncommand = \"top -d 1\"\n"); // from before: quotes around all of it say nothing
+        Config c(p);
+        QCOMPARE(c.value("command").toString(), QString("top -d 1"));
+        for (const QString &said : {QString("\"/home/test/my app\""), QString("\"printf\" \"two words\""), QString("printf \"two words\""), QString("\"\""), QString("\""), QString(), QString("\"\"a\"\""), QString("plain")}) {
+            c.set("command", said);
+            c.setListed("env", "A=\"b\"", true);
+            c.flush();
+            c.reload();
+            QCOMPARE(c.value("command").toString(), said);
+            QCOMPARE(c.list("env"), QStringList{"A=\"b\""});
+        }
+    }
+    void keysThatNobodyKnows()
+    {
+        const QString p = file("chords", "look = plain\n");
+        for (const char *chord : {"ctrol+x", "ctrl+noSuchKey+x", "ctrl+x+y", "ctrl++x", "+x", "ctrl+", "x+", "ctrl+noSuchKey", "ctrl+b>ctrol+x"}) {
+            file("chords", QByteArray("look = plain\nkeybind = ") + chord + "=new_tab\n");
+            Config c(p);
+            QVERIFY2(c.errors().size() == 1 && c.errors()[0].contains(chord), qPrintable(QString(chord) + ": " + c.errors().join('|')));
+            QVERIFY(c.actionForChord(Qt::Key_X, 0).isEmpty() && c.actionForChord(Qt::Key_Y, int(kCtrl)).isEmpty());
+        }
+        for (const char *chord : {"ctrl+x", "Ctrl + X", "x", "ctrl+plus", "shift+ctrl+x"}) {
+            file("chords", QByteArray("look = plain\nkeybind = ") + chord + "=new_tab\n");
+            QVERIFY2(Config(p).errors().isEmpty(), chord);
+        }
+        // Of two that begin alike the short one comes first, in whichever order they were written. The long one cannot be typed, and that is said
+        const auto keyed = [](Config &c, QList<QKeyCombination> &typed, Qt::Key k, Qt::KeyboardModifiers m, bool *pending) { QKeyEvent e(QEvent::KeyPress, k, m, m ? QString() : QString(QChar(int(k))).toLower()); return c.sequenceFor(typed, &e, pending); };
+        for (const char *both : {"keybind = ctrl+b>c>d=text:long\nkeybind = ctrl+b>c=text:short\n", "keybind = ctrl+b>c=text:short\nkeybind = ctrl+b>c>d=text:long\n"}) {
+            file("chords", QByteArray("look = plain\n") + both);
+            Config c(p);
+            QList<QKeyCombination> typed;
+            bool pending = false;
+            QCOMPARE(keyed(c, typed, Qt::Key_B, kCtrl, &pending), QString());
+            QVERIFY(pending && typed.size() == 1);
+            QCOMPARE(keyed(c, typed, Qt::Key_C, Qt::NoModifier, &pending), QString("text:short"));
+            QVERIFY(!pending && typed.isEmpty());
+            QVERIFY2(c.errors().size() == 1 && c.errors()[0].contains("ctrl+b>c>d"), qPrintable(c.errors().join('|')));
+        }
+    }
+    void keysOfAnActionAreAllReplaced()
+    {
+        const auto has = [](Config *c) { QStringList l; for (const auto &[k, m] : {std::pair<int, Qt::KeyboardModifiers>{Qt::Key_X, kCtrl}, {Qt::Key_N, kCtrl}, {Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier}, {Qt::Key_Y, kCtrl}}) if (c->actionForChord(k, int(m)) == "new_tab") l << QString(QChar(k)); return l.join(""); };
+        // From an included file
+        file("more.conf", "keybind = ctrl+x=new_tab\nkeybind = ctrl+y=copy\n");
+        const QString p = file("keys-of", "look = plain\nconfig-file = more.conf\n");
+        Config c(p);
+        const QString first = has(&c);
+        QVERIFY(first.contains('X'));
+        QVERIFY(c.setShortcut("new_tab", 0, 0));
+        QCOMPARE(has(&c), QString());
+        QVERIFY(c.setShortcut("new_tab", Qt::Key_N, kCtrl));
+        QCOMPARE(has(&c), QString("N"));
+        c.flush();
+        c.reload();
+        QCOMPARE(has(&c), QString("N"));
+        QCOMPARE(c.actionForChord(Qt::Key_Y, int(kCtrl)), QString("copy"));
+        c.resetShortcut("new_tab");
+        QCOMPARE(has(&c), first);
+        // And from the main settings into a profile
+        file("keys-of", "look = plain\nkeybind = ctrl+x=new_tab\n");
+        c.reload();
+        const QString name = c.createProfile("Keys of mine");
+        Config *mine = c.profile(name);
+        QVERIFY(mine && has(mine) == first);
+        QVERIFY(mine->setShortcut("new_tab", 0, 0));
+        QCOMPARE(has(mine), QString());
+        QVERIFY(mine->setShortcut("new_tab", Qt::Key_N, kCtrl));
+        QCOMPARE(has(mine), QString("N"));
+        QCOMPARE(has(&c), first); // which keeps its own
+        mine->resetShortcut("new_tab");
+        QCOMPARE(has(mine), first);
+        QFile::remove(m_dir.filePath("profiles/" + name + ".conf"));
+    }
+    void filesAreWatched()
+    {
+        // Whatever the settings come from: saved in place, replaced, or only made later
+        QDir(m_dir.path()).mkpath("parts"); QDir(m_dir.path()).mkpath("looks"); QDir(m_dir.path()).mkpath("themes");
+        const auto inPlace = [&](const QString &name, const QByteArray &text) { file(name, text); };
+        const auto replaced = [&](const QString &name, const QByteArray &text) { QVERIFY(Writer::write(m_dir.filePath(name), text)); };
+        const QString p = file("watched", "look = plain\nfont-size = 13\nconfig-file = ?parts/more.conf\nconfig-file = ?later/on/more.conf\n");
+        {
+            Config c(p);
+            const auto size = [&] { return c.value("font-size").toDouble(); };
+            QCOMPARE(size(), 13.0);
+            QTest::qWait(150);
+            inPlace("parts/more.conf", "font-size = 22\n");
+            QTRY_COMPARE_WITH_TIMEOUT(size(), 22.0, 3000);
+            inPlace("parts/more.conf", "font-size = 25\n");
+            QTRY_COMPARE_WITH_TIMEOUT(size(), 25.0, 3000);
+            QFile::remove(m_dir.filePath("parts/more.conf"));
+            QTRY_COMPARE_WITH_TIMEOUT(size(), 13.0, 3000);
+            replaced("parts/more.conf", "font-size = 28\n");
+            QTRY_COMPARE_WITH_TIMEOUT(size(), 28.0, 3000);
+            QDir(m_dir.path()).mkpath("later/on"); // not even its folder was there
+            QTest::qWait(150);
+            inPlace("later/on/more.conf", "font-size = 31\n");
+            QTRY_COMPARE_WITH_TIMEOUT(size(), 31.0, 3000);
+        }
+        const auto follows = [&](const char *what, const QString &name) {
+            Config c(p);
+            const auto is = [&](const char *color) { return QTest::qWaitFor([&] { return c.background().name() == color; }, 3000); };
+            QVERIFY2(is("#112233"), what);
+            QTest::qWait(150);
+            inPlace(name, "background = #aabbcc\n");
+            QVERIFY2(is("#aabbcc"), what);
+            replaced(name, "background = #775533\n");
+            QVERIFY2(is("#775533"), what);
+            QTest::qWait(150);
+            inPlace(name, "background = #223344\n");
+            QVERIFY2(is("#223344"), what);
+            QVERIFY(c.errors().isEmpty());
+        };
+        inPlace("looks/owned.look", "background = #112233\n");
+        inPlace("watched", "look = owned\n");
+        follows("a look", "looks/owned.look");
+        inPlace("themes/local", "background = #112233\n");
+        inPlace("watched", "look = plain\ntheme = " + m_dir.filePath("themes/local").toUtf8() + "\n");
+        follows("a theme", "themes/local");
+        inPlace("themes/local", "background = #112233\n");
+        inPlace("watched", "look = plain\ntheme = light:" + m_dir.filePath("themes/local").toUtf8() + ",dark:" + m_dir.filePath("themes/local").toUtf8() + "\n");
+        follows("a theme for day and night", "themes/local");
+        QFile::remove(m_dir.filePath("looks/owned.look"));
+    }
+    void picturesOfLooksShowTheirColors()
+    {
+        const QString day = file("MyDay", "background = #e1e2e3\nforeground = #212223\npalette = 1=#ff0101\n"), night = file("MyNight", "background = #111213\nforeground = #f1f2f3\npalette = 1=#ff0102\n");
+        const auto swatch = [](const Config &c, const QString &look) { QStringList l; for (const QVariant &v : c.themeSwatch(look)) l << v.value<QColor>().name(); return l; };
+        const auto now = [](const Config &c) { QStringList l{c.background().name(), c.foreground().name()}; for (int i = 1; i < 7; ++i) l << c.ink(i).name(); return l; };
+        for (const QByteArray &base : {QByteArray("look = plain\n"), QByteArray("look = amber\n"), QByteArray("look = plain\ntheme = " + night.toUtf8() + '\n'),
+                                       QByteArray("look = plain\ntheme = light:" + day.toUtf8() + ",dark:" + night.toUtf8() + '\n'), QByteArray("look = plain\ntheme = dark:" + night.toUtf8() + ",light:" + day.toUtf8() + '\n')}) {
+            for (const bool picked : {false, true}) {
+                Config c(file("pictured", base));
+                if (picked) { c.set("palette", "1=#aa99ff"); c.set("background", "#224466"); c.set("foreground", "#ffeedd"); }
+                const QString name = c.saveLook("Pictured");
+                QCOMPARE(name, QString("pictured"));
+                c.flush();
+                c.reload();
+                QCOMPARE(swatch(c, name), now(c));
+                c.set("background", "#000001"); // what is changed since then is not a part of it
+                QVERIFY(swatch(c, name)[0] != "#000001");
+                c.flush();
+                QFile::remove(m_dir.filePath("looks/pictured.look"));
+            }
+        }
+    }
+    void aLookIsReplacedByItsName()
+    {
+        const QString p = file("named", "look = plain\n");
+        Config c(p);
+        c.set("bloom", 0.51);
+        QCOMPARE(c.saveLook("Work Desk"), QString("work-desk"));
+        c.set("bloom", 0.67);
+        QCOMPARE(c.saveLook("Work-Desk"), QString("work-desk-2"));
+        QFile::remove(m_dir.filePath("looks/work-desk.look"));
+        c.reload();
+        c.set("bloom", 0.89);
+        QVERIFY(c.hasLook("Work-Desk"));
+        QCOMPARE(c.saveLook("Work-Desk"), QString("work-desk-2")); // the one that was asked about, though the shorter name is free
+        int n = 0;
+        for (const QVariant &l : c.looks()) n += l.toMap()["title"].toString() == "Work-Desk";
+        QCOMPARE(n, 1);
+        QFile::remove(m_dir.filePath("looks/work-desk-2.look"));
+    }
+    void aProfileIsNotMadeTwice()
+    {
+        Config c(file("profiled", "look = plain\n"));
+        QCOMPARE(c.createProfile("work-desk"), QString("work-desk"));
+        c.profile("work-desk")->set("font-size", 24.0);
+        c.flush();
+        for (const char *again : {"Work Desk", "work-desk", " WORK/desk ", "..."}) QVERIFY2(c.createProfile(again).isEmpty(), again);
+        QCOMPARE(c.createProfile("Work Area"), QString("work-area"));
+        QCOMPARE(c.profiles().filter("work").size(), 2);
+        QCOMPARE(c.profile("work-desk")->value("font-size").toDouble(), 24.0);
+        for (const char *n : {"work-desk", "work-area"}) c.deleteProfile(n);
+    }
     void shortcutsWithAConditionAreShortcuts()
     {
         const QString p = file("cond", "keybind = ctrl+c=performable:copy\n");
@@ -2868,6 +3230,30 @@ private slots:
             QCOMPARE(c.value("bold-is-bright").toBool(), true);
             QCOMPARE(c.value("font-size").toDouble(), 18.0); // 12 px, twice as large
             QVERIFY(c.errors().isEmpty());
+            // Once more is the same look. One of the user's with that name stays what it is
+            const auto looks = [&] { return QDir(d.filePath("looks")).entryList(QDir::Files).join(' '); };
+            c.importCrt(&ok);
+            QVERIFY(ok);
+            QCOMPARE(looks(), QString("my-crt.look"));
+            const QByteArray mine = "title = My-CRT\nbackground = #123456\nbloom = 0.17\n# original\n";
+            { QFile f(d.filePath("looks/my-crt.look")); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(mine); }
+            for (int i = 0; i < 2; ++i) {
+                QVERIFY2(c.importCrt(&ok).contains("My CRT 2") && ok, qPrintable(looks()));
+                QCOMPARE(looks(), QString("my-crt-2.look my-crt.look"));
+                QCOMPARE(c.value("look").toString(), QString("my-crt-2"));
+                QCOMPARE(c.value("bloom").toDouble(), 0.42);
+            }
+            QCOMPARE(textOf(d.filePath("looks/my-crt.look")), mine);
+            // It does not say that it worked when it did not
+            const QByteArray start = "look = plain\nfont-size = 12\n";
+            { QFile f(d.filePath("config")); QVERIFY(f.open(QIODevice::WriteOnly)); f.write(start); }
+            c.reload();
+            if (getuid() != 0) {
+                QFile::setPermissions(d.filePath("config"), QFile::ReadOwner);
+                QVERIFY2(c.importCrt(&ok).contains("Not saved") && !ok, "read-only");
+                QFile::setPermissions(d.filePath("config"), QFile::ReadOwner | QFile::WriteOwner);
+                QCOMPARE(textOf(d.filePath("config")), start);
+            }
         }
         old.isNull() ? qunsetenv("XDG_DATA_HOME") : qputenv("XDG_DATA_HOME", old);
         m_cfg = std::make_unique<Config>(m_dir.filePath("config"));

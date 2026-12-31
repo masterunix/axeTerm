@@ -830,14 +830,15 @@ void TerminalView::updateMeta()
     if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_PWD, &s) == GHOSTTY_SUCCESS && s.len) {
         const QString raw = QString::fromUtf8(bytes(s));
         const QUrl url(raw);
-        QString dir = raw.startsWith('/') ? raw : QString();
+        const auto folder = [](QString s) { while (s.size() > 1 && s.endsWith('/')) s.chop(1); return s; }; // some say "/usr/"
+        QString dir = raw.startsWith('/') ? folder(raw) : QString();
         const QString host = url.host();
         if (!m_sshHost.isEmpty()) { // whatever the server is called: it is not this computer
-            const QString there = url.scheme().isEmpty() ? dir : url.path(QUrl::FullyDecoded);
+            const QString there = url.scheme().isEmpty() ? dir : folder(url.path(QUrl::FullyDecoded));
             dir.clear();
             if (m_pwdFresh && !there.isEmpty() && there != m_remoteDir) { m_remoteDir = there; emit cwdChanged(); }
         } else if (!url.scheme().isEmpty() && (host.isEmpty() || host == "localhost" || host.compare(QSysInfo::machineHostName(), Qt::CaseInsensitive) == 0))
-            dir = url.path(QUrl::FullyDecoded);
+            dir = folder(url.path(QUrl::FullyDecoded));
         if (!dir.isEmpty() && dir != m_cwd) {
             m_cwd = dir;
             emit cwdChanged();
@@ -1157,7 +1158,7 @@ QString TerminalView::typedCommand(bool toCursor) const
             if ((kind != GHOSTTY_CELL_SEMANTIC_INPUT && !gap) || wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
             line += cp >= 0x20 ? cluster(r) : QStringLiteral(" ");
         }
-        if (toCursor) out += wrapped || y == to ? line : line + '\n';
+        if (toCursor) out += wrapped || y == to || (out.isEmpty() && line.isEmpty()) ? line : line + '\n'; // the prompt may have lines of its own above
         else out += wrapped ? line : line.trimmed() + '\n';
     }
     return toCursor ? out : out.trimmed();

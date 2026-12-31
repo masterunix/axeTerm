@@ -119,6 +119,9 @@ public:
     // Window arrangements, by name
     Q_INVOKABLE void saveArrangement(const QString &name, const QJSValue &then = {}, QQuickWindow *only = nullptr); // those of other axeTerms as well. then(what went wrong, how many)
     Q_INVOKABLE bool restoreArrangement(const QString &name);
+    Q_INVOKABLE bool openArrangement(const QString &file); // whatever is saved under a name like that
+    using Saved = std::function<void(const QString &wrong, qsizetype windows)>; // -1 windows: a later one under that name took its place
+    void saveWindows(const QString &name, const Saved &done, QQuickWindow *only = nullptr);
     Q_INVOKABLE QStringList arrangements() const;
     // A pane that belongs to no tab, so that it can move to another one, or another window.
     Q_INVOKABLE QQuickItem *createPane(QQuickItem *page, const QVariantMap &properties);
@@ -175,6 +178,10 @@ private:
     QList<QQuickWindow *> open(const QVariantList &states, bool exactly = false, const std::function<void()> &done = {}); // which is called when they can be seen
     QJsonArray places() const;
     QJsonArray windowStates() const;         // for an arrangement
+    bool openWindows(const QByteArray &arrangement);
+    struct Saving { quint64 number = 0; QByteArray text; QList<std::function<void()>> then; }; // no text: others are still being asked for their windows
+    QHash<QString, Saving> m_saving;         // by file, what is not on the disk yet
+    quint64 m_savings = 0;
     static QString stateDir();
     QQuickWindow *front() const;
     QQmlComponent m_component, m_pane;

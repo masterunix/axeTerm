@@ -313,6 +313,7 @@ void TerminalView::applyConfig()
 {
     if (!isComponentComplete()) return;
     auto *cfg = config();
+    if (const qsizetype limit = framesLimit(cfg)) keepFrames(limit); else forgetFrames();
     m_dpr = window() ? window()->effectiveDevicePixelRatio() : qGuiApp->devicePixelRatio();
     // Pixel fonts count in font pixels, soft text in unscaled ones. Pane.qml
     // enlarges the finished picture.
@@ -435,7 +436,10 @@ void TerminalView::updateGrid()
         m_padY = qMax(0, int((height() * m_dpr - rows * m_font->cellHeight()) / 2));
     }
     const bool changed = cols != m_cols || rows != m_rows || !m_pty;
-    if (cols != m_cols || rows != m_rows) logSize(cols, rows);
+    if (cols != m_cols || rows != m_rows) {
+        logSize(cols, rows);
+        if (!m_frames.empty()) m_frameTimer.start(); // that is another picture
+    }
     m_cols = cols;
     m_rows = rows;
     ghostty_terminal_resize(m_term, uint16_t(cols), uint16_t(rows), uint32_t(m_font->cellWidth()), uint32_t(m_font->cellHeight()));

@@ -173,7 +173,7 @@ Window {
         const g = page.group
         if (!g) say("This tab is in no group")
         else if (outer(g)) say("This group is inside another one already")
-        else if (groups().some(x => outer(x) === g)) say("This group has groups inside")
+        else if (allPages().some(p => outer(p.group) === g)) say("This group has groups inside")
         else if (outer(name) || name === g) say("Not into that one")
         else renameGroup(g, name + "/" + g)
     }
@@ -195,9 +195,10 @@ Window {
     readonly property real ratio: effects.ratio
     function allPanes() { const l = []; for (let i = 0; i < tabs.count; ++i) l.push(...tabs.get(i).page.panes); return l }
     function reveal(pane) {
-        for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.panes.includes(pane)) { selectTab(i); page.focusPane(pane); return true }
+        for (let i = 0; i < tabs.count; ++i) if (tabs.get(i).page.panes.includes(pane)) { selectTab(i); uncover(); page.focusPane(pane); return true }
         return false
     }
+    function uncover() { for (const o of [replay, palette, reader]) if (o.open) o.hide() }
     // A folder: go there if the shell is idle, or open a tab
     function enter(dir) {
         if (term && !term.busyProcess() && !term.sshHost) { term.sendEscaped("\\x15"); term.pasteText("cd -- '" + dir.replace(/'/g, "'\\''") + "'", true); term.sendEscaped("\\r") }
@@ -220,7 +221,6 @@ Window {
         if (p.tmux) { say("tmux keeps its windows by itself"); return }
         buried = buried.concat([p])
         p.visible = p.chosen = false // out of sight, it is not one of several
-        if (chosenPages().length === 1) chooseNone()
         takeOut(i, Math.min(i, tabs.count - 2))
         say("Hidden. It keeps running")
     }
@@ -313,7 +313,7 @@ Window {
             else if (t.hidden) hidden.push(p)
             else { came.shown.push(p); if (!came.front || i <= (s.current || 0)) came.front = p }
         }
-        for (const p of hidden) if (tabs.count > 1) { tabs.remove(indexOf(p)); buried = buried.concat([p]) }
+        for (const p of hidden) if (tabs.count > 1) { tabs.remove(indexOf(p)); p.visible = false; buried = buried.concat([p]) } // or it would lie over the one in front
         closed = closed.concat(s.undo || []).slice(-20)
         return came
     }
@@ -327,7 +327,7 @@ Window {
         const l = []
         let at = 0
         for (let i = 0; i < tabs.count; ++i) { const t = tabs.get(i).page.save(full); if (!t) continue; if (i <= current) at = l.length; l.push(t) }
-        if (full) for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
+        for (const p of buried) { const t = p.save(full); if (t) l.push(Object.assign(t, { hidden: true })) }
         return full ? { tabs: l, undo: allClosed(), current: at, folded: folded, dropDown: dropDown, inTmux: !!(page && page.tmux), rung: rung, name: fixedTitle } : { tabs: l, current: at, folded: folded, size: [width, height] }
     }
     // Something from outside, see App::given(). A window that was only opened for it does not keep its first, empty tab.
@@ -516,10 +516,12 @@ Window {
             tabs.remove(i)
             if (i < current) --current
             kept = null
+            if (chosenPages().length === 1) chooseNone() // one is not several
             return
         }
         const at = elsewhere()
         tabs.remove(i)
+        if (chosenPages().length === 1) chooseNone()
         current = -1
         selectTab(Math.max(0, next))
         if (at && at.visible && !cover()) at.forceActiveFocus()
@@ -710,7 +712,7 @@ Window {
         if (!(i >= 0 && i < tabs.count)) return // or no number at all
         search.hide()
         // What covers the terminal belongs to the tab it was opened over, also if that is gone by now.
-        if (tabs.get(i).page !== seen) for (const o of [replay, palette, reader]) if (o.open) o.hide()
+        if (tabs.get(i).page !== seen) uncover()
         seen = tabs.get(i).page
         if (page && tabs.get(i).page !== page) before = page
         current = i
@@ -920,7 +922,7 @@ Window {
         case "choose_tabs": if (arg === "none") chooseNone(); else for (let i = 0; i < tabs.count; ++i) tabs.get(i).page.chosen = tabs.count > 1; break
         case "close_chosen_tabs": closeTabs(i => tabs.get(i).page.chosen); break
         case "group_chosen_tabs": {
-            const l = chosenPages(), go = name => { for (const p of l) { if (p.pinned) setPinned(indexOf(p), false); setGroup(indexOf(p), name) } chooseNone() }
+            const l = chosenPages(), go = name => { for (const p of l) if (indexOf(p) >= 0) { if (p.pinned) setPinned(indexOf(p), false); setGroup(indexOf(p), name) } chooseNone() } // some may have ended meanwhile
             if (!l.length) say("Choose tabs with Ctrl+click first")
             else if (arg) go(arg)
             else palette.type("Name of the group", go)
@@ -1119,16 +1121,16 @@ Window {
         case "tab_overview": overview.open ? overview.hide() : overview.show(); break
         case "inspector": { const i = inspectorLazy.load(); i.visible = !i.visible; break }
         case "save_arrangement": {
-            const save = n => App.saveArrangement(n, (wrong, count) => toast.show(wrong || (count > 1 ? "Saved " + count + " windows as " : "Saved the window as ") + n))
+            const save = n => App.saveArrangement(n, (wrong, count) => { if (wrong || count >= 0) toast.show(wrong || (count > 1 ? "Saved " + count + " windows as " : "Saved the window as ") + n) }) // -1: a later one took its place
             if (arg) save(arg); else palette.type("Name these windows, then press Enter", save)
             break
         }
         case "save_window": {
-            const save = n => App.saveArrangement(n, wrong => toast.show(wrong || "Saved the window as " + n), win)
+            const save = n => App.saveArrangement(n, (wrong, count) => { if (wrong || count >= 0) toast.show(wrong || "Saved the window as " + n) }, win)
             if (arg) save(arg); else palette.type("Name this window, then press Enter", save)
             break
         }
-        case "load_arrangement": pickFile("Saved windows to open", ["Saved windows (*.json)"], f => { if (!App.restoreArrangement(f)) toast.show("There are no windows in " + f) }); break
+        case "load_arrangement": pickFile("Saved windows to open", ["Saved windows (*.json)"], f => { if (!App.openArrangement(f)) toast.show("There are no windows in " + f) }); break
         case "restore_arrangement":
             if (arg) { if (!App.restoreArrangement(arg)) toast.show("There is no arrangement called " + arg) }
             else if (!App.arrangements().length) toast.show("No arrangement saved yet")
@@ -1193,7 +1195,7 @@ Window {
         case "pick_text_color": pickLookColor("Text color", "text"); break
         case "pick_screen_color": pickLookColor("Screen color", "screen"); break
         case "look": Config.applyLook(arg); break
-        case "set": { const cut = arg.indexOf("="); if (cut < 1 || !Config.set(arg.slice(0, cut), arg.slice(cut + 1))) toast.show("Not an option: " + arg); break }
+        case "set": { const cut = arg.indexOf("="); if (cut < 1 || !Config.set(arg.slice(0, cut), arg.slice(cut + 1))) toast.show("That cannot be set: " + arg); break }
         case "text": t.sendEscaped(arg); break
         case "screenshot": App.screenshot(win, arg); break
         default: toast.show("Unknown action: " + name)
@@ -1211,6 +1213,7 @@ Window {
             if (!at) return
             win.comeForward()
             win.selectTab(at[0])
+            win.uncover()
             win.page.focusPane(at[1])
             if (look) { search.show(pane); search.look(look) }
         }

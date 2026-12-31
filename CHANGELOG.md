@@ -4,6 +4,16 @@
 
 - A new icon: an axe made of glowing pixels, its edge in the colors of the looks. It is drawn for every size by itself, and the window "About axeTerm" shows it too
 - On a Mac, the icon in the Dock is as large as those of the other apps
+- tmux takes axeTerm for what it is where the name of the language does not say UTF-8, as in "en_IN": lines and letters that were copied there no longer turn into _
+- With a prompt of two lines, `ask-before` and the suggestions know what is typed
+- A folder that a program calls "/usr/" is the same as "/usr"
+- Saved windows: hidden tabs come along, an axeTerm that does not answer no longer costs you what was saved before, and `axeterm --save-arrangement` says whether it worked
+- A hidden tab of a window that comes back no longer lies over the one in front
+- Of several chosen tabs only those you see chosen are closed, moved or grouped
+- Instant replay: a step back is a step back also while the program goes on, and nothing you type there ends up in a pane behind it
+- Settings: what an editor saves in the same moment stays, and what could not be written is kept until it can
+- Shortcuts, looks, colors and values that cannot be are refused with a reason. Clearing a shortcut also works for those of the main settings and of included files
+- Files that the settings include, looks and themes are followed however your editor saves them
 - Questions and messages no longer break words in the middle
 - A smaller download of the source: what was left of cool-retro-term's own program is gone
 

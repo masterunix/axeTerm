@@ -242,8 +242,8 @@ public:
     Q_INVOKABLE QVariantList modes() const;
     Q_INVOKABLE void setMode(const QString &name, bool on);
     Q_INVOKABLE void printPaper(const QString &what);    // screen, selection, all
-    Q_INVOKABLE QString saveRecording(const QString &file = {}) const; // of the replay, as asciinema does; its path
-    Q_INVOKABLE void forgetFrames() { m_frames.clear(); m_framesSize = 0; }
+    Q_INVOKABLE QString saveRecording(const QString &file = {}); // of the replay, as asciinema does; its path
+    Q_INVOKABLE void forgetFrames();
     Q_INVOKABLE QString pretty(const QString &how) const; // the selection, as json, decoded or encoded; empty if it is not
     Q_INVOKABLE void listJobs();        // answers with jobsListed: pid, cpu, name
     Q_INVOKABLE void endJob(int pid);   // one of those
@@ -253,7 +253,9 @@ public:
     Q_INVOKABLE void typePassword(const QString &name, bool anyway = false);
     bool asksForSecret() const;
     // Instant replay: how the screen looked at, grid, data
+    void remember();                 // what is on the screen now, for the replay
     Q_INVOKABLE int frames() const { return int(m_frames.size()); }
+    Q_INVOKABLE double framesGone() const { return double(m_framesGone); } // how many made room for later ones
     Q_INVOKABLE QVariantMap frame(int i) const;
     Q_INVOKABLE void showFrame(const QByteArray &data);
     Q_INVOKABLE void showMore(const QByteArray &data) { feed(data.constData(), size_t(data.size())); damage(true); }
@@ -263,6 +265,7 @@ signals:
     void titleChanged();
     void processChanged();
     void flagsChanged();
+    void framesForgotten();
     void inputBlocked();
     void commandStarted(const QString &command);
     void copied(const QString &text);
@@ -380,7 +383,6 @@ private:
     bool pull(const Trigger &t, const QRegularExpressionMatch &m, const QString &line);
     QByteArray formatted(GhosttyFormatterFormat how, const GhosttySelection &s) const;
     void tellCoprocess(const char *data, size_t len);
-    void remember();
     void stampTime();
     void lookForSticky();
     void lookForMarks();
@@ -565,7 +567,10 @@ private:
     QElapsedTimer m_logClock;
     int m_run = 0;                   // counts restarts
     std::deque<Frame> m_frames;
+    void keepFrames(qsizetype limit);
+    static qsizetype framesLimit(const Config *c); // bytes; 0: none are kept
     qsizetype m_framesSize = 0;
+    quint64 m_framesGone = 0;
     size_t m_lastFrame = 0;
     QTimer m_frameTimer, m_holdEnds;
     struct Stamp { GhosttyTrackedGridRef ref; qint64 at; };

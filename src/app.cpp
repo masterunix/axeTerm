@@ -89,6 +89,7 @@ App::App(QQmlEngine *engine, Config *config) : m_component(engine), m_pane(engin
     };
     Api::instance()->handOver = [this](QLocalSocket *to, const QString &config, QString *error) { return handOver(to, config, error); };
     Api::instance()->places = [this](const QString &config) { return m_session->on() && m_session->kind() == Session::Plain && config == Config::instance()->path() ? places() : QJsonArray(); };
+    Api::instance()->saveWindows = [this](const QString &name, const Saved &done) { saveWindows(name, done); };
     Api::instance()->arrangement = [this](const QString &config) { return m_session->kind() == Session::Plain && config == Config::instance()->path() ? windowStates() : QJsonArray(); };
     TerminalView::installAccess();
     qmlRegisterType<Ai>("AxeTerm", 1, 0, "Ai");
@@ -202,7 +203,7 @@ QQuickWindow *App::front() const
 void App::remote(const QString &line)
 {
     if (line == "drop-down") toggleDropDown();
-    else if (line.startsWith("arrangement ")) saveArrangement(line.mid(12));
+    else if (line.startsWith("arrangement ")) saveArrangement(line.mid(12)); // from an axeterm before 0.1.2, which does not wait for an answer
     else if (line == "toggle") {
         // The drop-down has a key of its own.
         QList<QQuickWindow *> own;
@@ -855,23 +856,45 @@ QString App::stateDir() { return QFileInfo(sessionFile()).absolutePath() + "/arr
 void App::saveArrangement(const QString &name, const QJSValue &then, QQuickWindow *only)
 {
     // Shared, because a value of the script engine may not even be copied in the thread that writes.
-    const auto done = std::make_shared<const std::function<void(const QString &, qsizetype)>>([then](const QString &wrong, qsizetype windows) { if (then.isCallable()) then.call({wrong, int(windows)}); });
-    if (name.trimmed().isEmpty()) { (*done)(tr("It needs a name"), 0); return; }
-    if (!QDir().mkpath(stateDir())) { (*done)(tr("Could not make the folder %1").arg(stateDir()), 0); return; }
-    const auto save = [name, done](const QJsonArray &windows) {
-        const QString file = stateDir() + '/' + fileFor(name) + ".json";
-        const QByteArray text = QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windows}}).toJson();
-        Writer::disk().start([file, text, done, count = windows.size()]() -> Writer::Then {
+    const auto call = std::make_shared<const QJSValue>(then);
+    saveWindows(name, [call](const QString &wrong, qsizetype windows) { if (call->isCallable()) call->call({wrong, int(windows)}); }, only);
+}
+
+// What is saved is what there was when somebody said so, and of several under one name the one said last.
+void App::saveWindows(const QString &name, const Saved &done, QQuickWindow *only)
+{
+    if (name.trimmed().isEmpty()) { done(tr("It needs a name"), 0); return; }
+    if (!QDir().mkpath(stateDir())) { done(tr("Could not make the folder %1").arg(stateDir()), 0); return; }
+    const QString file = stateDir() + '/' + fileFor(name) + ".json";
+    const quint64 number = ++m_savings;
+    m_saving[file].number = number;
+    m_saving[file].text.clear();
+    const auto finish = [this, file, number, done](const QString &wrong, qsizetype count) {
+        if (m_saving.value(file).number != number) { done({}, -1); return; }
+        const auto then = m_saving.take(file).then;
+        done(wrong, count);
+        if (wrong.isEmpty()) for (const auto &f : then) f();
+    };
+    const auto save = [this, name, file, number, finish](const QJsonArray &windows) {
+        if (m_saving.value(file).number != number) { finish({}, 0); return; }
+        // Nothing takes the place of what there was
+        if (windows.isEmpty()) { finish(tr("There is no window to save. \"Save this window as…\" also takes the drop-down, and one that was opened for a program"), 0); return; }
+        const QByteArray text = m_saving[file].text = QJsonDocument(QJsonObject{{"version", 1}, {"name", name.trimmed()}, {"windows", windows}}).toJson();
+        Writer::disk().start([file, text, finish, count = windows.size()]() -> Writer::Then {
             QSaveFile f(file);
             if (f.open(QIODevice::WriteOnly)) f.write(text);
             const QString wrong = f.commit() ? QString() : tr("Could not save the windows: %1").arg(f.errorString());
-            return [done, wrong, count] { (*done)(wrong, count); };
+            return [finish, wrong, count] { finish(wrong, count); };
         });
     };
-    if (only) { save(QJsonArray{m_session->look(only, false)}); return; }
-    Api::instance()->askAll("arrangement", {{"config", Config::instance()->path()}}, 2000, [this, save](const QList<Api::Answer> &all) {
-        QJsonArray windows = windowStates();
-        for (const Api::Answer &a : all) for (const QJsonValue &w : a.result.value("windows").toArray()) windows.append(w);
+    if (only) { const QJsonObject o = m_session->look(only, false); save(o.isEmpty() ? QJsonArray() : QJsonArray{o}); return; }
+    const QJsonArray ours = m_session->kind() == Session::Plain ? windowStates() : QJsonArray(); // the others say it of theirs in the same way
+    Api::instance()->askAll("arrangement", {{"config", Config::instance()->path()}}, 2000, [ours, save, finish](const QList<Api::Answer> &all) {
+        QJsonArray windows = ours;
+        for (const Api::Answer &a : all) {
+            if (a.error == Api::silence) { finish(tr("Another axeTerm does not answer, and its windows would be missing. Nothing was saved"), 0); return; }
+            for (const QJsonValue &w : a.result.value("windows").toArray()) windows.append(w);
+        }
         save(windows);
     });
 }
@@ -886,15 +909,37 @@ static QJsonValue unnumbered(const QJsonValue &v)
     return o;
 }
 
-bool App::restoreArrangement(const QString &name)
+bool App::openWindows(const QByteArray &arrangement)
 {
-    QFile f(stateDir() + '/' + fileFor(name) + ".json");
-    if (!f.exists()) f.setFileName(name.startsWith('/') ? name : stateDir() + '/' + oldFileFor(name) + ".json"); // a file from anywhere has a path
-    if (!f.open(QIODevice::ReadOnly)) return false;
-    QVariantList windows = unnumbered(QJsonDocument::fromJson(f.readAll()).object().value("windows")).toArray().toVariantList();
+    QVariantList windows = unnumbered(QJsonDocument::fromJson(arrangement).object().value("windows")).toArray().toVariantList();
+    windows.removeIf([](const QVariant &w) { return Session::sane(w.toMap()).isEmpty(); }); // nothing in it that can be opened
     // The one used last then is opened last, and so in front.
     std::stable_sort(windows.begin(), windows.end(), [](const QVariant &a, const QVariant &b) { return a.toMap()["used"].toDouble() < b.toMap()["used"].toDouble(); });
-    return !open(windows).isEmpty();
+    return !windows.isEmpty() && !open(windows).isEmpty();
+}
+
+bool App::openArrangement(const QString &file)
+{
+    QFile f(file);
+    return f.open(QIODevice::ReadOnly) && openWindows(f.readAll());
+}
+
+bool App::restoreArrangement(const QString &name)
+{
+    const QString file = stateDir() + '/' + fileFor(name) + ".json";
+    if (const auto now = m_saving.find(file); now != m_saving.end()) { // what is on the disk is older
+        if (!now->text.isEmpty()) return openWindows(now->text);
+        now->then << [this, name] { restoreArrangement(name); };
+        return true;
+    }
+    if (QFile::exists(file)) return openArrangement(file);
+    if (name.startsWith('/')) return openArrangement(name); // a file from anywhere has a path
+    // From before every name had a file of its own. Those since then say whose they are.
+    QFile f(stateDir() + '/' + oldFileFor(name) + ".json");
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QByteArray all = f.readAll();
+    const QString whose = QJsonDocument::fromJson(all).object().value("name").toString();
+    return (whose.isEmpty() || whose == name.trimmed()) && openWindows(all);
 }
 
 QStringList App::arrangements() const

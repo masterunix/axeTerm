@@ -9,6 +9,7 @@ Rectangle {
     property var pane: null
     property int count: 0
     property int at: 0
+    property real gone: 0 // of the pane's frames, when "at" and "count" were counted
     property var shown: ({})
     readonly property alias view: old.term
     anchors.fill: parent
@@ -19,7 +20,7 @@ Rectangle {
     function play(file) {
         const r = App.readRecording(file)
         if (!r.events || !r.events.length) { win.say("That is no recording"); return }
-        pane = win.page.current
+        pane = null // it needs none
         events = r.events; count = events.length; at = -1
         open = true
         began = r.grid
@@ -33,6 +34,7 @@ Rectangle {
         events = null
         pane = win.page.current
         count = pane.term.frames()
+        gone = pane.term.framesGone()
         if (!count) { pane = null; win.say("Nothing to replay yet"); return }
         open = true
         old.profile = pane.term.profile
@@ -49,7 +51,12 @@ Rectangle {
     }
     // Frames leave at the old end while we look; the one in view stays.
     function go(i) {
-        if (!pane) return
+        if (!pane && !events) return
+        if (!events) {
+            const left = pane.term.framesGone() - gone
+            gone += left; count -= left; i -= left
+            if (count < 1) count = pane.term.frames() // none of those is there any more
+        }
         const to = Math.max(0, Math.min(count - 1, i))
         if (events) { // each goes on where the last one stopped
             if (to < at) { old.fixedGrid = began; old.term.showFrame(""); at = -1 }
@@ -68,6 +75,8 @@ Rectangle {
         old.fixedGrid = shown.grid
         old.term.showFrame(shown.data)
     }
+    Connections { target: replay.pane ? replay.pane.term : null; function onFramesForgotten() { replay.hide() } }
+    Connections { target: replay.pane ? replay.win.page : null; function onPanesChanged() { if (!replay.win.page.panes.includes(replay.pane)) replay.hide() } } // its frames went with it
     function clock(ms) { return new Date(ms).toLocaleTimeString(Qt.locale(), "HH:mm:ss") }
     Keys.onEscapePressed: hide()
     Keys.onPressed: e => {

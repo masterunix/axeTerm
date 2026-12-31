@@ -37,6 +37,10 @@ class World:
         self.wait(lambda: t.answer("list") is not None, "an answer")
         return t
 
+    def run(self, *args):
+        """axeterm as a command: what it says, and how it ends."""
+        return subprocess.run([BUILD + "/axeterm", *args, "--config", self.home + "/config"], env=self.env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+
     def sockets(self):
         return [self.run_ + "/" + f for f in os.listdir(self.run_) if f.startswith("axeterm.sock")]
 
@@ -2083,6 +2087,127 @@ def arrangedAll(w):
     assert len({p["pane"] for p in a.panes()}) == 12 and len(own.panes()) == 1
 
 
+def groupsIn(w, name):
+    """The groups of the tabs in each window of a saved arrangement, or None if there is none that can be read."""
+    try:
+        return [[t["group"] for t in x["tabs"]] for x in json.loads(cat(f"{w.dir}/state/axeterm/arrangements/{name}.json"))["windows"]]
+    except (ValueError, KeyError):
+        return None
+
+
+def groupsOpen(t):
+    return sorted([x["group"] for x in v["tabs"]] for v in t.answer("windows")["windows"])
+
+
+def arrangedPatiently(w):
+    """One that does not answer is not left out of a saved arrangement: what was saved before stays."""
+    a, b = w.start(), w.start()
+    a.act("group_tab:local")
+    b.act("group_tab:peer")
+    a.act("save_arrangement:all")
+    both = [["local"], ["peer"]]
+    w.wait(lambda: groupsIn(w, "all") == both, "both of them")
+    b.p.send_signal(signal.SIGSTOP)
+    try:
+        a.act("save_arrangement:all")
+        time.sleep(2.8)
+        assert groupsIn(w, "all") == both, groupsIn(w, "all")
+        r = w.run("--save-arrangement", "all")
+        assert r.returncode and "answer" in r.stderr, r
+    finally:
+        b.p.send_signal(signal.SIGCONT)
+    a.act("new_tab")
+    a.act("group_tab:more")
+    a.act("save_arrangement:all")
+    w.wait(lambda: groupsIn(w, "all") == [["local", "more"], ["peer"]], "both again")
+
+
+def arrangedInOrder(w):
+    """What is saved is what was there when somebody said so, the latest one stays, and whoever opens it at once gets that one."""
+    a, b = w.start(), w.start()
+    a.act("group_tab:local")
+    b.act("group_tab:peer")
+    a.act("chain:save_arrangement:work|save_window:work")
+    time.sleep(1)
+    assert groupsIn(w, "work") == [["local"]], groupsIn(w, "work")
+    a.act("chain:save_window:work|save_arrangement:work")
+    w.wait(lambda: groupsIn(w, "work") == [["local"], ["peer"]], "the later one")
+    a.act("new_tab")
+    a.act("group_tab:target")
+    a.act("chain:save_arrangement:before|close_tab")
+    w.wait(lambda: groupsIn(w, "before"), "the arrangement")
+    assert groupsIn(w, "before") == [["local", "target"], ["peer"]], groupsIn(w, "before")
+    for how, came in (("save_window", [["local", "new"]]), ("save_arrangement", [["local", "new"], ["peer"]])):
+        a.act(how + ":again")
+        w.wait(lambda: groupsIn(w, "again"), "the first one")
+        a.act("new_tab")
+        a.act("group_tab:new")
+        was = groupsOpen(a)
+        a.act(f"chain:{how}:again|restore_arrangement:again")
+        w.wait(lambda: groupsOpen(a) == sorted(was + came), f"{came} on top of {was}, not {groupsOpen(a)}")
+        for v in range(len(came)):
+            a.act("close_window")
+        w.wait(lambda: groupsOpen(a) == was, "only the first window")
+        a.act("close_tab")
+        w.wait(lambda: groupsOpen(a) == [["local"]], "only the first tab")
+
+
+def arrangedWhoever(w):
+    """Whoever is asked, the same windows are saved: not those that were opened for a program, and not the drop-down."""
+    a, b = w.start(), w.start()
+    own = w.start("--title=Special", "-e", "sleep", "1000")
+    a.act("group_tab:local")
+    b.act("group_tab:peer")
+    own.act("group_tab:special")
+    a.act("save_arrangement:one")
+    own.act("save_arrangement:two")
+    for name in ("one", "two"):
+        w.wait(lambda: groupsIn(w, name), name)
+        assert sorted(groupsIn(w, name)) == [["local"], ["peer"]], groupsIn(w, name)
+    own.act("save_window:three")  # but that one, if somebody wants it
+    w.wait(lambda: groupsIn(w, "three") == [["special"]], "the window itself")
+    for t in (a, b):
+        t.act("quit")
+        t.ends()
+    own.act("save_arrangement:one")  # nothing to save: what was there stays
+    own.act("quit")
+    own.ends()
+    drop = w.start("--drop-down")
+    drop.act("group_tab:drop")
+    drop.act("save_arrangement:one")
+    drop.act("save_arrangement:never")
+    time.sleep(1)
+    assert sorted(groupsIn(w, "one")) == [["local"], ["peer"]], groupsIn(w, "one")
+    assert groupsIn(w, "never") is None
+    r = w.run("--save-arrangement", "one")
+    assert r.returncode and "window" in r.stderr, r
+    drop.act("save_window:never")
+    w.wait(lambda: groupsIn(w, "never") == [["drop"]], "the drop-down itself")
+
+
+def arrangedFromOutside(w):
+    """axeterm --save-arrangement says whether it worked, and only when it is done."""
+    a = w.start()
+    a.act("group_tab:local")
+    folder = w.dir + "/state/axeterm/arrangements"
+    with open(folder, "w") as f:
+        f.write("blocked")
+    r = w.run("--save-arrangement", "work")
+    assert r.returncode and folder in r.stderr, r
+    assert cat(folder) == "blocked"
+    os.remove(folder)
+    for name in ("   ", ""):
+        r = w.run("--save-arrangement", name)
+        assert r.returncode and "name" in r.stderr, r
+    assert not os.path.exists(folder) or not os.listdir(folder)
+    b = w.start()
+    b.act("group_tab:peer")
+    for i in range(5):
+        r = w.run("--save-arrangement", f"work {i}")
+        assert not r.returncode and not r.stderr, r
+        assert sorted(groupsIn(w, f"work {i}") or []) == [["local"], ["peer"]], groupsIn(w, f"work {i}")  # there already
+
+
 def withoutWindow(w):
     """With keep-running an axeTerm stays when its last window is closed, and opens one again when somebody wants it. One that was opened for a program ends with it."""
     with open(w.home + "/config", "a") as f:
@@ -2493,7 +2618,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, arrangedPatiently, arrangedInOrder, arrangedWhoever, arrangedFromOutside, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

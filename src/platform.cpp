@@ -9,6 +9,8 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <dlfcn.h>
+#include <langinfo.h>
+#include <locale.h>
 #include <pwd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -62,6 +64,22 @@ void Platform::completeEnvironment()
         freelocale(known);
         qputenv("LANG", language);
     } else qputenv("LC_CTYPE", "UTF-8"); // of any language
+#else
+    // "en_IN" is UTF-8 without saying so, and tmux goes by the name alone: _ for every letter beyond English, and for the ends of the lines it copied.
+    const char *key = "LC_ALL";
+    for (const char *k : {"LC_ALL", "LC_CTYPE", "LANG"}) if (!qEnvironmentVariableIsEmpty(k)) { key = k; break; }
+    const QByteArray name = qgetenv(key);
+    if (name.isEmpty() || name.contains('.')) return;
+    const auto letters = [](const QByteArray &of) {
+        const locale_t l = newlocale(LC_CTYPE_MASK, of.constData(), nullptr);
+        if (!l) return QByteArray();
+        const QByteArray s = nl_langinfo_l(CODESET, l);
+        freelocale(l);
+        return s;
+    };
+    const qsizetype at = name.indexOf('@'); // as in sr_RS@latin
+    const QByteArray full = (at < 0 ? name : name.first(at)) + ".UTF-8" + (at < 0 ? QByteArray() : name.mid(at));
+    if (letters(name) == "UTF-8" && letters(full) == "UTF-8") qputenv(qstrcmp(key, "LC_ALL") ? "LC_CTYPE" : key, full);
 #endif
 }
 

@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <array>
+#include <functional>
 #include <optional>
 
 struct Theme {
@@ -135,6 +136,7 @@ public:
     Q_INVOKABLE QString menuKey(const QString &action) const;
     // The shortcut editor. An action it changes has that one shortcut; key 0 is none.
     Q_INVOKABLE bool setShortcut(const QString &action, int key, int modifiers);
+    Q_INVOKABLE QString begins(int key, int modifiers, const QString &action) const; // a longer shortcut, of another action
     Q_INVOKABLE void resetShortcut(const QString &action);
     Q_INVOKABLE bool shortcutChanged(const QString &action) const;
     Q_INVOKABLE QString actionForChord(int key, int modifiers) const;
@@ -159,7 +161,11 @@ private:
     static Tint makeTint(const QHash<QString, QVariant> &v);
     static bool applyThemeLine(Theme &t, const QString &key, const QString &value);
     void bind(const QString &spec);
-    bool replaceBindings(const QString &action, const QStringList &added);
+    struct Keys { QList<QPair<QKeyCombination, QString>> one; QList<Sequence> several; };
+    static QString bindIn(Keys &keys, const QString &spec);
+    static QString sequenceName(const Sequence &s); // as the file has it
+    static void keysOf(const QString &path, const QStringList &lines, Keys &keys, int depth);
+    bool replaceBindings(const QString &action, const QString &chord, bool reset);
 
     void init();
     static QString profileFile(const QString &name);
@@ -171,14 +177,19 @@ private:
     QList<Look> m_looks;
     QHash<QString, QStringList> m_lists;
     QStringList m_errors;
-    QString m_unsaved;             // why the file could not be written; what was changed is still in m_pending
-    using Lines = QList<QPair<QString, QString>>;
+    QString m_unsaved;             // why the file could not be written; what was changed is still in m_pending or m_left
+    using Change = std::function<void(QStringList &lines)>; // of the file. Its result must be the same whenever it is made
     void save();                   // the same as flush(), in the background
+    bool write(const QList<Change> &changes);
+    bool change(const Change &c);
+    static QByteArray rewritten(const QByteArray &all, const QList<Change> &changes);
+    static void setLine(const QString &path, QStringList &lines, const QString &key, const QString &text);
     static bool readText(const QString &path, QByteArray *all); // as it is, or will be in a moment
-    bool readOwn(QByteArray *all); // false if the file is there and cannot be read
-    bool writeOwn(const QByteArray &all, const Lines &what = {}); // in the background. what: to be saved once more if that goes wrong
     static bool setsLater(const QString &file, const QString &key, int index, int depth = 0);
     void tellIncluded(const QStringList &keys, int index = -1);
+    using ColorLines = QList<QPair<QString, QString>>;
+    struct Painted { Theme theme; Tint tint; QSet<int> literal; QStringList wrong; bool found = true; };
+    Painted paint(const QHash<QString, QVariant> &values, const QList<ColorLines> &lines) const;
     Theme m_theme;
     Tint m_tint;
     QList<QPair<QString, QString>> m_themeLines, m_lookLines, m_inherited;
@@ -190,7 +201,18 @@ private:
     QList<Trigger> m_triggers;
     QList<Rule> m_rules;
     QFileSystemWatcher m_watcher;
+    QSet<QString> m_watched;       // all that the settings come from
+    QStringList m_wanted;          // of these the files, also those that are not there
+    QByteArray m_looked;
+    QByteArray lookOfFiles() const;
+    void watch(const QString &file);
+    void followFiles();
+    static QString themeNow(const QString &name);
+    static QString themeFile(const QString &name);
+    QString addLook(const QString &title, const QString &base, const QHash<QString, QVariant> &v, const QList<QPair<QString, QString>> &colors = {});
     QTimer m_reloadTimer, m_flushTimer;
-    Lines m_pending, m_sent;       // to be saved, and on the way to the disk
+    QList<QPair<QString, QString>> m_pending; // options to be saved
+    QList<QPair<int, Change>> m_sent;         // on the way to the disk, and with which write
+    QList<Change> m_left;                     // could not be saved so far
     int m_lastSent = 0;
 };

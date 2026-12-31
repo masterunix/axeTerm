@@ -70,6 +70,8 @@ Rectangle {
                 panel.win.say("Add Ctrl, Alt or Super, or typing would trigger it")
                 return
             }
+            const longer = panel.target.begins(key, modifiers, action)
+            if (longer) { panel.win.say("That key begins \"" + longer + "\""); return }
             const other = panel.target.actionForChord(key, modifiers)
             panel.record("")
             if (!panel.target.setShortcut(action, key, modifiers)) panel.win.say(panel.target.errors.find(e => e.startsWith("Not saved")) || "That key cannot be used")
@@ -346,7 +348,7 @@ Rectangle {
         const l = [["Main settings", ""]].concat(Config.profiles().map(n => [n, n])).map(([title, n]) => ({ title: title, hint: panel.target.name === n ? "shown" : "", run: () => { edit(n); show() } }))
         if (target.name) l.push({ title: "Delete the profile " + target.name, hint: "", run: () => { const n = target.name; win.ask("Delete the profile " + n + "?", "It goes to the trash.", "Delete", () => { edit(""); Config.deleteProfile(n) }) } })
         win.choose("Settings of which profile? Type a new name to make one", l, q => l.filter(e => e.title.toLowerCase().includes(q.toLowerCase())).concat(
-            q.trim() && !Config.profiles().includes(q.trim()) ? [{ title: "New profile: " + q.trim(), hint: "", run: () => { const n = Config.createProfile(q); if (n) edit(n); show() } }] : []))
+            q.trim() && !Config.profiles().includes(q.trim()) ? [{ title: "New profile: " + q.trim(), hint: "", run: () => { const n = Config.createProfile(q); if (n) edit(n); else win.say("There is a profile with nearly that name, or it has no letters"); show() } }] : []))
     }
     Rectangle {
         x: 116; y: 13; width: parent.width - x - 48; height: 26; radius: 6

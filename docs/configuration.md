@@ -375,8 +375,8 @@ mouse), Ctrl+click or Shift+click to choose
 several and move, group, pin or close them together, Ctrl+click (⌘ on macOS) opens links and paths, Alt+drag selects a block, Shift+drag selects inside programs that
 use the mouse, Ctrl+wheel zooms.
 
-`axeterm --save-arrangement work` ("Save windows as…") saves all open windows: size, tabs, groups, splits, folders, text sizes, and which pane is in front or zoomed; not the
-text. On Hyprland their workspaces and places come along. `axeterm --arrangement work` starts with them, "Open saved windows…" adds them to those that are open.
+`axeterm --save-arrangement work` ("Save windows as…") saves all open windows: size, tabs (hidden ones too), groups, splits, folders, text sizes, and which pane is in front or zoomed;
+not the text. The drop-down and windows that were opened for one program are left out; "Save this window as…" takes any. On Hyprland their workspaces and places come along. `axeterm --arrangement work` starts with them, "Open saved windows…" adds them to those that are open.
 
 ## Windows come back
 

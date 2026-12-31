@@ -203,7 +203,7 @@ Item {
         followUp(had)
     }
     // The one to type into from now on, but the keyboard stays with what covers them.
-    function settle(p) { focusPane(p, true) }
+    function settle(p) { focusPane(p) }
     // After one has ended its neighbor follows, if anybody was in there.
     function followUp(had) { const at = host.elsewhere(); if (!visible || !had) return; settle(current); if (at && at.visible && !host.cover()) at.forceActiveFocus() }
     // Takes a pane out without ending it.
@@ -305,14 +305,14 @@ Item {
         relayout()
         focusPane(from)
     }
-    function focusPane(p, calm) {
+    function focusPane(p) {
         if (!p) return
         if (tmux && p.tmuxPane && tmuxChosen !== p.tmuxPane) { tmuxChosen = p.tmuxPane; tmux.run("select-pane -t " + p.tmuxPane) }
         current = p
         if (floating(p) && !floatsShown) { floatsShown = true; relayout() } // nobody types into what is not to be seen
         if (zoomed && zoomed !== p) { zoomed = null; relayout() }
-        if (!calm || !host.cover()) p.forceActiveFocus()
-        else host.refocus()
+        if (!host.cover()) p.forceActiveFocus()
+        else host.refocus() // nobody types into a pane behind something else
     }
     function order(node) { return !node ? [] : node.pane ? [node.pane] : order(node.a).concat(order(node.b)) }
     function cycle(step) {

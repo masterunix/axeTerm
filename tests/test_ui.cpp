@@ -1,4 +1,5 @@
 // axeTerm - drives the real window with simulated input. GPL-3.0-or-later.
+#include "platform.h"
 #include "alone.h"
 #include "api.h"
 #include "app.h"
@@ -165,6 +166,7 @@ private slots:
         QCOMPARE(QGuiApplication::platformName(), QString("offscreen")); // nothing shows on a desktop
         qputenv("HOME", m_dir.path().toUtf8());
         qputenv("SHELL", "/bin/sh");
+        Platform::completeEnvironment(); // as main() does
         qputenv("AXETERM_SOCKET", (m_dir.path() + "/s").toUtf8());
         qputenv("TMUX_TMPDIR", m_dir.path().toUtf8()); // never the tmux of whoever runs this
         qputenv("XDG_STATE_HOME", m_dir.path().toUtf8());
@@ -2065,6 +2067,85 @@ for line in sys.stdin:
         type("z");
         QTRY_COMPARE(term()->frames(), 0);
         set("instant-replay", 4);
+    }
+    void replayKnowsWhatItShows()
+    {
+        const auto shown = [&] { return js("replay.view.screenText()").toString().section('\n', 0, 0).trimmed(); };
+        const auto screen = [&](const QString &name) { // as much of it as fits, so that old ones have to go soon
+            static quint32 v = 173;
+            QByteArray all = "\x1b[2J\x1b[H" + name.toUtf8();
+            for (int y = 2; y < term()->gridSize().height(); ++y) {
+                all += "\r\n";
+                for (int x = 0; x < term()->gridSize().width() - 1; ++x) { v = 1664525u * v + 1013904223u; all += char('a' + (v >> 18) % 26); }
+            }
+            term()->printForTest(all);
+            term()->remember();
+        };
+        set("instant-replay", 1);
+        int n = 0;
+        for (int full = -1; n < 2000 && term()->frames() != full; ) { full = term()->frames(); screen(QString("frame_%1").arg(++n)); } // until one goes for each that comes
+        QVERIFY(term()->frames() > 20 && n < 2000);
+        const int last = n;
+        act("instant_replay");
+        QCOMPARE(shown(), QString("frame_%1").arg(last));
+        for (int i = 0; i < 5; ++i) screen(QString("frame_%1").arg(++n));
+        for (int back = 1; back < 4; ++back) { key(Qt::Key_Left); QCOMPARE(shown(), QString("frame_%1").arg(last - back)); }
+        key(Qt::Key_Right);
+        QCOMPARE(shown(), QString("frame_%1").arg(last - 2));
+        key(Qt::Key_End);
+        QCOMPARE(shown(), QString("frame_%1").arg(last));
+        key(Qt::Key_Home);
+        const QString first = shown();
+        for (int i = 0; i < 9; ++i) screen(QString("frame_%1").arg(++n));
+        key(Qt::Key_Left); // the one in view is gone, and so is what was before it
+        QVERIFY2(shown().section('_', 1).toInt() > first.section('_', 1).toInt(), qPrintable(shown()));
+        QCOMPARE(js("replay.at").toInt(), 0);
+        for (const int full = term()->frames(), until = n + full; n < until;) screen(QString("frame_%1").arg(++n)); // all it knew are gone
+        key(Qt::Key_Left);
+        QVERIFY2(shown().section('_', 1).toInt() > last && js("replay.at < replay.count").toBool(), qPrintable(shown()));
+        // Emptied while somebody looks, or switched off: there is nothing to look at any more
+        act("clear_replay");
+        QVERIFY(!js("replay.open").toBool() && term()->hasActiveFocus());
+        screen("again");
+        act("instant_replay");
+        QCOMPARE(shown(), QString("again"));
+        set("instant-replay", 0);
+        QVERIFY(!js("replay.open").toBool());
+        QCOMPARE(term()->frames(), 0);
+        QVERIFY(term()->saveRecording(m_dir.filePath("none.cast")).isEmpty());
+        set("instant-replay", 4);
+        QCOMPARE(term()->frames(), 0);
+        // A recording from a file needs no pane: neither the one it was opened from nor what that one remembers
+        const QString file = script("three.cast", "{\"version\": 2, \"width\": 80, \"height\": 24}\n[0, \"o\", \"one\"]\n[60, \"o\", \"two\"]\n[120, \"o\", \"three\"]\n");
+        act("split_right");
+        act("play_recording:" + file);
+        act("clear_replay");
+        set("instant-replay", 0);
+        js("page.closePane(page.current)");
+        QTRY_COMPARE(panes(), 1);
+        QVERIFY(js("replay.open && replay.activeFocus").toBool());
+        key(Qt::Key_End);
+        QCOMPARE(shown(), QString("onetwothree"));
+        key(Qt::Key_Home);
+        QCOMPARE(shown(), QString("one"));
+        key(Qt::Key_Escape);
+        QVERIFY(!js("replay.open").toBool() && term()->hasActiveFocus());
+        // What a pane showed goes with it, but only with that one
+        set("instant-replay", 4);
+        for (const bool own : {false, true}) {
+            act("split_right");
+            screen("start"); screen("finish");
+            act("instant_replay");
+            js(own ? "page.closePane(replay.pane)" : "page.closePane(page.panes.find(p => p !== replay.pane))");
+            QTRY_COMPARE(panes(), 1);
+            QCOMPARE(js("replay.open").toBool(), !own);
+            if (own) { QVERIFY(term()->hasActiveFocus()); break; }
+            key(Qt::Key_Left);
+            QCOMPARE(shown(), QString("start"));
+            key(Qt::Key_Escape);
+            term()->forgetFrames();
+        }
+        m_cfg->unset("instant-replay");
     }
     void modifiersTradePlaces()
     {
@@ -4853,6 +4934,189 @@ for line in sys.stdin:
         QVERIFY(js("toast.said").toString().startsWith("Could not make the folder")); // and it says so
         block.remove();
     }
+    void hiddenTabsStayOutOfSight()
+    {
+        QQuickWindow *first = m_win;
+        const auto closeThat = [&] { m_win->setProperty("closing", true); m_win->close(); m_win = first; };
+        js("page.customTitle = 'active'");
+        for (const char *title : {"under", "deeper"}) {
+            act("new_tab"); act("split_right"); act("group_tab:work");
+            js(QString("page.customTitle = '%1'").arg(title));
+            act("bury_tab");
+        }
+        QCOMPARE(js("page.customTitle").toString(), QString("active"));
+        const auto whole = [&] {
+            QTRY_VERIFY(js("page.parent.width").toDouble() > 100); // it has just been opened
+            QCOMPARE(tabs(), 1);
+            QCOMPARE(js("page.customTitle").toString(), QString("active"));
+            QCOMPARE(js("buried.map(p => p.customTitle + p.panes.length + p.group).join()").toString(), QString("under2work,deeper2work"));
+            // Only the one in front can be seen, clicked and typed into
+            const QString seen = js("[page.visible, buried.map(p => p.visible).join('+'), [page].concat(buried).indexOf(page.parent.childAt(80, 80)), page.parent.width, page.parent.childAt(80, 80)].join(' ')").toString();
+            QVERIFY2(seen.startsWith("true false+false 0 "), qPrintable(seen));
+            js("unbury(buried[0])");
+            QCOMPARE(js("page.customTitle").toString(), QString("under"));
+            QVERIFY(js("page.visible && page.parent.childAt(80, 80) === page").toBool());
+        };
+        // As a window that was closed comes back
+        QVariantMap state = js("JSON.parse(JSON.stringify(state(true)))").toMap();
+        QVERIFY(state["tabs"].toList().size() == 3);
+        m_app->newWindow({}, {}, QJsonDocument::fromJson(QJsonDocument(QJsonObject::fromVariantMap(state)).toJson().replace("\"id\"", "\"was\"")).object().toVariantMap());
+        m_win = m_app->windows().last().value<QQuickWindow *>();
+        QVERIFY(m_win != first);
+        whole();
+        closeThat();
+        // Saved under a name they come along
+        for (const char *how : {"save_window:one", "save_arrangement:all"}) {
+            act(how);
+            const QString name = QString(how).section(':', 1);
+            QTRY_VERIFY(m_app->arrangements().contains(name));
+            QVERIFY(m_app->restoreArrangement(name));
+            m_win = m_app->windows().last().value<QQuickWindow *>();
+            QVERIFY(m_win != first);
+            whole();
+            closeThat();
+        }
+        QDir(QFileInfo(App::sessionFile()).absolutePath() + "/arrangements").removeRecursively();
+    }
+    void whichLayoutIsMeant()
+    {
+        QQuickWindow *first = m_win;
+        const auto dir = QFileInfo(App::sessionFile()).absolutePath() + "/arrangements/";
+        const auto opened = [&] { // the title in the window that came, if one did
+            QQuickWindow *w = m_app->windows().last().value<QQuickWindow *>();
+            if (w == first) return QString();
+            m_win = w;
+            const QString title = js("page.title").toString();
+            m_win->setProperty("closing", true);
+            m_win->close();
+            m_win = first;
+            return title;
+        };
+        const auto put = [](const QString &file, const QByteArray &text) { QFile f(file); if (f.open(QIODevice::WriteOnly)) f.write(text); };
+        js("page.customTitle = 'first'");
+        act("save_window:dev-qa");
+        QTRY_VERIFY(m_app->arrangements().contains("dev-qa"));
+        for (const char *n : {"dev+qa", "dev/qa", "dev=qa"}) { // once these had all been the same file
+            QVERIFY2(!m_app->restoreArrangement(n), n);
+            QCOMPARE(opened(), QString());
+        }
+        QVERIFY(m_app->restoreArrangement("dev-qa"));
+        QCOMPARE(opened(), QString("first"));
+        put(dir + "old-one.json", R"({"windows":[{"tabs":[{"title":"from before","tree":{"cwd":"/"}}]}]})"); // no name in it: that is how it was then
+        QVERIFY(m_app->restoreArrangement("old+one"));
+        QCOMPARE(opened(), QString("from before"));
+        // A file somebody chooses is that file, even if something is saved under its path as a name
+        const QString file = m_dir.filePath("layout.json");
+        put(file, R"({"windows":[{"tabs":[{"title":"from the file","tree":{"cwd":"/"}}]}]})");
+        act("save_window:" + file);
+        QTRY_VERIFY(m_app->arrangements().contains(file));
+        QVERIFY(m_app->openArrangement(file));
+        QCOMPARE(opened(), QString("from the file"));
+        QVERIFY(m_app->restoreArrangement(file));
+        QCOMPARE(opened(), QString("first"));
+        // One without anything to open is none. What can be opened of another one is.
+        put(file, R"({"version":1,"windows":[{"size":[500,500],"tabs":[{}]}]})");
+        QVERIFY(!m_app->openArrangement(file));
+        QCOMPARE(opened(), QString());
+        const auto before = m_app->windows().size();
+        put(file, R"({"version":1,"windows":[{"tabs":[{}]},{"tabs":[{},{"title":"good","tree":{"cwd":"/"}}]},7]})");
+        QVERIFY(m_app->openArrangement(file));
+        QCOMPARE(m_app->windows().size(), before + 1);
+        QCOMPARE(opened(), QString("good"));
+        QDir(dir).removeRecursively();
+    }
+    void panesChangeBehindWhatCoversThem()
+    {
+        act("next_pane"); // there is no other one
+        type("one");
+        QTRY_VERIFY(term()->frames() > 0);
+        for (const bool several : {false, true}) {
+            if (several) { act("split_right"); type("two"); QTRY_VERIFY(term()->frames() > 0); }
+            for (const char *how : {"next_pane", "previous_pane", "focus_left", "goto_pane:1", "swap_pane:left"}) {
+                act("instant_replay");
+                QVERIFY(js("replay.open && replay.activeFocus").toBool());
+                act(how);
+                QVERIFY2(js("replay.open && replay.activeFocus").toBool(), how); // or the keys go into a program that is out of sight
+                key(Qt::Key_Q);
+                key(Qt::Key_Escape);
+                QVERIFY2(!js("replay.open").toBool(), how);
+                QVERIFY2(term()->hasActiveFocus(), how);
+                QVERIFY2(!js("page.panes.map(p => p.term.screenText()).join('')").toString().contains('q'), how);
+            }
+        }
+        // Whoever is shown a pane sees it
+        act("instant_replay");
+        QVERIFY(js("replay.open").toBool());
+        js("reveal(page.panes[0])");
+        QVERIFY(!js("replay.open").toBool());
+        QVERIFY(js("page.current === page.panes[0]").toBool() && term()->hasActiveFocus());
+    }
+    void oneThatIsLeftIsNotChosen()
+    {
+        for (const char *how : {"close", "end", "hide"}) {
+            set("undo-timeout", !qstrcmp(how, "close") ? 5 : 0);
+            while (tabs() > 1) { js("shut(tabModel.get(0).page)"); QTest::qWait(20); }
+            while (tabs() < 4) act("new_tab");
+            for (int i = 0; i < 4; ++i) js(QString("tabModel.get(%1).page.customTitle = '%2'").arg(i).arg(QChar('A' + i)));
+            const auto chosen = [&] { return js("chosenPages().map(p => p.customTitle).join()").toString(); };
+            act("goto_tab:2");
+            js("chooseTab(2, false)"); js("chooseTab(3, false)");
+            QCOMPARE(chosen(), QString("B,C,D"));
+            const auto leave = [&] {
+                const int before = tabs();
+                if (!qstrcmp(how, "hide")) act("bury_tab");
+                else if (!qstrcmp(how, "close")) act("close_tab");
+                else js("shut(page)");
+                return QTest::qWaitFor([&] { return tabs() == before - 1; }, 5000);
+            };
+            QVERIFY(leave()); // B
+            QCOMPARE(chosen(), QString("C,D")); // still several
+            act("goto_tab:2");
+            QVERIFY(leave()); // C
+            QCOMPARE(chosen(), QString());
+            act("goto_tab:1");
+            js("chooseTab(1, false)");
+            QCOMPARE(chosen(), QString("A,D"));
+            js("chooseNone()");
+            js("buried.slice().forEach(p => shut(p)); parted.slice().forEach(d => shut(d.page))");
+            QTRY_COMPARE(js("buried.length + parted.length").toInt(), 0);
+        }
+        // Closing all that are chosen closes all of them
+        while (tabs() < 4) act("new_tab");
+        act("goto_tab:2");
+        js("chooseTab(2, false)"); js("chooseTab(3, false)");
+        act("close_chosen_tabs");
+        QTRY_COMPARE(tabs(), 1);
+        m_cfg->unset("undo-timeout");
+    }
+    void groupsWhileTabsEnd()
+    {
+        for (int gone = 0; gone < 3; ++gone) {
+            while (tabs() < 4) act("new_tab");
+            js("for (let i = 0; i < 4; ++i) setGroup(i, '')");
+            act("goto_tab:4");
+            act("choose_tabs");
+            act("group_chosen_tabs");
+            type("te");
+            js(QString("shut(tabModel.get(%1).page)").arg(gone)); // its program ends while somebody types
+            QTRY_COMPARE(tabs(), 3);
+            type("am");
+            key(Qt::Key_Return);
+            QCOMPARE(js("inBar().map(p => p.group).join()").toString(), QString("team,team,team"));
+            QCOMPARE(js("chosenPages().length").toInt(), 0);
+        }
+    }
+    void hiddenTabsBelongToTheirGroup()
+    {
+        act("group_tab:work");
+        act("new_tab"); act("group_tab:work/api");
+        act("bury_tab");
+        act("nest_group:main"); // there is a group inside, although nobody sees it
+        QCOMPARE(js("page.group + '|' + buried[0].group").toString(), QString("work|work/api"));
+        js("buried[0].group = 'work'");
+        act("nest_group:main");
+        QCOMPARE(js("page.group + '|' + buried[0].group").toString(), QString("main/work|main/work"));
+    }
     void layoutsKeepHowItLooked()
     {
         act("new_tab"); act("group_tab:g");
@@ -5286,6 +5550,19 @@ for line in sys.stdin:
         key(Qt::Key_Escape); // cancels recording, not the panel
         QCOMPARE(js("settings.open").toBool(), true);
         m_cfg->resetShortcut("new_tab");
+        // A key that begins a longer shortcut could do nothing by itself
+        QCOMPARE(m_cfg->addLine("keybind", "ctrl+alt+y>c=split_right"), QString());
+        const QString was = m_cfg->shortcutFor("new_tab");
+        js("settings.record('new_tab')");
+        key(Qt::Key_Y, mods);
+        QVERIFY2(js("toast.said").toString().startsWith("That key begins"), qPrintable(js("toast.said").toString()));
+        QCOMPARE(m_cfg->shortcutFor("new_tab"), was);
+        js("settings.record('split_right')"); // unless it is this very shortcut that is replaced
+        key(Qt::Key_Y, mods);
+        QCOMPARE(m_cfg->actionForChord(Qt::Key_Y, int(mods)), QString("split_right"));
+        QVERIFY(m_cfg->errors().isEmpty());
+        m_cfg->resetShortcut("split_right");
+        QCOMPARE(m_cfg->actionForChord(Qt::Key_Y, int(mods)), QString());
         js("settings.section = 0");
         js("settings.record('new_tab')");
         act("settings"); // closing lets go of the keyboard

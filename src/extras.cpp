@@ -554,10 +554,28 @@ void TerminalView::typePassword(const QString &name, bool anyway)
 
 // ---- instant replay ---------------------------------------------------------------
 
+qsizetype TerminalView::framesLimit(const Config *c) { return qsizetype(qBound(0, c->value("instant-replay").toInt(), 1024)) << 20; }
+
+void TerminalView::forgetFrames()
+{
+    m_frameTimer.stop(); // what it would take down is from before
+    m_framesSize = 0;
+    if (m_frames.empty()) return;
+    m_framesGone += m_frames.size();
+    m_frames.clear();
+    emit framesForgotten();
+}
+
+void TerminalView::keepFrames(qsizetype limit)
+{
+    for (; m_framesSize > limit && m_frames.size() > 1; ++m_framesGone) { m_framesSize -= m_frames.front().packed.size() + 64; m_frames.pop_front(); }
+}
+
 void TerminalView::remember()
 {
-    const qsizetype limit = qsizetype(qBound(0, config()->value("instant-replay").toInt(), 1024)) << 20;
-    if (!limit) { m_frames.clear(); m_framesSize = 0; return; }
+    m_frameTimer.stop();
+    const qsizetype limit = framesLimit(config());
+    if (!limit) { forgetFrames(); return; }
     GhosttyPoint from{}, to{};
     from.tag = to.tag = GHOSTTY_POINT_TAG_ACTIVE;
     from.value.coordinate = {0, 0};
@@ -569,11 +587,11 @@ void TerminalView::remember()
     ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
     QByteArray text = formatted(GHOSTTY_FORMATTER_FORMAT_VT, s) + "\x1b[" + QByteArray::number(y + 1) + ';' + QByteArray::number(x + 1) + 'H';
     const size_t sum = qHash(text);
-    if (!m_frames.empty() && sum == m_lastFrame) return;
+    if (!m_frames.empty() && sum == m_lastFrame && m_frames.back().grid == QSize(m_cols, m_rows)) return;
     m_lastFrame = sum;
     m_frames.push_back({QDateTime::currentMSecsSinceEpoch(), {m_cols, m_rows}, qCompress(text, 1)});
     m_framesSize += m_frames.back().packed.size() + 64;
-    while (m_framesSize > limit && m_frames.size() > 1) { m_framesSize -= m_frames.front().packed.size() + 64; m_frames.pop_front(); }
+    keepFrames(limit);
 }
 
 QVariantMap TerminalView::frame(int i) const
@@ -843,8 +861,9 @@ void TerminalView::stampTime()
 }
 
 // asciinema's format, version 2, so that others can play it.
-QString TerminalView::saveRecording(const QString &wanted) const
+QString TerminalView::saveRecording(const QString &wanted)
 {
+    if (m_frameTimer.isActive()) remember(); // up to now
     if (m_frames.empty()) return {};
     QString path = wanted;
     if (path.isEmpty()) {

@@ -448,6 +448,7 @@ std::optional<QKeyCombination> parseChord(const QString &text)
 {
     Qt::KeyboardModifiers mods;
     int key = 0;
+    bool known = true;
     for (const QString &raw : text.split('+')) {
         const QString p = raw.trimmed().toLower();
         // Qt calls the Command key "Control" on macOS and Control "Meta".
@@ -455,9 +456,9 @@ std::optional<QKeyCombination> parseChord(const QString &text)
         else if (p == "cmd" || p == "super" || p == "command") mods |= kMac ? Qt::ControlModifier : Qt::MetaModifier;
         else if (p == "alt" || p == "opt" || p == "option") mods |= Qt::AltModifier;
         else if (p == "shift") mods |= Qt::ShiftModifier;
-        else key = keyFromName(p);
+        else if (key || !(key = keyFromName(p))) known = false; // one key, and each of its helpers by its right name: "ctrol+x" is not x
     }
-    if (!key) return std::nullopt;
+    if (!key || !known) return std::nullopt;
     return QKeyCombination(mods, Qt::Key(key));
 }
 
@@ -579,44 +580,49 @@ Tint Config::makeTint(const QHash<QString, QVariant> &v)
 
 double Config::fontPixels() const { return m_values.value("font-size").toDouble() * (kMac ? 1.0 : 96.0 / 72.0); }
 
-void Config::buildColors()
+// The colors of these options, with single ones on top of them, in that order
+Config::Painted Config::paint(const QHash<QString, QVariant> &values, const QList<ColorLines> &lines) const
 {
-    QString name = m_values["theme"].toString();
-    // "light:one,dark:other" follows the desktop.
-    if (name.contains("light:") && name.contains("dark:")) {
-        const QString want = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? "light:" : "dark:";
-        for (const QString &part : name.split(','))
-            if (part.trimmed().startsWith(want)) { name = part.trimmed().mid(want.size()).trimmed(); break; }
-    }
-    m_tint = Tint();
+    Painted p;
+    const QString name = themeNow(values.value("theme", "auto").toString());
     if (name == "auto") {
-        m_tint = makeTint(m_values);
-        m_theme = rawTheme();
+        p.tint = makeTint(values);
+        p.theme = rawTheme();
     }
-    if (!m_tint.on) {
+    if (!p.tint.on) {
         if (auto t = loadTheme(name)) {
-            m_theme = *t;
+            p.theme = *t;
         } else {
-            m_errors << tr("theme \"%1\" was not found").arg(name);
-            m_theme = Theme();
-            fillPalette(m_theme);
+            p.wrong << tr("theme \"%1\" was not found").arg(name);
+            p.theme = Theme();
+            fillPalette(p.theme);
+            p.found = false;
         }
     }
-    m_literal.clear();
-    for (const auto *lines : {&m_lookLines, &m_inherited, &m_themeLines})
-        for (const auto &l : *lines) {
-            if (!applyThemeLine(m_theme, l.first, l.second)) {
-                m_errors << tr("\"%1\" is not a valid value for %2").arg(l.second, l.first);
+    for (const ColorLines &some : lines)
+        for (const auto &l : some) {
+            if (!applyThemeLine(p.theme, l.first, l.second)) {
+                p.wrong << tr("\"%1\" is not a valid value for %2").arg(l.second, l.first);
                 continue;
             }
-            m_literal << (l.first == "background" ? Background : l.first == "foreground" ? Foreground : l.first == "cursor-color" ? Cursor
+            p.literal << (l.first == "background" ? Background : l.first == "foreground" ? Foreground : l.first == "cursor-color" ? Cursor
                           : l.first == "palette" ? l.second.section('=', 0, 0).trimmed().toInt() : None);
         }
-    if (m_tint.on) { // what programs draw blends between the colors that are really there
+    if (p.tint.on) { // what programs draw blends between the colors that are really there
         auto put = [](double (&to)[3], const QColor &c) { to[0] = c.redF(); to[1] = c.greenF(); to[2] = c.blueF(); };
-        if (literal(Background)) put(m_tint.background, m_theme.background);
-        if (literal(Foreground)) put(m_tint.font, m_theme.foreground);
+        if (p.literal.contains(Background)) put(p.tint.background, p.theme.background);
+        if (p.literal.contains(Foreground)) put(p.tint.font, p.theme.foreground);
     }
+    return p;
+}
+
+void Config::buildColors()
+{
+    const Painted p = paint(m_values, {m_lookLines, m_inherited, m_themeLines});
+    m_theme = p.theme;
+    m_tint = p.tint;
+    m_literal = p.literal;
+    m_errors << p.wrong;
     if (m_values.value("palette-generate").toBool()) {
         GhosttyColorRgb p[256];
         auto rgb = [](const QColor &c) { return GhosttyColorRgb{uint8_t(c.red()), uint8_t(c.green()), uint8_t(c.blue())}; };
@@ -663,7 +669,7 @@ void Config::init()
     m_reloadTimer.setInterval(60);
     connect(&m_reloadTimer, &QTimer::timeout, this, [this] {
         // Unsaved changes would be undone; saving them brings us back here.
-        if (m_pending.isEmpty() || !m_unsaved.isEmpty()) load();
+        if (m_pending.isEmpty() || !m_unsaved.isEmpty()) load(); // see watch()
     });
     m_flushTimer.setSingleShot(true);
     m_flushTimer.setInterval(400);
@@ -674,13 +680,12 @@ void Config::init()
         if (m_pending.isEmpty() || !m_unsaved.isEmpty()) m_reloadTimer.start();
     };
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, poke);
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, poke);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this, poke] { if (lookOfFiles() != m_looked) poke(); });
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
         if (!m_values.value("theme").toString().contains("light:")) return;
         m_errors.clear();
         load();
     });
-    m_watcher.addPath(QFileInfo(m_path).absolutePath());
     load();
 }
 
@@ -713,7 +718,7 @@ QString Config::createProfile(const QString &title)
 {
     const QString name = slug(title), file = profileFile(name);
     if (file.isEmpty()) return {};
-    if (QFile::exists(file)) return name;
+    if (QFile::exists(file)) return {}; // names that differ in signs only are the same file
     QDir().mkpath(QFileInfo(file).absolutePath());
     QFile f(file);
     if (!f.open(QIODevice::WriteOnly)) return {};
@@ -731,6 +736,7 @@ bool Config::deleteProfile(const QString &name)
     if (Config *c = g_instance->m_profiles.take(name)) {
         c->disconnect();
         c->m_pending.clear();
+        c->m_left.clear();
         emit g_instance->profilesChanged(); // whoever uses it lets go of it now
         c->deleteLater();
     } else emit g_instance->profilesChanged();
@@ -775,16 +781,29 @@ bool Config::applyThemeLine(Theme &t, const QString &key, const QString &value)
     return true;
 }
 
+// "light:one,dark:other" follows the desktop.
+QString Config::themeNow(const QString &name)
+{
+    if (!name.contains("light:") || !name.contains("dark:")) return name;
+    const QString want = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light ? "light:" : "dark:";
+    for (const QString &part : name.split(','))
+        if (part.trimmed().startsWith(want)) return part.trimmed().mid(want.size()).trimmed();
+    return name;
+}
+
+QString Config::themeFile(const QString &name)
+{
+    if (QDir::isAbsolutePath(name)) return name;
+    if (name.startsWith("~/")) return QDir::homePath() + name.mid(1);
+    if (!name.isEmpty()) for (const QString &d : themeDirs())
+        for (const QString &ext : {QString(), QStringLiteral(".itermcolors")})
+            if (QFileInfo(d + '/' + name + ext).isFile()) return d + '/' + name + ext;
+    return {};
+}
+
 std::optional<Theme> Config::loadTheme(const QString &name) const
 {
-    QString file;
-    if (QDir::isAbsolutePath(name) || name.startsWith("~/")) {
-        file = name.startsWith("~/") ? QDir::homePath() + name.mid(1) : name;
-    } else {
-        for (const QString &d : themeDirs())
-            for (const QString &ext : {QString(), QStringLiteral(".itermcolors")})
-                if (file.isEmpty() && QFileInfo(d + '/' + name + ext).isFile()) file = d + '/' + name + ext;
-    }
+    const QString file = themeFile(name);
     QFile f(file);
     if (file.isEmpty() || !f.open(QIODevice::ReadOnly)) return std::nullopt;
     Theme t;
@@ -835,30 +854,49 @@ std::optional<Theme> Config::loadTheme(const QString &name) const
     return t;
 }
 
+static bool sameAction(const QString &bound, const QString &action) { return bound == action || bound == "performable:" + action; }
+static QString written(const QString &value);
+static QString included(const QString &from, QString other);
+QString Config::sequenceName(const Sequence &s) { QStringList l; for (const QKeyCombination &c : s.keys) l << chordName(c); return l.contains(QString()) ? QString() : l.join('>'); }
+
 void Config::bind(const QString &spec)
+{
+    Keys k{std::move(m_bindings), std::move(m_sequences)};
+    if (const QString wrong = bindIn(k, spec); !wrong.isNull()) m_errors << wrong;
+    m_bindings = std::move(k.one);
+    m_sequences = std::move(k.several);
+}
+
+QString Config::bindIn(Keys &keys, const QString &spec) // what is wrong with it
 {
     // "ctrl+shift+t=new_tab". The action may itself contain '='.
     const qsizetype eq = spec.indexOf('=', 1);
-    if (spec == "clear") { m_bindings.clear(); m_sequences.clear(); return; }
-    if (eq < 0) { m_errors << tr("keybind \"%1\" has no action").arg(spec); return; }
-    // "ctrl+a>n=new_tab": one chord after the other, like tmux's prefix.
-    if (const QStringList steps = spec.left(eq).split('>'); steps.size() > 1) {
-        Sequence s{{}, spec.mid(eq + 1).trimmed()};
-        for (const QString &step : steps) {
-            const auto c = parseChord(step);
-            if (!c) { m_errors << tr("keybind \"%1\" has an unknown key").arg(spec); return; }
-            s.keys << *c;
-        }
-        m_sequences.removeIf([&](const Sequence &o) { return o.keys == s.keys; });
-        if (s.action != "unbind") m_sequences.append(s);
-        return;
-    }
-    const auto chord = parseChord(spec.left(eq));
-    if (!chord) { m_errors << tr("keybind \"%1\" has an unknown key").arg(spec); return; }
-    const QKeyCombination c = *chord;
+    if (spec == "clear") { keys = {}; return {}; }
+    if (eq < 0) return tr("keybind \"%1\" has no action").arg(spec);
     const QString action = spec.mid(eq + 1).trimmed();
-    m_bindings.removeIf([&](const auto &b) { return b.first == c; });
-    if (action != "unbind") m_bindings.append({c, action});
+    // "ctrl+a>n=new_tab": one chord after the other, like tmux's prefix.
+    Sequence s{{}, action};
+    for (const QString &step : spec.left(eq).split('>')) {
+        const auto c = parseChord(step);
+        if (!c) return tr("keybind \"%1\" has an unknown key").arg(spec);
+        s.keys << *c;
+    }
+    if (s.keys.size() > 1) {
+        keys.several.removeIf([&](const Sequence &o) { return o.keys == s.keys; });
+        if (action != "unbind") keys.several.append(s);
+        return {};
+    }
+    keys.one.removeIf([&](const auto &b) { return b.first == s.keys[0]; });
+    if (action != "unbind") keys.one.append({s.keys[0], action});
+    return {};
+}
+
+// The sequence that this key begins, for another action than this one: then the key is waiting for the next one, and does nothing by itself.
+QString Config::begins(int key, int modifiers, const QString &action) const
+{
+    const QKeyCombination c(Qt::KeyboardModifiers(modifiers) & kChordModifiers, Qt::Key(baseKey(key)));
+    for (const Sequence &s : m_sequences) if (s.keys.value(0) == c && !sameAction(s.action, action)) return shortcutFor(s.action);
+    return {};
 }
 
 QString Config::sequenceFor(QList<QKeyCombination> &typed, const QKeyEvent *e, bool *pending) const
@@ -866,8 +904,8 @@ QString Config::sequenceFor(QList<QKeyCombination> &typed, const QKeyEvent *e, b
     *pending = false;
     if (m_sequences.isEmpty()) { typed.clear(); return {}; }
     typed << QKeyCombination(e->modifiers() & kChordModifiers, Qt::Key(baseKey(e->key())));
+    for (const Sequence &s : m_sequences) if (s.keys == typed) { typed.clear(); return s.action; }
     for (const Sequence &s : m_sequences) {
-        if (s.keys == typed) { typed.clear(); return s.action; }
         *pending |= s.keys.size() > typed.size() && s.keys.first(typed.size()) == typed;
     }
     if (!*pending) typed.clear();
@@ -896,7 +934,6 @@ QString Config::actionFor(const QKeyEvent *e) const
 }
 
 // "performable:copy" is copy, with a condition.
-static bool sameAction(const QString &bound, const QString &action) { return bound == action || bound == "performable:" + action; }
 
 QString Config::shortcutFor(const QString &action) const
 {
@@ -932,20 +969,15 @@ QString Config::actionForChord(int key, int modifiers) const
 
 bool Config::setShortcut(const QString &action, int key, int modifiers)
 {
-    const QStringList before = defaultChords(action);
-    QStringList added;
     QString chord;
     if (key) {
         chord = chordName(QKeyCombination(Qt::KeyboardModifiers(modifiers) & kChordModifiers, Qt::Key(baseKey(key))));
-        if (chord.isEmpty()) return false;
+        if (chord.isEmpty() || !begins(key, modifiers, action).isEmpty()) return false;
     }
-    for (const QString &d : before)
-        if (chord.isEmpty() || parseChord(d) != parseChord(chord)) added << d + "=unbind";
-    if (!chord.isEmpty()) added << chord + '=' + action;
-    return replaceBindings(action, added);
+    return replaceBindings(action, chord, false);
 }
 
-void Config::resetShortcut(const QString &action) { replaceBindings(action, {}); }
+void Config::resetShortcut(const QString &action) { replaceBindings(action, {}, true); }
 
 bool Config::shortcutChanged(const QString &action) const
 {
@@ -957,36 +989,60 @@ bool Config::shortcutChanged(const QString &action) const
     return now.size() != before.size() || !std::all_of(now.cbegin(), now.cend(), [&](auto c) { return before.contains(c); });
 }
 
-// Lines about other actions stay, even where the new ones override them, so
-// that putting this action back gives the others their keys back too.
-bool Config::replaceBindings(const QString &action, const QStringList &added)
+// All keys as these lines and the files they include leave them
+void Config::keysOf(const QString &path, const QStringList &lines, Keys &keys, int depth)
 {
-    save();
-    QByteArray all;
-    if (!readOwn(&all)) { emit changed(); return false; }
-    QStringList lines = QString::fromUtf8(all).split('\n');
-    if (lines.last().isEmpty()) lines.removeLast();
-    QList<QKeyCombination> defaults;
-    for (const QString &d : defaultChords(action)) defaults << *parseChord(d);
-    lines.removeIf([&](const QString &line) {
+    for (const QString &raw : lines) {
+        const QString line = raw.trimmed();
         const qsizetype eq = line.indexOf('=');
-        if (eq < 0 || line.left(eq).trimmed() != "keybind") return false;
-        const QString spec = unquote(line.mid(eq + 1));
-        const qsizetype at = spec.indexOf('=', 1);
-        if (at < 0) return false;
-        const QString what = spec.mid(at + 1).trimmed();
-        if (sameAction(what, action)) return true;
-        const auto chord = parseChord(spec.left(at));
-        return what == "unbind" && chord && defaults.contains(*chord);
-    });
-    // Freed keys go first: a later line may have given them to something else.
-    qsizetype first = 0;
-    while (first < lines.size() && lines[first].section('=', 0, 0).trimmed() != "keybind") ++first;
-    for (const QString &a : added) {
-        if (a.endsWith("=unbind")) lines.insert(first++, "keybind = " + a);
-        else lines << "keybind = " + a;
+        if (eq < 0 || line.startsWith('#')) continue;
+        const QString key = line.left(eq).trimmed(), val = unquote(line.mid(eq + 1));
+        if (key == "keybind") bindIn(keys, val);
+        else if (QByteArray all; key == "config-file" && depth < 8) if (const QString other = included(path, val); readText(other, &all)) keysOf(other, QString::fromUtf8(all).split('\n'), keys, depth + 1);
     }
-    if (!writeOwn((lines.join('\n') + '\n').toUtf8())) { emit changed(); return false; }
+}
+
+// New keys for an action, or none, or with "reset" those it has without us. Lines about other actions stay, even where the new ones
+// override them, so that putting this action back gives the others their keys back too.
+bool Config::replaceBindings(const QString &action, const QString &chord, bool reset)
+{
+    const Change c = [action, chord, reset, path = m_path, base = QPointer<Config>(m_base)](QStringList &lines) {
+        const auto spec = [](const QString &line) { const qsizetype eq = line.indexOf('='); return eq >= 0 && line.left(eq).trimmed() == "keybind" ? unquote(line.mid(eq + 1)) : QString(); };
+        const auto all = [&](const QStringList &from) { // as text: those that do this
+            Keys k;
+            if (base) k = {base->m_bindings, base->m_sequences}; else for (const QString &b : defaultBindings()) bindIn(k, b);
+            keysOf(path, from, k, 0);
+            QStringList l;
+            for (const auto &b : std::as_const(k.one)) if (sameAction(b.second, action)) l << chordName(b.first);
+            for (const Sequence &s : std::as_const(k.several)) if (sameAction(s.action, action)) l << sequenceName(s);
+            l.removeAll(QString());
+            return l;
+        };
+        const auto same = [](const QString &a, const QString &b) {
+            const QStringList x = a.split('>'), y = b.split('>');
+            return x.size() == y.size() && std::equal(x.cbegin(), x.cend(), y.cbegin(), [](const QString &i, const QString &j) { return parseChord(i) && parseChord(i) == parseChord(j); });
+        };
+        const auto among = [&](const QStringList &l, const QString &one) { return std::any_of(l.cbegin(), l.cend(), [&](const QString &o) { return same(o, one); }); };
+        QStringList others = lines; // what it has without any line of this file: by default, from the main settings, from included files
+        others.removeIf([&](const QString &l) { const QString s = spec(l); return !s.isEmpty() && s != "clear"; });
+        const QStringList before = defaultChords(action) + all(others);
+        lines.removeIf([&](const QString &line) {
+            const QString s = spec(line);
+            const qsizetype at = s.indexOf('=', 1);
+            if (at < 0) return false;
+            const QString what = s.mid(at + 1).trimmed();
+            return sameAction(what, action) || (what == "unbind" && among(before, s.left(at)));
+        });
+        if (reset) return;
+        // Freed keys go first: a later line may have given them to something else.
+        qsizetype first = 0;
+        while (first < lines.size() && lines[first].section('=', 0, 0).trimmed() != "keybind") ++first;
+        QStringList freed;
+        for (const QString &b : before) if (!same(b, chord) && !among(freed, b)) { freed << b; lines.insert(first++, "keybind = " + b + "=unbind"); }
+        for (const QString &b : all(lines)) if (!same(b, chord)) lines << "keybind = " + b + "=unbind"; // from a file that is included further down
+        if (!chord.isEmpty()) lines << "keybind = " + chord + '=' + action;
+    };
+    if (!change(c)) { emit changed(); return false; }
     load();
     return true;
 }
@@ -995,14 +1051,12 @@ bool Config::replaceBindings(const QString &action, const QStringList &added)
 void Config::setListed(const QString &key, const QString &value, bool on)
 {
     if (value.contains('\n') || list(key).contains(value) == on) return;
-    save();
-    QByteArray all;
-    if (!readOwn(&all)) { emit changed(); return; }
-    QStringList lines = QString::fromUtf8(all).split('\n');
-    if (lines.last().isEmpty()) lines.removeLast();
-    if (on) lines << key + " = " + value;
-    else lines.removeIf([&](const QString &l) { return l.section('=', 0, 0).trimmed() == key && unquote(l.section('=', 1)) == value; });
-    if (writeOwn((lines.join('\n') + '\n').toUtf8())) load();
+    const Change c = [key, value, on](QStringList &lines) {
+        const auto is = [&](const QString &l) { return l.section('=', 0, 0).trimmed() == key && unquote(l.section('=', 1)) == value; };
+        if (!on) lines.removeIf(is);
+        else if (std::none_of(lines.cbegin(), lines.cend(), is)) lines << key + " = " + written(value);
+    };
+    if (change(c)) load();
     else emit changed();
 }
 
@@ -1023,17 +1077,33 @@ static QString included(const QString &from, QString other)
     return QDir(QFileInfo(from).absolutePath()).absoluteFilePath(other);
 }
 
+// The value of an option from its text. ok: whether it may be that
+static QVariant parsed(const QString &key, const QString &val, const QVariant &kind, bool *ok)
+{
+    *ok = true;
+    switch (kind.typeId()) {
+    case QMetaType::Bool: *ok = val == "true" || val == "false"; return val == "true";
+    case QMetaType::Int: return val.toInt(ok);
+    case QMetaType::Double: return val.toDouble(ok);
+    }
+    if (choices().contains(key)) *ok = choices()[key].contains(val);
+    else if (key == "programs-may-not") *ok = barrable(val);
+    else if (kColorKeys.contains(key) || key == "text-color" || key == "screen-color") *ok = val.isEmpty() || parseColor(val).isValid();
+    return val;
+}
+
 void Config::readFile(const QString &path, int depth, const QHash<QString, QVariant> &kinds, QHash<QString, QVariant> &user)
 {
     QByteArray all;
+    if (depth) watch(path);
     if (!readText(path, &all)) {
         if (depth) m_errors << tr("could not read %1").arg(path);
         return;
     }
+    if (!depth && !m_left.isEmpty()) all = rewritten(all, m_left); // what could not be saved so far holds all the same
     QBuffer f(&all);
     f.open(QIODevice::ReadOnly);
     const QString in = depth ? QFileInfo(path).fileName() + ' ' : QString();
-    if (depth && !m_watcher.files().contains(path)) m_watcher.addPath(path);
     int n = 0;
     while (!f.atEnd()) {
         ++n;
@@ -1049,6 +1119,7 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
             const QString other = included(path, val);
             if (depth >= 8) m_errors << in + tr("line %1: too many files include each other").arg(n);
             else if (!val.startsWith('?') || QFile::exists(other)) readFile(other, depth + 1, kinds, user);
+            else watch(other); // it may come
         }
         else if (key == "trigger") {
             // "highlight:#ffcc00 WARN.*", "notify done$", "run:\"notify-send \\\"$1\\\"\" (\\w+) failed"
@@ -1092,20 +1163,7 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
         else if (!kinds.contains(key)) m_errors << in + tr("line %1: unknown option \"%2\"").arg(n).arg(key);
         else {
             bool ok = true;
-            QVariant v;
-            switch (kinds[key].typeId()) {
-            case QMetaType::Bool:
-                v = val == "true";
-                ok = val == "true" || val == "false";
-                break;
-            case QMetaType::Int: v = val.toInt(&ok); break;
-            case QMetaType::Double: v = val.toDouble(&ok); break;
-            default:
-                v = val;
-                if (choices().contains(key)) ok = choices()[key].contains(val);
-                else if (key == "programs-may-not") ok = barrable(val);
-                else if (kColorKeys.contains(key)) ok = val.isEmpty() || parseColor(val).isValid();
-            }
+            const QVariant v = parsed(key, val, kinds[key], &ok);
             if (ok) user.insert(key, v);
             else m_errors << in + tr("line %1: \"%2\" is not a valid value for %3").arg(n).arg(val, key);
         }
@@ -1114,9 +1172,11 @@ void Config::readFile(const QString &path, int depth, const QHash<QString, QVari
 
 void Config::load()
 {
-    if (!m_watcher.files().contains(m_path)) m_watcher.addPath(m_path);
+    m_watched.clear();
+    m_wanted.clear();
+    watch(m_path);
     m_errors.clear();
-    if (m_pending.isEmpty()) m_unsaved.clear();
+    if (m_pending.isEmpty() && m_left.isEmpty()) m_unsaved.clear();
     loadLooks();
     m_lists.clear();
     m_bindings.clear();
@@ -1139,8 +1199,7 @@ void Config::load()
     m_themeLines.clear();
     m_lookLines.clear();
     readFile(m_path, 0, kinds, user);
-    // What could not be saved so far holds all the same.
-    for (const auto &p : std::as_const(m_pending)) {
+    for (const auto &p : std::as_const(m_pending)) { // and what is about to be
         const QString key = p.first.section('#', 0, 0), index = p.first.section('#', 1);
         if (kThemeKeys.contains(key)) {
             m_themeLines.removeIf([&](const auto &l) { return l.first == key && (index.isEmpty() || l.second.section('=', 0, 0).trimmed() == index); });
@@ -1148,6 +1207,9 @@ void Config::load()
         } else if (p.second.isNull()) user.remove(key);
         else if (QVariant v(p.second); kinds.contains(key) && v.convert(kinds[key].metaType())) user.insert(key, v);
     }
+
+    for (const Sequence &s : std::as_const(m_sequences)) for (const Sequence &l : std::as_const(m_sequences))
+        if (l.keys.size() > s.keys.size() && l.keys.first(s.keys.size()) == s.keys) m_errors << tr("keybind \"%1\" can never be typed: \"%2\" comes first").arg(sequenceName(l), sequenceName(s));
 
     // Defaults, then the preset, then whatever the file says explicitly.
     m_values = kinds;
@@ -1183,21 +1245,66 @@ void Config::load()
     }
     static int count = 0;
     if (!m_sequencesAsOf || m_sequences != before) m_sequencesAsOf = ++count;
+    const QString theme = themeNow(m_values["theme"].toString()), file = themeFile(theme);
+    if (!file.isEmpty()) watch(file);
+    else if (theme != "auto") watch(themeDirs().first() + '/' + theme); // it may come
+    followFiles();
     emit changed();
 }
 
+static QString nearest(const QString &file) // folder that is there
+{
+    QString dir = QFileInfo(file).absolutePath();
+    while (!QFileInfo(dir).isDir() && dir.size() > 1) dir = QFileInfo(dir).absolutePath();
+    return dir;
+}
+
+// Some editors write into a file, others put a new one in its place. The latter is a change of the folder; of the nearest one, if it is not there yet.
+void Config::watch(const QString &file)
+{
+    if (file.startsWith(':')) return; // it came with us
+    if (!m_wanted.contains(file)) m_wanted << file;
+    if (QFile::exists(file)) m_watched << file;
+    m_watched << nearest(file);
+}
+
+QByteArray Config::lookOfFiles() const
+{
+    QByteArray all;
+    const auto add = [&all](const QFileInfo &i) { all += i.filePath().toUtf8() + ' ' + QByteArray::number(i.size()) + ' ' + QByteArray::number(i.lastModified().toMSecsSinceEpoch()) + '\n'; };
+    for (const QString &f : m_wanted) { add(QFileInfo(f)); all += nearest(f).toUtf8() + '\n'; }
+    for (const QFileInfo &i : QDir(looksDir()).entryInfoList({"*.look"}, QDir::Files, QDir::Name)) add(i);
+    return all;
+}
+
+void Config::followFiles()
+{
+    m_looked = lookOfFiles();
+    const QStringList now = m_watcher.files() + m_watcher.directories();
+    QStringList gone, come;
+    for (const QString &p : now) if (!m_watched.contains(p)) gone << p;
+    for (const QString &p : std::as_const(m_watched)) if (!now.contains(p)) come << p;
+    if (!gone.isEmpty()) m_watcher.removePaths(gone);
+    if (!come.isEmpty()) m_watcher.addPaths(come);
+}
+
+static int paletteIndex(const QString &value);
 bool Config::set(const QString &key, const QVariant &wanted)
 {
     if (kThemeKeys.contains(key)) {
-        if (key == "palette") setPalette(wanted.toString().section('=', 0, 0).trimmed().toInt(), parseColor(wanted.toString().section('=', 1).trimmed()));
+        if (Theme t; !applyThemeLine(t, key, wanted.typeId() == QMetaType::QColor ? wanted.value<QColor>().name() : wanted.toString().trimmed())) return false;
+        if (key == "palette") setPalette(paletteIndex(wanted.toString()), parseColor(wanted.toString().section('=', 1).trimmed()));
         else setThemeColor(key, wanted.typeId() == QMetaType::QColor ? wanted.value<QColor>() : parseColor(wanted.toString()));
         return true;
     }
     if (!m_values.contains(key)) return false;
     // Actions arrive as text; give the value the type its option has.
     QVariant value = wanted;
-    for (const Def &d : defs())
-        if (key == d.key && value.typeId() == QMetaType::QString) value.convert(d.value.metaType());
+    if (value.typeId() == QMetaType::QString) {
+        bool ok = !value.toString().contains('\n');
+        for (const Def &d : defs()) if (key == d.key && ok) value = parsed(key, value.toString(), d.value, &ok);
+        if (!ok) return false;
+    }
     QString text = value.toString();
     if (value.typeId() == QMetaType::Double) text = QString::number(value.toDouble(), 'g', 6);
     m_pending.removeIf([&](const auto &p) { return p.first == key; });
@@ -1214,8 +1321,8 @@ bool Config::set(const QString &key, const QVariant &wanted)
 }
 
 // What these files will say in a moment: they are written in the background, see Writer. Only until it is there: then the disk
-// has the word again, because somebody else may write as well.
-struct OnWay { QByteArray text; int count = 0; };
+// has the word again, because somebody else may write as well. known: what may be there until then, because it is from us or was there when we began.
+struct OnWay { QByteArray text; int count = 0; QByteArrayList known; };
 static QHash<QString, OnWay> g_onWay;
 static std::mutex g_onWayLock;
 
@@ -1231,19 +1338,25 @@ bool Config::readText(const QString &path, QByteArray *all)
     return f.error() == QFileDevice::NoError;
 }
 
-// Never write over what we could not read.
-bool Config::readOwn(QByteArray *all)
+QByteArray Config::rewritten(const QByteArray &all, const QList<Change> &changes)
 {
-    all->clear();
-    if (readText(m_path, all) || !QFile::exists(m_path)) return true;
-    m_unsaved = tr("Not saved: %1 cannot be read").arg(m_path);
-    return false;
+    QStringList lines = QString::fromUtf8(all).split('\n');
+    if (lines.last().isEmpty()) lines.removeLast();
+    for (const Change &c : changes) c(lines);
+    return (lines.join('\n') + '\n').toUtf8();
 }
 
-bool Config::writeOwn(const QByteArray &all, const Lines &what)
+// Makes these changes, in the background. False: that cannot work, which is known at once. If it turns out later, or if somebody else has
+// written the file meanwhile, they are made once more: that is why this is about changes, and not about what the file is to say.
+bool Config::write(const QList<Change> &changes)
 {
     static const auto say = [](const QString &path, const QString &why) { return why.isNull() ? QString() : tr("Not saved: %1 cannot be written (%2)").arg(path, why); };
     static const auto wrong = [](const QSaveFile &f) { return f.errorString().isEmpty() ? QString("") : f.errorString(); };
+    QByteArray before;
+    if (!readText(m_path, &before) && QFile::exists(m_path)) { // never write over what we could not read
+        m_unsaved = tr("Not saved: %1 cannot be read").arg(m_path);
+        return false;
+    }
     { // whether it may be written at all can be said at once
         QSaveFile out(m_path);
         m_unsaved = say(m_path, out.open(QIODevice::WriteOnly) ? QString() : wrong(out));
@@ -1251,31 +1364,52 @@ bool Config::writeOwn(const QByteArray &all, const Lines &what)
         if (!m_unsaved.isEmpty()) return false;
     }
     static int count = 0;
+    const QByteArray all = rewritten(before, changes);
     m_lastSent = ++count;
-    m_sent += what;
+    for (const Change &c : changes) m_sent.append({count, c});
     {
         const std::lock_guard<std::mutex> l(g_onWayLock);
-        g_onWay[m_path] = {all, count};
+        OnWay &now = g_onWay[m_path];
+        now.text = all;
+        now.count = count;
+        now.known << before;
     }
     Writer::disk().start([me = QPointer<Config>(this), path = m_path, all, mine = count]() -> Writer::Then {
+        QByteArray there;
+        if (QFile f(path); f.exists() && (!f.open(QIODevice::ReadOnly) || (there = f.readAll(), f.error() != QFileDevice::NoError))) there = "?"; // it will not be known
+        bool ours = false;
+        {
+            const std::lock_guard<std::mutex> l(g_onWayLock);
+            ours = g_onWay.value(path).known.contains(there);
+        }
         QSaveFile out(path);
-        const bool ok = out.open(QIODevice::WriteOnly) && out.write(all) == all.size() && out.commit();
+        const bool ok = ours && out.open(QIODevice::WriteOnly) && out.write(all) == all.size() && out.commit();
         {
             const std::lock_guard<std::mutex> l(g_onWayLock);
             if (g_onWay.value(path).count == mine) g_onWay.remove(path);
         }
-        return [me, path, mine, why = ok ? QString() : wrong(out)] {
-            if (!me || me->m_lastSent != mine) return; // there is a newer one, with all of this in it
-            const Lines sent = std::exchange(me->m_sent, {});
-            if (why.isNull()) return;
-            for (auto p = sent.crbegin(); p != sent.crend(); ++p)
-                if (std::none_of(me->m_pending.cbegin(), me->m_pending.cend(), [&](const auto &l) { return l.first == p->first; })) me->m_pending.prepend(*p);
+        return [me, path, mine, ours, ok, why = ok || !ours ? QString() : wrong(out)] {
+            if (!me) return;
+            if (ok) { me->m_sent.removeIf([mine](const auto &s) { return s.first <= mine; }); return; }
+            if (me->m_lastSent != mine) return; // there is a newer one, with all of this in it
+            QList<Change> again;
+            for (const auto &s : std::exchange(me->m_sent, {})) again << s.second;
+            const bool sent = !ours && me->write(again); // somebody else has written it: what they did stays, and ours comes on top
+            if (!sent) me->m_left = again + me->m_left;
+            const QString unsaved = ours ? say(path, why) : me->m_unsaved;
             me->load(); // what the file says, and that on top of it
-            me->m_unsaved = say(path, why);
+            me->m_unsaved = unsaved;
             emit me->changed();
         };
     }, "config " + m_path, Writer::Same);
     return true;
+}
+
+// What cannot be written now goes along with the next change that can.
+bool Config::change(const Change &c)
+{
+    save();
+    return write({c});
 }
 
 // Which color a line "palette = 3=#ff0000" is about, however it is written; -1 for none
@@ -1323,66 +1457,63 @@ void Config::flush()
 {
     save();
     Writer::disk().waitForDone();
+    for (int i = 0; i < 5 && !m_sent.isEmpty(); ++i) Writer::disk().waitForDone(); // somebody else was faster, and it is written again
+}
+
+// The text of an option as the file has it, so that the same comes out of it: quotes around all of it would be taken off, and spaces.
+static QString written(const QString &value) { return unquote(value) == value ? value : '"' + value + '"'; }
+
+// key: "palette#3" is the line "palette = 3=...". No text: that option is to say nothing any more.
+void Config::setLine(const QString &path, QStringList &lines, const QString &what, const QString &text)
+{
+    const qsizetype hash = what.indexOf('#');
+    const QString key = what.left(hash < 0 ? what.size() : hash);
+    const int index = hash < 0 ? -1 : what.mid(hash + 1).toInt();
+    // The last assignment wins when loading, so that is the one to change.
+    qsizetype at = -1;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const qsizetype eq = lines[i].indexOf('=');
+        if (eq <= 0) continue;
+        const QString k = lines[i].left(eq).trimmed(), v = lines[i].mid(eq + 1).trimmed();
+        // A file included further down would have the last word: ours moves behind it.
+        if (at >= 0 && !text.isNull() && k == "config-file" && setsLater(included(path, unquote(v)), key, index)) {
+            lines.removeAt(at);
+            at = -1;
+            --i;
+        }
+        if (k != key || (index >= 0 && paletteIndex(v) != index)) continue;
+        at = i;
+        if (text.isNull()) lines[i].prepend("# ");
+    }
+    if (text.isNull()) return;
+    const QString line = key + " = " + (index < 0 ? written(text) : QString::number(index) + '=' + text);
+    if (at >= 0) lines[at] = line;
+    else lines << line;
 }
 
 void Config::save()
 {
-    if (m_pending.isEmpty()) return;
-    QByteArray all;
-    if (!readOwn(&all)) { emit changed(); return; }
-    QStringList lines = QString::fromUtf8(all).split('\n');
-    if (lines.last().isEmpty()) lines.removeLast();
-    for (const auto &p : std::as_const(m_pending)) {
-        const qsizetype hash = p.first.indexOf('#'); // "palette#3" is the line "palette = 3=..."
-        const QString key = p.first.left(hash < 0 ? p.first.size() : hash);
-        const int index = hash < 0 ? -1 : p.first.mid(hash + 1).toInt();
-        // The last assignment wins when loading, so that is the one to change.
-        qsizetype at = -1;
-        for (qsizetype i = 0; i < lines.size(); ++i) {
-            const qsizetype eq = lines[i].indexOf('=');
-            if (eq <= 0) continue;
-            const QString k = lines[i].left(eq).trimmed(), v = lines[i].mid(eq + 1).trimmed();
-            // A file included further down would have the last word: ours moves behind it.
-            if (at >= 0 && !p.second.isNull() && k == "config-file" && setsLater(included(m_path, unquote(v)), key, index)) {
-                lines.removeAt(at);
-                at = -1;
-                --i;
-            }
-            if (k != key || (index >= 0 && paletteIndex(v) != index)) continue;
-            at = i;
-            if (p.second.isNull()) lines[i].prepend("# ");
-        }
-        if (p.second.isNull()) continue;
-        const QString line = key + " = " + (index < 0 ? QString() : QString::number(index) + '=') + p.second;
-        if (at >= 0) lines[at] = line;
-        else lines << line;
-    }
+    if (m_pending.isEmpty() && m_left.isEmpty()) return;
+    QList<Change> all = m_left;
+    if (!m_pending.isEmpty()) all << [path = m_path, what = m_pending](QStringList &lines) { for (const auto &p : what) setLine(path, lines, p.first, p.second); };
     // What was not saved stays with us, for the next try.
-    if (writeOwn((lines.join('\n') + '\n').toUtf8(), m_pending)) m_pending.clear();
-    else emit changed();
+    const bool ok = write(all);
+    m_left = ok ? QList<Change>() : all;
+    m_pending.clear();
+    if (!ok) emit changed();
 }
 
 void Config::applyLook(const QString &name)
 {
-    save();
     // Explicit effect lines would mask the look. Comment them out, so that
     // hand-tuned values can still be found and brought back.
-    const QStringList &masked = lookKeys();
-    if (QByteArray all; readOwn(&all)) {
-        QStringList lines = QString::fromUtf8(all).split('\n');
-        bool touched = false;
-        for (QString &l : lines) {
-            const QString key = l.section('=', 0, 0).trimmed();
-            if (!masked.contains(key) && !kThemeKeys.contains(key)) continue;
-            l.prepend("# ");
-            touched = true;
-        }
-        if (touched && !writeOwn(lines.join('\n').toUtf8())) { emit changed(); return; }
-    }
-    set("look", name);
-    save();
+    const Change c = [path = m_path, name](QStringList &lines) {
+        for (QString &l : lines) if (const QString key = l.section('=', 0, 0).trimmed(); lookKeys().contains(key) || kThemeKeys.contains(key)) l.prepend("# ");
+        setLine(path, lines, "look", name);
+    };
+    if (!change(c)) m_left << c; // it can be seen all the same, and is saved when that is possible
     load();
-    tellIncluded(masked + kThemeKeys);
+    tellIncluded(lookKeys() + kThemeKeys);
 }
 
 void Config::nextLook()
@@ -1411,10 +1542,11 @@ QString Config::looksDir() const { return QFileInfo(g_instance->m_path).absolute
 void Config::loadLooks()
 {
     m_looks = builtinLooks();
-    if (QDir(looksDir()).exists() && !m_watcher.directories().contains(looksDir())) m_watcher.addPath(looksDir());
+    watch(looksDir() + "/any.look");
     QHash<QString, QVariant> kinds;
     for (const Def &d : defs()) kinds.insert(d.key, d.value);
     for (const QFileInfo &i : QDir(looksDir()).entryInfoList({"*.look"}, QDir::Files, QDir::Name)) {
+        watch(i.filePath());
         QFile f(i.filePath());
         if (!f.open(QIODevice::ReadOnly)) continue;
         Look l;
@@ -1491,11 +1623,8 @@ QString Config::saveLook(const QString &wanted)
     if (base.isEmpty()) return {};
     // Different names may come out alike as that of a file. Only the look of this very name is replaced.
     QString name = base;
-    for (int i = 2; QFile::exists(looksDir() + '/' + name + ".look"); ++i) {
-        const Look *there = look(name);
-        if (there && there->own && there->title == title) break;
-        name = base + '-' + QString::number(i);
-    }
+    if (const auto there = std::find_if(m_looks.cbegin(), m_looks.cend(), [&](const Look &l) { return l.own && l.title == title; }); there != m_looks.cend()) name = there->name;
+    else for (int i = 2; QFile::exists(looksDir() + '/' + name + ".look"); ++i) name = base + '-' + QString::number(i);
     if (!writeLook(looksDir() + '/' + name + ".look", lookText(title, m_values, m_lookLines + m_inherited + m_themeLines))) return {};
     load();
     applyLook(name);
@@ -1625,9 +1754,10 @@ QString Config::importCrt(bool *ok)
     look["scanline-size"] = qMax(2.0, zoom);
     look["glow-line-size"] = 120 * zoom;
     save();
-    if (!writeLook(looksDir() + "/my-crt.look", lookText("My CRT", look))) return tr("Could not write %1").arg(looksDir());
+    const QString name = addLook("My CRT", "my-crt", look);
+    if (name.isEmpty()) return tr("Could not write %1").arg(looksDir());
     load();
-    applyLook("my-crt");
+    applyLook(name);
     const double radius = 4 + 116 * profile["screenRadius"].toDouble();
     set("font-family", family);
     set("font-pixels", pixels);
@@ -1644,10 +1774,22 @@ QString Config::importCrt(bool *ok)
     set("background-opacity", 0.7 + 0.3 * profile["windowOpacity"].toDouble(1));
     if (settings["useCustomCommand"].toBool() && !settings["customCommand"].toString().isEmpty())
         set("command", settings["customCommand"].toString());
-    save();
+    flush(); // whether that worked is known when it is there
+    if (!m_unsaved.isEmpty()) return tr("The look \"%1\" is there, but the settings that go with it are not. %2").arg(this->look(name)->title, m_unsaved);
     load();
     if (ok) *ok = true;
-    return tr("Copied your cool-retro-term settings as the look \"My CRT\"");
+    return tr("Copied your cool-retro-term settings as the look \"%1\"").arg(this->look(name)->title);
+}
+
+// It replaces nothing. If it is there already, that is the one.
+QString Config::addLook(const QString &title, const QString &base, const QHash<QString, QVariant> &v, const QList<QPair<QString, QString>> &colors)
+{
+    for (int i = 1; ; ++i) {
+        const QString more = i > 1 ? QString::number(i) : QString(), name = i > 1 ? base + '-' + more : base, file = looksDir() + '/' + name + ".look";
+        const QByteArray text = lookText(i > 1 ? title + ' ' + more : title, v, colors);
+        if (!QFile::exists(file)) return writeLook(file, text) ? name : QString();
+        if (readLook(file) == text) return name;
+    }
 }
 
 QString Config::importLook(const QUrl &url)
@@ -1678,15 +1820,8 @@ QString Config::importLook(const QUrl &url)
     title = title.simplified();
     const QString base = slug(title);
     if (base.isEmpty()) return {};
-    // It replaces nothing. If it is there already, that is the one.
-    QString name;
-    for (int i = 1; ; ++i) {
-        const QString more = i > 1 ? QString::number(i) : QString(), file = looksDir() + '/' + (name = i > 1 ? base + '-' + more : base) + ".look";
-        const QByteArray text = lookText(i > 1 ? title + ' ' + more : title, v, colors);
-        if (QFile::exists(file)) { if (readLook(file) == text) break; continue; }
-        if (!writeLook(file, text)) return {};
-        break;
-    }
+    const QString name = addLook(title, base, v, colors);
+    if (name.isEmpty()) return {};
     load();
     applyLook(name);
     return name;
@@ -1755,26 +1890,15 @@ QStringList Config::themes() const
     return l;
 }
 
+// Background, text, and six of the palette: as the terminal would show them
 QVariantList Config::themeSwatch(const QString &name) const
 {
-    QVariantList l;
     const Look *k = look(name);
-    if (k && k->values.value("theme", "auto").toString() == "auto") {
-        const Tint tint = makeTint(k->values);
-        const Theme raw = rawTheme();
-        QColor bg = tint.map(raw.background), fg = tint.map(raw.foreground);
-        for (const auto &c : k->colors) {
-            if (c.first == "background") bg = parseColor(c.second);
-            if (c.first == "foreground") fg = parseColor(c.second);
-        }
-        l << bg << fg;
-        for (size_t i = 1; i < 7; ++i) l << tint.map(raw.palette[i]);
-        return l;
-    }
-    if (auto t = loadTheme(k ? k->values.value("theme").toString() : name)) {
-        l << t->background << t->foreground;
-        for (size_t i = 1; i < 7; ++i) l << t->palette[i];
-    }
+    const Painted p = k ? paint(k->values, {k->colors}) : paint({{"theme", name}}, {});
+    if (!p.found) return {};
+    const auto shown = [&](int which, const QColor &c) { return p.tint.on && !p.literal.contains(which) ? p.tint.map(c) : c; };
+    QVariantList l{shown(Background, p.theme.background), shown(Foreground, p.theme.foreground)};
+    for (int i = 1; i < 7; ++i) l << shown(i, p.theme.palette[size_t(i)]);
     return l;
 }
 
@@ -1828,14 +1952,12 @@ Qt::KeyboardModifiers Config::remapped(Qt::KeyboardModifiers held) const
 QString Config::addLine(const QString &key, const QString &value)
 {
     if (value.trimmed().isEmpty() || value.contains('\n')) return tr("needs a value");
-    save();
-    QByteArray before;
-    if (!readOwn(&before)) return m_unsaved;
     const qsizetype wrong = m_errors.size();
-    if (!writeOwn(before + (before.isEmpty() || before.endsWith('\n') ? "" : "\n") + (key + " = " + value.trimmed() + '\n').toUtf8())) return m_unsaved;
+    const QString line = key + " = " + value.trimmed();
+    if (!change([line](QStringList &lines) { lines << line; })) return m_unsaved;
     load();
     if (m_errors.size() <= wrong) return {};
     const QString why = m_errors.last(); // not something to leave behind
-    if (writeOwn(before)) load();
+    if (change([line](QStringList &lines) { if (const qsizetype at = lines.lastIndexOf(line); at >= 0) lines.removeAt(at); })) load();
     return why;
 }

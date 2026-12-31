@@ -157,8 +157,22 @@ int main(int argc, char *argv[])
     }
 
     if (cli.isSet(act) || cli.isSet(toggle) || cli.isSet(drop) || cli.isSet(keep)) {
-        if (const auto s = meant(cli.isSet(drop))) {
-            s->write((cli.isSet(keep) ? "arrangement " + cli.value(keep) : cli.isSet(drop) ? QString("drop-down") : cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
+        if (const auto s = meant(cli.isSet(drop)); s && cli.isSet(keep)) {
+            s->write(QJsonDocument(QJsonObject{{"id", 1}, {"method", "save_arrangement"}, {"params", QJsonObject{{"name", cli.value(keep)}}}}).toJson(QJsonDocument::Compact) + '\n');
+            while (!s->canReadLine() && s->waitForReadyRead(10000)) {}
+            const QJsonObject said = QJsonDocument::fromJson(s->readLine()).object();
+            const QString wrong = said.value("error").toString();
+            if (said.contains("result")) return 0;
+            if (wrong.startsWith("unknown method") || wrong.startsWith("not allowed")) { // it is older than this program, and tells nobody how it went
+                s->write("arrangement " + cli.value(keep).toUtf8() + '\n');
+                s->waitForBytesWritten(500);
+                s->disconnectFromServer();
+                return 0;
+            }
+            fprintf(stderr, "axeTerm: %s\n", qPrintable(wrong.isEmpty() ? QString("no answer, so nobody knows whether the windows were saved") : wrong));
+            return 1;
+        } else if (s) {
+            s->write((cli.isSet(drop) ? QString("drop-down") : cli.isSet(toggle) ? QString("toggle") : "action " + cli.value(act)).toUtf8() + '\n');
             s->waitForBytesWritten(500);
             s->disconnectFromServer();
             return 0;

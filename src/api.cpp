@@ -177,6 +177,18 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
         else if (what == "find") out["result"] = QJsonObject{{"hits", QJsonArray::fromVariantList(finder(p.value("text").toString()))}};
         else { reveal(p.value("pane").toString(), p.value("look").toString()); out["result"] = QJsonObject{{"ok", true}}; }
     }
+    else if (in.value("method").toString() == "save_arrangement") { // the answer comes when it is done
+        if (Pty::processName(pid_t(Platform::peer(*s))) != Pty::processName(getpid())) error = "only another axeTerm may ask that";
+        else {
+            saveWindows(in.value("params").toObject().value("name").toString(), [out, to = QPointer(s)](const QString &wrong, qsizetype windows) mutable {
+                if (!to) return;
+                if (wrong.isEmpty()) out["result"] = QJsonObject{{"windows", windows}}; else out["error"] = wrong;
+                to->write(line(out));
+                to->flush();
+            });
+            return;
+        }
+    }
     else if (in.value("method").toString() == "subscribe") {
         if (trust != Full) error = "not allowed: set \"api = true\" in the configuration to let scripts do this";
         else {
@@ -339,7 +351,7 @@ void Api::askOne(const QString &address, const QString &method, const QJsonObjec
         done(r.value("error").toString(), r.value("result").toObject());
     });
     connect(s, &QLocalSocket::errorOccurred, s, [answer, done] { done(answer->process ? "it is gone" : "nobody is there"); });
-    QTimer::singleShot(patience, s, [done] { done("no answer"); });
+    QTimer::singleShot(patience, s, [done] { done(silence); });
     s->connectToServer(address);
 }
 

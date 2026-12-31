@@ -54,6 +54,8 @@ public:
     void askOne(const QString &address, const QString &method, const QJsonObject &params, int patience, const std::function<bool(qint64 process)> &wanted, const std::function<void(const Answer &)> &then); // whoever asks closes the socket
     std::function<QString(QLocalSocket *, const QString &config, QString *error)> handOver; // all our windows, to who asks. The record it finds them in
     std::function<QJsonArray(const QString &config)> places; // our windows in a few words, for whoever has a tab to give away
+    static constexpr QLatin1StringView silence{"no answer"}; // the error of an axeTerm that is there and says nothing
+    std::function<void(const QString &name, const std::function<void(const QString &wrong, qsizetype windows)> &)> saveWindows; // for axeterm --save-arrangement
     std::function<QJsonArray(const QString &config)> arrangement; // our windows, for one of all of them
     std::function<QJsonObject()> standing;       // which of several is meant: when it was used last, whether it has the drop-down window
     std::function<QVariantList(const QString &)> finder; // lines with that in it, in all our windows
