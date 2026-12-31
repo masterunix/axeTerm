@@ -5048,6 +5048,20 @@ for line in sys.stdin:
         QVERIFY(!js("toast.said").toString().isEmpty());
         m_cfg->unset("copy-trim");
     }
+    void whatAServiceGetsAndGives()
+    {
+        QQmlComponent c(m_engine.get(), QUrl("qrc:/axeterm/ui/MacMenu.qml"));
+        const std::unique_ptr<QObject> menus(c.create());
+        QVERIFY2(menus, qPrintable(c.errorString()));
+        const auto selected = [&] { QVariant s; return QMetaObject::invokeMethod(menus.get(), "selected", Q_RETURN_ARG(QVariant, s)) ? s.toString() : QString("?"); };
+        QCOMPARE(selected(), QString());
+        type("for a service");
+        QTRY_VERIFY(term()->screenText().contains("for a service"));
+        act("select_all");
+        QCOMPARE(selected().trimmed(), QString("for a service"));
+        QVERIFY(QMetaObject::invokeMethod(menus.get(), "insert", Q_ARG(QVariant, QString(" made of it"))));
+        QTRY_VERIFY2(term()->screenText().contains("for a service made of it"), qPrintable(term()->screenText()));
+    }
     void theLineThatWasChosen()
     {
         term()->printForTest("valve red\r\n" + QByteArray("xxx\r\n").repeated(120) + "valve blue, a valve\r\n" + QByteArray("yyy\r\n").repeated(80) + "valve red\r\n" + QByteArray("zzz\r\n").repeated(80));

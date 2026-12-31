@@ -777,7 +777,7 @@ private slots:
         const QString waits = file("waits.sh", "echo begun; read -r x\n");
         for (const QString &line : {"bash " + waits, QString("bash -lc \"echo begun; read -r x\"")}) {
             auto *t = open(line);
-            QTRY_VERIFY(t->screenText().contains("begun"));
+            if (!QTest::qWaitFor([&] { return t->screenText().contains("begun"); }, 20000)) QFAIL(qPrintable(line + ": " + t->screenText() + " | " + t->process() + (t->running() ? " runs" : ""))); // once in four on GitHub's Mac, 31 December 2026
             QCOMPARE(t->busyProcess(), QString("bash"));
         }
         auto *t = open("bash --norc --noprofile -i");
@@ -2719,7 +2719,7 @@ private slots:
     {
         auto *t = record("");
         const int width = t->gridSize().width();
-        const auto typed = [&](int before, const char *text) { t->printForTest("\x1b[2J\x1b[Hdeployment-staging deployment-prod loyalist\r\n" + QByteArray(before, ' ') + text); QTest::qWait(40); return t->wordAtCursor(); };
+        const auto typed = [&](int before, const char *text) { t->printForTest("\x1b[2J\x1b[Hdeployment-staging deployment-prod loyalist\r\n" + QByteArray(before, ' ') + text); t->drawnForTest(0, 0); return t->wordAtCursor(); }; // where the cursor is belongs to a frame
         QCOMPARE(typed(width - 20, "deploy"), QString("deploy"));
         QCOMPARE(typed(width - 3, "deploy"), QString("deploy")); // goes on in the next row
         QCOMPARE(t->completions(), QStringList({"deployment-staging", "deployment-prod"}));

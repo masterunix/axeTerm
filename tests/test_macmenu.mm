@@ -181,7 +181,8 @@ private slots:
         [board clearContents];
         [board setString:@"made of it" forType:NSPasteboardTypeString];
         QVERIFY([us readSelectionFromPasteboard:board]);
-        QTRY_VERIFY(js("term.screenText()").toString().contains("made of it")); // cat says it again
+        if (!QTest::qWaitFor([&] { return js("term.screenText()").toString().contains("made of it"); }, 10000)) // cat says it again
+            QFAIL(qPrintable(js("JSON.stringify({ text: term.screenText(), process: term.process, readOnly: term.readOnly, windows: App.windows().length, front: App.frontWindow() === win, same: App.frontWindow().term === term, asks: dialog.open, sent: term.pasteText('by hand') })").toString()));
         [board releaseGlobally];
         js("term.clearSelection()");
     }
