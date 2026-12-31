@@ -7,11 +7,16 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusReply>
+#include <QDBusServiceWatcher>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTimer>
+#include <cerrno>
+#include <csignal>
 
 static const QString kService = "org.kde.KWin", kScripting = "/Scripting";
 
@@ -36,17 +41,36 @@ function look(w) {
 }
 )";
 
+// A script stays in KWin when its program has ended, whoever ended it: so it goes by itself.
+static const QString kGo = R"(const go = () => callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "%1");
+)";
+
 KWin::KWin() : QObject(QCoreApplication::instance())
 {
+    QDBusConnection::sessionBus().registerObject("/windows", this, QDBusConnection::ExportScriptableSlots);
+    // What one left behind that ended before KWin had read it
+    static const QRegularExpression number("^axeterm-kwin-([0-9]+)-");
+    QDir run(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation));
+    for (const QString &f : run.entryList({"axeterm-kwin-*.js"}, QDir::Files))
+        if (const pid_t pid = number.match(f).captured(1).toInt(); pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) run.remove(f);
+    auto *again = new QDBusServiceWatcher(kService, QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForRegistration, this);
+    connect(again, &QDBusServiceWatcher::serviceRegistered, this, &KWin::listen); // it has started anew and knows nothing of us
+    listen();
+}
+
+void KWin::listen()
+{
     const QDBusConnection bus = QDBusConnection::sessionBus();
-    QDBusConnection(bus).registerObject("/windows", this, QDBusConnection::ExportScriptableSlots);
-    run(kLook + QString(R"(
+    const QString name = "axeterm-" + QString::number(QCoreApplication::applicationPid());
+    run(kGo.arg(name) + kLook + QString(R"(
 const ours = w => w.pid === %1 && w.normalWindow;
 const later = new QTimer(); // moving a window with the mouse says so a hundred times
 later.interval = 200; later.singleShot = true;
 function tell() {
+    const l = workspace.windowList().filter(ours);
+    if (!l.length) callDBus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "%2", there => { if (!there) go(); });
     const front = workspace.activeWindow ? String(workspace.activeWindow.internalId) : "";
-    callDBus("%2", "/windows", "io.github.masterunix.axeterm.Windows", "told", JSON.stringify({ front: front, windows: workspace.windowList().filter(ours).map(look) }));
+    callDBus("%2", "/windows", "io.github.masterunix.axeterm.Windows", "told", JSON.stringify({ front: front, windows: l.map(look) }));
 }
 later.timeout.connect(tell);
 function follow(w) {
@@ -55,10 +79,10 @@ function follow(w) {
 }
 workspace.windowList().forEach(follow);
 workspace.windowAdded.connect(w => { if (ours(w)) { follow(w); tell(); } });
-workspace.windowRemoved.connect(w => { if (w.pid === %1) tell(); });
+workspace.windowRemoved.connect(w => { if (w.pid === %1) { tell(); later.start(); } });
 workspace.windowActivated.connect(() => later.start());
 tell();
-)").arg(QCoreApplication::applicationPid()).arg(bus.baseService()), "axeterm-" + QString::number(QCoreApplication::applicationPid()));
+)").arg(QCoreApplication::applicationPid()).arg(bus.baseService()), name);
 }
 
 KWin::~KWin()
@@ -111,7 +135,7 @@ void KWin::place(const QJsonObject &wanted, const QString &focus)
     again << name;
     QDBusConnection::sessionBus().send(again);
     // All of it comes from our own record, and goes there as JSON.
-    run("const wanted = " + QString::fromUtf8(QJsonDocument(wanted).toJson(QJsonDocument::Compact)) + ", focus = " + QString::fromUtf8(QJsonDocument(QJsonArray{focus}).toJson(QJsonDocument::Compact)) + R"([0];
+    run(kGo.arg(name) + "const wanted = " + QString::fromUtf8(QJsonDocument(wanted).toJson(QJsonDocument::Compact)) + ", focus = " + QString::fromUtf8(QJsonDocument(QJsonArray{focus}).toJson(QJsonDocument::Compact)) + R"([0];
 const all = workspace.windowList();
 for (const w of all) {
     const p = wanted[String(w.internalId)];
@@ -134,6 +158,10 @@ for (const w of all) {
 }
 const front = all.find(w => String(w.internalId) === focus);
 if (front && workspace.activeWindow !== front) workspace.activeWindow = front;
+const end = new QTimer();
+end.interval = 1200; end.singleShot = true;
+end.timeout.connect(go);
+end.start();
 )", name);
 }
 #else
@@ -142,5 +170,6 @@ KWin::~KWin() = default;
 KWin *KWin::there() { return nullptr; }
 void KWin::place(const QJsonObject &, const QString &) {}
 void KWin::run(const QString &, const QString &) {}
+void KWin::listen() {}
 void KWin::told(const QString &) {}
 #endif

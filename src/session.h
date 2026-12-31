@@ -128,5 +128,6 @@ private:
     QElapsedTimer m_lastSave, m_lastPlaces;
     QHash<QQuickWindow *, QJsonObject> m_places;
     bool m_changed = false, m_placesOld = false;
+    int m_arranging = 0; // windows are on their way to where they belong, and that is what counts
     bool placesDue() const;
 };

@@ -1023,6 +1023,7 @@ QHash<QQuickWindow *, QJsonObject> Session::places() const
 {
     QHash<QQuickWindow *, QJsonObject> p;
     if (auto *k = m_begun ? KWin::there() : nullptr) {
+        if (m_arranging) return m_places;
         const QList<QJsonObject> there = k->windows();
         QList<QQuickWindow *> shown;
         for (const QVariant &v : m_app->windows()) if (auto *w = v.value<QQuickWindow *>(); w && w->isVisible()) shown << w;
@@ -1066,6 +1067,8 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
         QList<QVariantMap> places;
         for (const QVariant &s : states) places << s.toMap()["place"].toMap();
         if (std::none_of(places.cbegin(), places.cend(), [](const QVariantMap &p) { return p["kwin"].toBool(); })) return false; // from another desktop
+        ++m_arranging; // should we crash now, the next one has to know it as well
+        for (qsizetype i = 0; i < windows.size() && i < places.size(); ++i) if (!places[i].isEmpty()) m_places[windows[i]] = QJsonObject::fromVariantMap(places[i]);
         const qsizetype before = m_app->windows().size() - windows.size(), all = m_app->windows().size(); // these stay where they are
         auto *wait = new QTimer(this);
         const auto go = [this, k, wait, places, before, all, exactly, alone, done](bool late) {
@@ -1086,6 +1089,7 @@ bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &
             }
             k->place(wanted, focus);
             QTimer::singleShot(120, this, [done] { if (done) done(); }); // the old ones stay until these are there
+            QTimer::singleShot(800, this, [this] { --m_arranging; touch(); }); // KWin has told us by then where they are
         };
         connect(k, &KWin::changed, wait, [go] { go(false); });
         wait->setSingleShot(true);

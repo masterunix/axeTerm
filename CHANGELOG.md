@@ -1,5 +1,9 @@
 # What is new
 
+## 0.1.3
+
+- On KDE Plasma, nothing of axeTerm stays in the window manager when it was restarted or has crashed, and axeTerm finds its way back when the window manager itself starts anew
+
 ## 0.1.2
 
 - A new icon: an axe made of glowing pixels, its edge in the colors of the looks. It is drawn for every size by itself, and the window "About axeTerm" shows it too

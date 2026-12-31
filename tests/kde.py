@@ -40,6 +40,24 @@ def same(was, how):
         raise AssertionError(f"{how}: they were at {sorted(was)} and are at {sorted(script(''))}")
 
 
+def alive():
+    return [p for p in filter(str.isdigit, os.listdir("/proc")) if restore.cat(f"/proc/{p}/comm").strip() == "axeterm" and w.dir in restore.cat(f"/proc/{p}/environ")]
+
+
+def nothing_left(how):
+    """KWin keeps a script when its program is gone, so ours have to go by themselves."""
+    def loaded(p):
+        return "true" in subprocess.run(["gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting", "--method", "org.kde.kwin.Scripting.isScriptLoaded", f"axeterm-{p}"], env=w.env, capture_output=True, text=True, timeout=10).stdout
+    now = alive()
+    assert now and all(map(loaded, now)), "the script does not run"
+    try:
+        w.wait(lambda: not any(loaded(p) for p in seen if p not in now), "", 5)
+    except AssertionError:
+        raise AssertionError(f"{how}: our script is still in KWin")
+    seen.update(now)
+
+
+seen = set()  # every axeTerm there was
 try:
     helpers.append(subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--address=" + bus], env=w.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     w.wait(lambda: os.path.exists(w.dir + "/bus"), "a message bus")
@@ -92,19 +110,25 @@ put(l[0], 33, 71, 620, 420); put(l[1], 300, 400, 500, 300); l[2].setMaximize(tru
     restore.time.sleep(1)
     for turn in (1, 2, 3):  # KWin moved a new window back in one of three
         before = set(ids)
+        seen.update(alive())
         t.act("restart_axeterm")
         w.wait(lambda: len(script("")) == 3 and not before & set(ids), "the windows of the next one", 20)
         t = restore.Term(w, None, w.run_ + "/axeterm.sock")
         restore.time.sleep(1.2)
         same(was, f"restart {turn}")
+        nothing_left(f"restart {turn}")
     t.act("quit")
     w.wait(lambda: not script(""), "the end")
     t = w.start()
     same(was, "started again")
+    nothing_left("quitting")
     t.p.send_signal(signal.SIGKILL)
+    t.p.wait(10)  # or it would still count as there
     w.wait(lambda: not script(""), "the crash")
     w.start()
     same(was, "after a crash")
+    nothing_left("a crash")
+    assert not [f for f in os.listdir(w.run_) if f.startswith("axeterm-kwin-") and f.split("-")[2] not in alive()], os.listdir(w.run_)
     print("fine")
 finally:
     w.end()

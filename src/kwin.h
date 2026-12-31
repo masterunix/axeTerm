@@ -21,6 +21,7 @@ public slots:
 private:
     KWin();
     void run(const QString &script, const QString &name);
+    void listen();
     QList<QJsonObject> m_windows;
     QStringList m_files; // the scripts, until KWin has read them
     int m_count = 0;
