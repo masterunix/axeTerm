@@ -2563,7 +2563,22 @@ private slots:
         const auto p = Pty::spawn(o, [](int) {}, error);
         QVERIFY2(p, error.c_str());
         const QString proc = QString("/proc/%1/").arg(p->pid());
-        QTRY_COMPARE(QDir(proc + "fd").entryList(QDir::Files | QDir::System | QDir::NoDotAndDotDot, QDir::Name), QStringList({"0", "1", "2"}));
+        QTRY_COMPARE(QString::fromStdString(Pty::processName(p->pid())), QString("sleep"));
+        const auto held = [](const QString &of) {
+            QMap<int, QString> l;
+            for (const QString &n : QDir("/proc/" + of + "/fd").entryList(QDir::Files | QDir::System | QDir::NoDotAndDotDot)) {
+                char to[512];
+                const ssize_t size = readlink(QFile::encodeName("/proc/" + of + "/fd/" + n).constData(), to, sizeof to);
+                if (size > 0) l[n.toInt()] = QString::fromLocal8Bit(to, size);
+            }
+            return l;
+        };
+        const auto theirs = held(QString::number(p->pid())), ours = held("self");
+        QVERIFY(theirs.contains(0) && theirs[0].startsWith("/dev/pts/") && theirs.value(1) == theirs[0] && theirs.value(2) == theirs[0]);
+        for (auto it = theirs.cbegin(); it != theirs.cend(); ++it) if (it.key() > 2) { // on GitHub's Ubuntu it has a fourth one, from wherever
+            qInfo() << "it has also" << it.key() << it.value();
+            QVERIFY2(it.key() < 1000 && it.value() != "/dev/null" && !ours.values().contains(it.value()), qPrintable(QString("%1 %2").arg(it.key()).arg(it.value())));
+        }
         QFile f(proc + "status");
         QVERIFY(f.open(QFile::ReadOnly));
         const QString all = f.readAll();

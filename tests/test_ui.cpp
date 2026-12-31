@@ -2040,6 +2040,14 @@ for line in sys.stdin:
         js("replay.go(2)");
         QCOMPARE(js("replay.view.gridSize").toSize(), QSize(60, 90));
         QVERIFY(fits());
+        for (const QSize size : {QSize(400, 300), QSize(1400, 260), QSize(300, 900), QSize(1000, 600)}) { // also in a window of another size
+            m_win->resize(size);
+            QTRY_VERIFY(fits());
+            js("replay.go(0)");
+            QTRY_VERIFY(fits());
+            js("replay.go(2)");
+            QTRY_VERIFY(fits());
+        }
         key(Qt::Key_Escape);
         QVERIFY(!js("replay.open").toBool());
     }
@@ -5596,6 +5604,7 @@ for line in sys.stdin:
         QCOMPARE(js("settings.open").toBool(), true);
         m_cfg->resetShortcut("new_tab");
         // A key that begins a longer shortcut could do nothing by itself
+        const QString here = m_cfg->actionForChord(Qt::Key_Y, int(mods)); // a Mac has something there
         QCOMPARE(m_cfg->addLine("keybind", QString(kCtrl == Qt::ControlModifier ? "ctrl" : "cmd") + "+alt+y>c=split_right"), QString());
         const QString was = m_cfg->shortcutFor("new_tab");
         js("settings.record('new_tab')");
@@ -5607,7 +5616,7 @@ for line in sys.stdin:
         QCOMPARE(m_cfg->actionForChord(Qt::Key_Y, int(mods)), QString("split_right"));
         QVERIFY(m_cfg->errors().isEmpty());
         m_cfg->resetShortcut("split_right");
-        QCOMPARE(m_cfg->actionForChord(Qt::Key_Y, int(mods)), QString());
+        QCOMPARE(m_cfg->actionForChord(Qt::Key_Y, int(mods)), here);
         js("settings.section = 0");
         js("settings.record('new_tab')");
         act("settings"); // closing lets go of the keyboard

@@ -44,10 +44,17 @@ Rectangle {
     }
     function hide() { if (open) { open = false; playing.stop(); pane = null; events = null; win.refocus() } }
     // The whole screen as it was: one that needs more than there is gets smaller.
+    // Scale and size in one go: each follows from the other, and a new size may be another grid, which brings us here again.
+    property bool fitting: false
     function fit() {
+        if (fitting || room.width <= 0 || room.height <= 0) return
+        fitting = true
         const t = old.term, g = t.fixedGrid, c = t.cellSize, pad = 2 * t.rowTop(0)
-        if (g.width > 0 && room.width > 0 && room.height > 0)
-            old.scale = Math.min(1, room.width / ((g.width * c.width + pad) * t.zx), room.height / ((g.height * c.height + pad) * t.pixelZoom))
+        const by = g.width > 0 ? Math.min(1, room.width / ((g.width * c.width + pad) * t.zx), room.height / ((g.height * c.height + pad) * t.pixelZoom)) : 1
+        old.scale = by
+        old.width = room.width / by
+        old.height = room.height / by
+        fitting = false
     }
     // Frames leave at the old end while we look; the one in view stays.
     function go(i) {
@@ -102,7 +109,6 @@ Rectangle {
             opaque: true
             ratio: replay.win.ratio
             transformOrigin: Item.TopLeft
-            width: room.width / scale; height: room.height / scale
             layer { enabled: old.scale < 1; smooth: true; mipmap: true }
             term.onGridChanged: replay.fit()
         }
