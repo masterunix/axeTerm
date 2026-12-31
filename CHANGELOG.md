@@ -4,6 +4,7 @@
 
 - A new icon: an axe made of glowing pixels, its edge in the colors of the looks. It is drawn for every size by itself, and the window "About axeTerm" shows it too
 - On a Mac, the icon in the Dock is as large as those of the other apps
+- On a Mac, the Services menu works with the text you have selected, and what a service gives back is typed
 - tmux takes axeTerm for what it is where the name of the language does not say UTF-8, as in "en_IN": lines and letters that were copied there no longer turn into _
 - With a prompt of two lines, `ask-before` and the suggestions know what is typed
 - A folder that a program calls "/usr/" is the same as "/usr"
