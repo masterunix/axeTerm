@@ -105,6 +105,7 @@ private:
     App *m_app;
     QString m_id, m_dir, m_keepPath;
     int m_lock = -1, m_keeper = -1;
+    pid_t m_keeperPid = 0; // while it is a child of ours
     Kind m_kind = Plain;
     QJsonObject m_start;
     bool m_trouble = false; // something could not be written: try again, but not all the time

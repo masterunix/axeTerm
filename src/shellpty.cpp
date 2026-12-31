@@ -16,6 +16,7 @@
 #include <thread>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 #ifdef __APPLE__
 #include <libproc.h>
 #include <sys/event.h>
@@ -26,7 +27,12 @@
 #include <cstdlib>
 #include <dirent.h>
 #include <fstream>
+#include <linux/close_range.h>
+#include <linux/futex.h>
+#include <pthread.h>
 #include <pty.h>
+#include <sched.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #endif
 
@@ -34,16 +40,58 @@ struct Pty::Shared {
     std::mutex lock;
     std::function<void(int)> onExit;
     bool reaped = false;
+    int code = 0; // then
 };
+
+// What a new process does before it is the program. Everything that allocates happens before that.
+struct Start {
+    const PtyOptions *o;
+    std::vector<char *> argv, envp;
+    int slave = -1, begun = -1; // the terminal, and the pipe through which it says why it did not start
+};
+
+[[noreturn]] static void become(const Start &s)
+{
+    sigset_t none;
+    sigemptyset(&none);
+    for (int n = 1; n < NSIG; ++n) signal(n, SIG_DFL); // a program that inherits an ignored one would ignore it, too
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    int begun = s.begun;
+#ifdef __linux__
+    setsid();
+    ioctl(s.slave, TIOCSCTTY, 0);
+    for (int f = 0; f < 3; ++f) dup2(s.slave, f);
+    if (begun > 3 && dup3(begun, 3, O_CLOEXEC) == 3) begun = 3;
+    if (syscall(SYS_close_range, unsigned(begun == 3 ? 4 : 3), ~0U, begun == 3 ? 0U : unsigned(CLOSE_RANGE_CLOEXEC)) != 0)
+#endif
+        for (int i = 3; i < 1024; ++i) if (i != begun) close(i);
+    if (!s.o->cwd.empty() && chdir(s.o->cwd.c_str()) != 0) {
+        // Fall through: starting in the wrong folder beats not starting.
+    }
+    for (int tries = 0; tries < 100 && execve(s.o->program.c_str(), s.argv.data(), s.envp.data()) < 0 && errno == EINTR; ++tries) {}
+    // Said through the pipe: what is printed right before the end may get lost, as on macOS.
+    const int why = errno;
+    signal(SIGPIPE, SIG_IGN);
+    if (begun >= 0 && ::write(begun, &why, sizeof why) == ssize_t(sizeof why)) _exit(127);
+    const char *msg = "axeTerm: could not start ";
+    (void)!::write(2, msg, strlen(msg));
+    (void)!::write(2, s.o->program.c_str(), s.o->program.size());
+    (void)!::write(2, "\r\n", 2);
+    _exit(127);
+}
 
 std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> onExit, std::string &error)
 {
-    // Everything that allocates happens before the fork.
-    std::vector<char *> argv, envp;
-    for (auto &a : o.argv) argv.push_back(const_cast<char *>(a.c_str()));
-    argv.push_back(nullptr);
-    for (auto &e : o.env) envp.push_back(const_cast<char *>(e.c_str()));
-    envp.push_back(nullptr);
+    // Shared: the program may still be on its way when nobody waits for that any more.
+    struct Way { PtyOptions o; Start s; pid_t pid = 0; int wrong = 0; };
+    const auto way = std::make_shared<Way>();
+    way->o = o;
+    Start &s = way->s;
+    s.o = &way->o;
+    for (auto &a : way->o.argv) s.argv.push_back(a.data());
+    s.argv.push_back(nullptr);
+    for (auto &e : way->o.env) s.envp.push_back(e.data());
+    s.envp.push_back(nullptr);
 
     winsize ws{};
     ws.ws_col = static_cast<unsigned short>(o.cols);
@@ -51,42 +99,83 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
     ws.ws_xpixel = static_cast<unsigned short>(o.widthPx);
     ws.ws_ypixel = static_cast<unsigned short>(o.heightPx);
 
-    // Closes by itself when the program starts. Until then the process is a copy of us, with our name and folder.
+    // Closes by itself when the program starts. Until then the process has our name and folder.
     int begun[2] = {-1, -1};
     if (pipe(begun) == 0) for (int f : begun) fcntl(f, F_SETFD, FD_CLOEXEC);
-    int master = -1;
-    // On a Mac neither this nor execve() begins again by itself when a signal has come in between, as when another program ends.
+    s.begun = begun[1];
+    int master = -1, slave = -1;
     pid_t pid = -1;
-    for (int tries = 0; tries < 100 && (pid = forkpty(&master, nullptr, nullptr, &ws)) < 0 && errno == EINTR; ++tries) {}
-    if (pid < 0) {
-        error = std::string("could not open a pty: ") + std::strerror(errno);
-        for (int f : begun) if (f >= 0) close(f);
+    const auto shared = std::make_shared<Shared>();
+    // Waits for its end
+    const auto wait = [](const std::shared_ptr<Shared> &shared, pid_t pid) {
+        int status = 0;
+        // Wait without reaping first, so the pid cannot be recycled while the
+        // destructor is deciding whether to signal it.
+        siginfo_t info{};
+        while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
+        std::lock_guard<std::mutex> g(shared->lock);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        shared->reaped = true;
+        shared->code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        if (shared->onExit) shared->onExit(shared->code);
+    };
+    const auto fail = [&](const std::string &why) {
+        error = why;
+        for (int f : {begun[0], begun[1], master, slave}) if (f >= 0) close(f);
         return nullptr;
+    };
+#ifdef __linux__
+    // fork() copies the list of all our memory, 9 ms with 150 MB, and whatever we write to afterwards has to be copied as well. The new
+    // process borrows our memory instead until it is the program. Whoever starts it stands still that long, so that is the thread
+    // that waits for its end anyway: a folder that does not answer holds up nobody else.
+    for (int tries = 0; tries < 100 && openpty(&master, &slave, nullptr, nullptr, &ws) < 0; ++tries) if (errno != EINTR) break;
+    if (master < 0) return fail(std::string("could not open a pty: ") + std::strerror(errno));
+    for (int f : {master, slave}) fcntl(f, F_SETFD, FD_CLOEXEC);
+    s.slave = slave;
+    try {
+        std::thread([way, shared, wait] {
+            constexpr size_t size = 256 << 10;
+            void *const stack = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+            sigset_t all, before;
+            sigfillset(&all);
+            pthread_sigmask(SIG_SETMASK, &all, &before); // none of our handlers may run in there
+            pid_t pid = -1;
+            for (int tries = 0; tries < 100 && stack != MAP_FAILED; ++tries) {
+                // Tells its number by itself: we only go on when it is the program, or gone.
+                pid = clone([](void *w) -> int {
+                    auto *const way = static_cast<Way *>(w);
+                    __atomic_store_n(&way->pid, pid_t(syscall(SYS_getpid)), __ATOMIC_SEQ_CST);
+                    syscall(SYS_futex, &way->pid, FUTEX_WAKE, 1, nullptr, nullptr, 0); // not private: seen from another process
+                    become(way->s);
+                }, static_cast<char *>(stack) + size, CLONE_VM | CLONE_VFORK | SIGCHLD, way.get());
+                if (pid >= 0 || errno != EINTR) break;
+            }
+            if (pid < 0) {
+                way->wrong = stack == MAP_FAILED ? ENOMEM : errno;
+                __atomic_store_n(&way->pid, pid_t(-1), __ATOMIC_SEQ_CST);
+                syscall(SYS_futex, &way->pid, FUTEX_WAKE, 1, nullptr, nullptr, 0);
+            }
+            pthread_sigmask(SIG_SETMASK, &before, nullptr);
+            if (stack != MAP_FAILED) munmap(stack, size);
+            for (int f : {way->s.slave, way->s.begun}) if (f >= 0) close(f);
+            if (pid > 0) wait(shared, pid);
+        }).detach();
+    } catch (const std::system_error &e) {
+        return fail("axeTerm: could not start " + o.program + ": " + e.code().message());
     }
-    if (pid == 0) {
-        sigset_t none;
-        sigemptyset(&none);
-        sigprocmask(SIG_SETMASK, &none, nullptr);
-        for (int s : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGCHLD, SIGTERM, SIGALRM, SIGTSTP, SIGTTIN, SIGTTOU})
-            signal(s, SIG_DFL);
-        for (int i = 3; i < 1024; ++i) if (i != begun[1]) close(i);
-        if (!o.cwd.empty() && chdir(o.cwd.c_str()) != 0) {
-            // Fall through: starting in the wrong folder beats not starting.
-        }
-        for (int tries = 0; tries < 100 && execve(o.program.c_str(), argv.data(), envp.data()) < 0 && errno == EINTR; ++tries) {}
-        // Said through the pipe: what is printed right before the end may get lost, as on macOS.
-        const int why = errno;
-        signal(SIGPIPE, SIG_IGN);
-        if (begun[1] >= 0 && ::write(begun[1], &why, sizeof why) == ssize_t(sizeof why)) _exit(127);
-        const char *msg = "axeTerm: could not start ";
-        (void)!::write(2, msg, strlen(msg));
-        (void)!::write(2, o.program.c_str(), o.program.size());
-        (void)!::write(2, "\r\n", 2);
-        _exit(127);
-    }
+    begun[1] = slave = -1; // that thread closes them
+    while ((pid = __atomic_load_n(&way->pid, __ATOMIC_SEQ_CST)) == 0) syscall(SYS_futex, &way->pid, FUTEX_WAIT, 0, nullptr, nullptr, 0);
+    if (pid < 0) return fail(std::string("could not open a pty: ") + std::strerror(way->wrong));
+#else
+    // On a Mac neither this nor execve() begins again by itself when a signal has come in between, as when another program ends.
+    // And now and then it says ENXIO, "Device not configured", when other terminals are closed in the same moment: 1 of some 2000 on GitHub's Mac. The next one is fine.
+    for (int tries = 0; tries < 100 && (pid = forkpty(&master, nullptr, nullptr, &ws)) < 0 && (errno == EINTR || errno == ENXIO); ++tries) if (errno == ENXIO) usleep(1000);
+    if (pid < 0) return fail(std::string("could not open a pty: ") + std::strerror(errno));
+    if (pid == 0) become(s);
+    if (begun[1] >= 0) close(std::exchange(begun[1], -1));
+#endif
 
     if (begun[0] >= 0) {
-        close(begun[1]);
         pollfd p{begun[0], POLLIN, 0};
         int why = 0;
         // a millisecond, usually; a disk that hangs does not hold us up for long
@@ -96,12 +185,12 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
             ready = poll(&p, 1, int(std::max<long long>(0, std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count())));
         } while (ready < 0 && errno == EINTR);
         const bool failed = ready > 0 && ::read(begun[0], &why, sizeof why) == ssize_t(sizeof why);
-        close(begun[0]);
+        close(std::exchange(begun[0], -1));
         if (failed) {
-            error = "axeTerm: could not start " + o.program + ": " + std::strerror(why);
-            close(master);
+#ifndef __linux__
             while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
-            return nullptr;
+#endif
+            return fail("axeTerm: could not start " + o.program + ": " + std::strerror(why));
         }
         // Linux closes it a moment before the new name shows. Two milliseconds at most: the program may be another axeTerm.
         const std::string own = processName(getpid());
@@ -120,21 +209,10 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
     std::unique_ptr<Pty> p(new Pty);
     p->m_fd = master;
     p->m_pid = pid;
-    p->m_shared = std::make_shared<Shared>();
-    p->m_shared->onExit = std::move(onExit);
+    p->m_shared = shared;
+#ifndef __linux__
     try {
-        std::thread([shared = p->m_shared, pid] {
-            int status = 0;
-            // Wait without reaping first, so the pid cannot be recycled while the
-            // destructor is deciding whether to signal it.
-            siginfo_t info{};
-            while (waitid(P_PID, static_cast<id_t>(pid), &info, WEXITED | WNOWAIT) < 0 && errno == EINTR) {}
-            std::lock_guard<std::mutex> g(shared->lock);
-            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-            shared->reaped = true;
-            const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-            if (shared->onExit) shared->onExit(code);
-        }).detach();
+        std::thread([shared, pid, wait] { wait(shared, pid); }).detach();
     } catch (const std::system_error &e) { // this program was the last that there was room for
         kill(pid, SIGKILL);
         while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
@@ -142,6 +220,11 @@ std::unique_ptr<Pty> Pty::spawn(const PtyOptions &o, std::function<void(int)> on
         error = "axeTerm: could not start " + o.program + ": " + e.code().message();
         return nullptr;
     }
+#endif
+    // Only now, or somebody would hear of the end of a program that never was. It may be over already.
+    const std::lock_guard<std::mutex> g(shared->lock);
+    shared->onExit = std::move(onExit);
+    if (shared->reaped && shared->onExit) shared->onExit(shared->code);
     return p;
 }
 

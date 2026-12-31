@@ -26,10 +26,12 @@
 #include <atomic>
 #include <csignal>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <future>
 #include <langinfo.h>
 #include <locale.h>
 #include <thread>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <sys/wait.h>
@@ -43,11 +45,17 @@
 
 // These two stand in front of those of the system, which may be told here that a signal came in between.
 static int g_interruptions = 0;
-extern "C" int forkpty(int *master, char *name, const termios *t, const winsize *size) noexcept
+static constexpr const char *kSlowFolder = "/a/folder/that/does/not/answer";
+extern "C" int chdir(const char *path) noexcept
+{
+    if (strcmp(path, kSlowFolder) == 0) { usleep(2'500'000); errno = EIO; return -1; }
+    return int(syscall(SYS_chdir, path));
+}
+extern "C" int openpty(int *master, int *slave, char *name, const termios *t, const winsize *size) noexcept
 {
     if (g_interruptions % 100 > 0) { --g_interruptions; errno = EINTR; return -1; }
-    static const auto real = reinterpret_cast<int (*)(int *, char *, const termios *, const winsize *)>(dlsym(RTLD_NEXT, "forkpty"));
-    return real(master, name, t, size);
+    static const auto real = reinterpret_cast<int (*)(int *, int *, char *, const termios *, const winsize *)>(dlsym(RTLD_NEXT, "openpty"));
+    return real(master, slave, name, t, size);
 }
 extern "C" int execve(const char *path, char *const argv[], char *const env[]) noexcept
 {
@@ -2487,6 +2495,101 @@ private slots:
             QVERIFY2(began.size() == 1 && ended.size() == 1 && t->lastRun()["command"] == "clear", qPrintable(QString("%1 of %2: %3 %4 %5").arg(cut).arg(mark.size()).arg(began.size()).arg(ended.size()).arg(t->lastRun()["command"].toString())));
         }
     }
+    void startingCopiesNothing()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("a Mac has only fork() for this");
+#else
+        // fork() copies the list of all our memory, and whatever we write to afterwards has to be copied as well: many ms for a new tab, more with every open one.
+        constexpr size_t size = 64 << 20, page = 4096;
+        char *const room = static_cast<char *>(mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+        QVERIFY(room != MAP_FAILED);
+        const auto back = qScopeGuard([&] { munmap(room, size); });
+        madvise(room, size, MADV_NOHUGEPAGE);
+        const auto touch = [&] {
+            rusage a{}, b{};
+            getrusage(RUSAGE_THREAD, &a);
+            for (size_t i = 0; i < size; i += page) const_cast<volatile char *>(room)[i] = char(i / page);
+            getrusage(RUSAGE_THREAD, &b);
+            return b.ru_minflt - a.ru_minflt;
+        };
+        QVERIFY(touch() > 10000);
+        QVERIFY(touch() < 1000);
+        PtyOptions o;
+        o.program = "/bin/sleep";
+        o.argv = {"sleep", "5"};
+        std::string error;
+        const auto p = Pty::spawn(o, [](int) {}, error);
+        QVERIFY2(p, error.c_str());
+        const long copied = touch();
+        QVERIFY2(copied < 1000, qPrintable(QString("%1 pages").arg(copied)));
+#endif
+    }
+    void aFolderThatDoesNotAnswer()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("nothing can stand in front of the system's functions there");
+#else
+        // As on a network disk whose server is gone. axeTerm goes on meanwhile, and the program starts when there is an answer.
+        PtyOptions o;
+        o.program = "/bin/sleep";
+        o.argv = {"sleep", "5"};
+        o.cwd = kSlowFolder;
+        std::string error;
+        QElapsedTimer t;
+        t.start();
+        const auto p = Pty::spawn(o, [](int) {}, error);
+        QVERIFY2(p, error.c_str());
+        QVERIFY2(t.elapsed() < 1500, qPrintable(QString::number(t.elapsed())));
+        QVERIFY(p->pid() > 0);
+        QVERIFY(Pty::processName(p->pid()) != "sleep");
+        QTRY_COMPARE(QString::fromStdString(Pty::processName(p->pid())), QString("sleep"));
+#endif
+    }
+    void programsStartClean()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("looks into /proc");
+#else
+        // Nothing of ours goes along: no open files, no signals that are blocked, ignored or caught. It leads its session, and has the terminal.
+        const int extra = ::open("/dev/null", O_RDONLY); // on purpose not closed by itself
+        const int far = fcntl(extra, F_DUPFD, 1500);
+        const auto back = qScopeGuard([&] { close(extra); if (far >= 0) close(far); signal(SIGUSR2, SIG_DFL); });
+        signal(SIGUSR2, SIG_IGN);
+        PtyOptions o;
+        o.program = "/bin/sleep";
+        o.argv = {"sleep", "5"};
+        std::string error;
+        const auto p = Pty::spawn(o, [](int) {}, error);
+        QVERIFY2(p, error.c_str());
+        const QString proc = QString("/proc/%1/").arg(p->pid());
+        QTRY_COMPARE(QDir(proc + "fd").entryList(QDir::Files | QDir::System | QDir::NoDotAndDotDot, QDir::Name), QStringList({"0", "1", "2"}));
+        QFile f(proc + "status");
+        QVERIFY(f.open(QFile::ReadOnly));
+        const QString all = f.readAll();
+        for (const char *what : {"SigBlk", "SigIgn", "SigCgt"}) QVERIFY2(all.contains(QRegularExpression(QString("%1:\\s*0+\n").arg(what))), qPrintable(all));
+        QCOMPARE(getsid(p->pid()), p->pid());
+        QCOMPARE(p->foregroundPid(), p->pid());
+#endif
+    }
+    void aStartThatFails()
+    {
+        // Nobody hears of the end of a program that never was, and one that is over at once is heard of
+        PtyOptions o;
+        o.program = "/no/such/program";
+        o.argv = {"x"};
+        std::string error;
+        std::atomic<int> ended = 0;
+        for (int i = 0; i < 20; ++i) QVERIFY(!Pty::spawn(o, [&](int) { ++ended; }, error));
+        QVERIFY(error.find("No such file") != std::string::npos);
+        o.program = "/bin/sh";
+        o.argv = {"sh", "-c", "exit 7"};
+        std::vector<std::unique_ptr<Pty>> all;
+        for (int i = 0; i < 20; ++i) { all.push_back(Pty::spawn(o, [&](int code) { if (code == 7) ++ended; }, error)); QVERIFY(all.back()); }
+        QTRY_COMPARE(ended.load(), 20);
+        QTest::qWait(50);
+        QCOMPARE(ended.load(), 20);
+    }
     void readersKnowWhereABlockIs()
     {
         TerminalView::installAccess();
@@ -2574,9 +2677,9 @@ private slots:
         t->printForTest("\x1b[2J\x1b[Hend  "); // two that were written
         QVERIFY(t->smartSelect(1, 0));
         const auto hovered = [&](int column) {
-            QTest::mouseMove(m_win.get(), cell(t, 60.5, 5.5));
-            QTest::keyPress(m_win.get(), Qt::Key_Control, kCtrl);
-            QMouseEvent e(QEvent::MouseMove, cell(t, column + 0.5, 0.5), m_win->mapToGlobal(cell(t, column + 0.5, 0.5)), Qt::NoButton, Qt::NoButton, kCtrl);
+            QTest::mouseMove(m_win.get(), cell(t, 60.5, 5.5)); // Control is the command key there, as it should be
+            QTest::keyPress(m_win.get(), Qt::Key_Control, Qt::ControlModifier);
+            QMouseEvent e(QEvent::MouseMove, cell(t, column + 0.5, 0.5), m_win->mapToGlobal(cell(t, column + 0.5, 0.5)), Qt::NoButton, Qt::NoButton, Qt::ControlModifier);
             QCoreApplication::sendEvent(m_win.get(), &e);
             const QString link = t->hoveredLink();
             QTest::keyRelease(m_win.get(), Qt::Key_Control);

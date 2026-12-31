@@ -25,6 +25,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <spawn.h>
 #include <sys/wait.h>
 
 Session *Session::s_self = nullptr;
@@ -846,6 +847,11 @@ void Session::holdAll()
 
 void Session::keeperGone()
 {
+    if (m_keeperPid > 0) { // or it stays in the list of processes
+        auto *again = new QTimer(qApp);
+        connect(again, &QTimer::timeout, again, [again, pid = std::exchange(m_keeperPid, 0), left = 40]() mutable { if (waitpid(pid, nullptr, WNOHANG) != 0 || --left <= 0) again->deleteLater(); });
+        again->start(100);
+    }
     if (m_keeperEnds) { m_keeperEnds->setEnabled(false); m_keeperEnds->deleteLater(); m_keeperEnds = nullptr; }
     g_keeper = -1;
     if (m_keeper >= 0) close(m_keeper);
@@ -892,6 +898,31 @@ void Session::hold(const QString &pane, int fd, pid_t pid)
         std::vector<char *> argv;
         for (QByteArray &a : line) argv.push_back(a.data());
         argv.push_back(nullptr);
+#ifdef __linux__
+        // Copies nothing of our memory, see Pty::spawn(). It is our child then, and somebody has to hear of its end: keeperGone().
+        pid_t child = -1;
+        posix_spawn_file_actions_t files;
+        posix_spawnattr_t how;
+        posix_spawn_file_actions_init(&files);
+        posix_spawnattr_init(&how);
+        sigset_t none, all;
+        sigemptyset(&none);
+        sigfillset(&all);
+        posix_spawnattr_setsigmask(&how, &none);
+        posix_spawnattr_setsigdefault(&how, &all);
+        posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+        posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDWR, 0);
+        for (int i = 1; i < 3; ++i) posix_spawn_file_actions_adddup2(&files, 0, i);
+        posix_spawn_file_actions_adddup2(&files, s[1], 3); // also if it is 3 already: then it only stays open
+        posix_spawn_file_actions_addclosefrom_np(&files, 4);
+        posix_spawn_file_actions_addchdir_np(&files, "/");
+        if (posix_spawn(&child, program.constData(), &files, &how, argv.data(), environ) != 0) child = -1;
+        posix_spawn_file_actions_destroy(&files);
+        posix_spawnattr_destroy(&how);
+        close(s[1]);
+        if (child < 0) { close(s[0]); return; }
+        m_keeperPid = child;
+#else
         const pid_t child = fork(); // only plain system calls until exec
         if (child == 0) {
             setsid();
@@ -907,6 +938,7 @@ void Session::hold(const QString &pane, int fd, pid_t pid)
         close(s[1]);
         if (child < 0) { close(s[0]); return; }
         while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+#endif
         g_keeper = m_keeper = s[0];
         const timeval limit{3, 0};
         setsockopt(m_keeper, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);

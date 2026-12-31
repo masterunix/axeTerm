@@ -20,6 +20,7 @@
 - Blocks and wide characters can be selected in text that runs from right to left, and links are found however they are spelled
 - With `restore-lines = 0`, a restart keeps commands, their exit codes and what programs switched on, still without writing down anything of the screen
 - A log that cannot go on says so
+- On Linux, a new shell starts without copying anything of axeTerm first, which takes a few milliseconds less for every window and tab
 - Questions and messages no longer break words in the middle
 - A smaller download of the source: what was left of cool-retro-term's own program is gone
 

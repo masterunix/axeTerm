@@ -157,6 +157,9 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
             echo -en "\e]7717;jobs;$left\a"
         end
 
+        # axeTerm: at every prompt, because a program may have reported a folder of its own. fish says it again by itself only in newer versions.
+        functions -q __update_cwd_osc; and __update_cwd_osc
+
         __axeterm_mark_typed
         set --global __ghostty_prompt_state prompt-start
         echo -en $__ghostty_prompt_start_mark

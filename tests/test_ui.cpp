@@ -5596,7 +5596,7 @@ for line in sys.stdin:
         QCOMPARE(js("settings.open").toBool(), true);
         m_cfg->resetShortcut("new_tab");
         // A key that begins a longer shortcut could do nothing by itself
-        QCOMPARE(m_cfg->addLine("keybind", "ctrl+alt+y>c=split_right"), QString());
+        QCOMPARE(m_cfg->addLine("keybind", QString(kCtrl == Qt::ControlModifier ? "ctrl" : "cmd") + "+alt+y>c=split_right"), QString());
         const QString was = m_cfg->shortcutFor("new_tab");
         js("settings.record('new_tab')");
         key(Qt::Key_Y, mods);

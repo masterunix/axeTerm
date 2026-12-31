@@ -3,6 +3,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 concurrency: # one at a time; a newer push replaces one that waits
   group: ci-${{ github.ref }}
   cancel-in-progress: false
