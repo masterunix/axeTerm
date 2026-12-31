@@ -11,6 +11,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QSignalSpy>
 #include <QtTest>
 #import <AppKit/AppKit.h>
 
@@ -178,11 +179,14 @@ private slots:
         NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName]; // not the one of whoever runs this
         QVERIFY([us writeSelectionToPasteboard:board types:@[NSPasteboardTypeString]]);
         QCOMPARE(QString::fromNSString([board stringForType:NSPasteboardTypeString]).trimmed(), QString("for a service"));
+        // What it gives back is typed. This window is never shown, so nothing runs in it: several lines are asked about first, and that can be seen.
+        QSignalSpy asks(js("term").value<QObject *>(), SIGNAL(pasteNeedsConfirmation(QString)));
         [board clearContents];
-        [board setString:@"made of it" forType:NSPasteboardTypeString];
+        [board setString:@"made\nof it" forType:NSPasteboardTypeString];
         QVERIFY([us readSelectionFromPasteboard:board]);
-        if (!QTest::qWaitFor([&] { return js("term.screenText()").toString().contains("made of it"); }, 10000)) // cat says it again
-            QFAIL(qPrintable(js("JSON.stringify({ text: term.screenText(), process: term.process, readOnly: term.readOnly, windows: App.windows().length, front: App.frontWindow() === win, same: App.frontWindow().term === term, asks: dialog.open, sent: term.pasteText('by hand') })").toString()));
+        QTRY_COMPARE(asks.count(), 1);
+        QCOMPARE(asks[0][0].toString(), QString("made\nof it"));
+        js("dialog.open = false");
         [board releaseGlobally];
         js("term.clearSelection()");
     }

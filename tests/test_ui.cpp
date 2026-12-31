@@ -429,7 +429,8 @@ private slots:
         QTest::qWait(700); // nothing to do is no standstill
         QCOMPARE(files(), QStringList());
         QTimer::singleShot(0, [] { const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(900); while (std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(400)); });
-        QTest::qWait(1500);
+        const auto told = [&] { QFile f(folder + '/' + files().value(0)); return f.open(QIODevice::ReadOnly) && f.readAll().contains("It went on after"); };
+        QVERIFY(QTest::qWaitFor(told, 15000)); // GitHub's Mac takes its time
         Watch::end();
         QCOMPARE(files().size(), 1);
         QFile f(folder + '/' + files()[0]);
