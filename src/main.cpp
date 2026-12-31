@@ -148,7 +148,7 @@ int main(int argc, char *argv[])
     if (cli.isSet(renew)) {
         const auto found = running(); // all of them before the first is asked, or the one that takes its place could be asked as well
         for (const auto &[pid, s] : found) {
-            s->write("action restart_axeterm\n");
+            s->write("action restart_axeterm:" + QFile::encodeName(QCoreApplication::applicationFilePath()) + '\n'); // with this one, wherever they are from
             s->waitForBytesWritten(500);
             s->disconnectFromServer();
         }

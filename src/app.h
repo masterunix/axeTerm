@@ -78,7 +78,7 @@ public:
     Q_INVOKABLE void windowClosed(QQuickWindow *w, bool ended = false, bool killed = false); // ended: with its last program
     Q_INVOKABLE void touch();                // something about windows, tabs or splits changed
     Q_INVOKABLE bool reopenWindow();
-    Q_INVOKABLE bool restartApp();           // what runs in the panes goes on
+    Q_INVOKABLE bool restartApp(const QString &with = {});           // what runs in the panes goes on
     Q_INVOKABLE void gather(QQuickWindow *into, bool alone); // the windows of all other axeTerms: their tabs come into this one, with what runs in them
     // Windows a tab could go to: { panes, title, tabs, workspace, address }, the last if it is not one of ours. then(those)
     Q_INVOKABLE void otherWindows(QQuickWindow *than, const QJSValue &then);

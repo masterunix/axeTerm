@@ -4,6 +4,7 @@
 #include "app.h"
 #include "config.h"
 #include "keep.h"
+#include "kwin.h"
 #include "shellpty.h"
 #include "terminalview.h"
 #include "writer.h"
@@ -142,6 +143,7 @@ Session::~Session()
 
 void Session::begin(Kind kind, const QJsonObject &start)
 {
+    const bool first = !m_begun;
     m_begun = true;
     m_lines = Config::instance()->value("restore-lines").toInt();
     m_kind = kind;
@@ -149,6 +151,13 @@ void Session::begin(Kind kind, const QJsonObject &start)
     if (on()) return;
     QDir().mkpath(root());
     QFile::setPermissions(root(), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    if (auto *k = first ? KWin::there() : nullptr) connect(k, &KWin::changed, this, [this] { // KDE does tell us
+        m_places = places();
+        m_lastPlaces.start();
+        if (!on()) return;
+        m_changed = true;
+        stir();
+    });
     if (!Config::instance()->value("restore-session").toBool()) { // nothing of it stays on the disk
         for (const QString &d : QDir(root()).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
             if (const int fd = lockFile(root() + '/' + d + "/lock", false); fd >= 0) { QDir(root() + '/' + d).removeRecursively(); close(fd); }
@@ -1013,6 +1022,19 @@ static QList<QJsonObject> ours(const QJsonArray &all)
 QHash<QQuickWindow *, QJsonObject> Session::places() const
 {
     QHash<QQuickWindow *, QJsonObject> p;
+    if (auto *k = m_begun ? KWin::there() : nullptr) {
+        const QList<QJsonObject> there = k->windows();
+        QList<QQuickWindow *> shown;
+        for (const QVariant &v : m_app->windows()) if (auto *w = v.value<QQuickWindow *>(); w && w->isVisible()) shown << w;
+        if (there.size() != shown.size()) return m_places;
+        for (qsizetype i = 0; i < there.size(); ++i) {
+            QJsonObject o = there[i];
+            if (const QString name = o.take("name").toString(); !name.isEmpty()) o["workspace"] = name;
+            o["kwin"] = true;
+            p[shown[i]] = o;
+        }
+        return p;
+    }
     const QJsonArray all = clients();
     const QList<QJsonObject> l = ours(all);
     QList<QQuickWindow *> shown;
@@ -1038,7 +1060,41 @@ bool Session::quietly()
 // still there then: each of ours trades places with one of them, so that all others stay where they are, too.
 bool Session::arrange(const QList<QQuickWindow *> &windows, const QVariantList &states, bool exactly, const std::function<void()> &done)
 {
-    if (windows.isEmpty() || (windows.size() < 2 && !exactly) || hyprland("version").isEmpty()) return false;
+    if (windows.isEmpty()) return false;
+    const bool alone = windows.size() < 2 && !exactly; // it opens where you are
+    if (auto *k = KWin::there()) {
+        QList<QVariantMap> places;
+        for (const QVariant &s : states) places << s.toMap()["place"].toMap();
+        if (std::none_of(places.cbegin(), places.cend(), [](const QVariantMap &p) { return p["kwin"].toBool(); })) return false; // from another desktop
+        const qsizetype before = m_app->windows().size() - windows.size(), all = m_app->windows().size(); // these stay where they are
+        auto *wait = new QTimer(this);
+        const auto go = [this, k, wait, places, before, all, exactly, alone, done](bool late) {
+            const QList<QJsonObject> there = k->windows();
+            if (there.size() < all && !late) return;
+            wait->stop();
+            wait->deleteLater();
+            QJsonObject wanted;
+            QString focus = exactly && !places.isEmpty() ? places.last()["front"].toString() : QString(); // whoever has the keyboard keeps it, or else the one that comes in its place
+            const auto pair = [](const QVariant &v, int least) { const QVariantList l = v.toList(); return QJsonArray{qBound(least, l.value(0).toInt(), 100000), qBound(least, l.value(1).toInt(), 100000)}; };
+            for (qsizetype i = 0; i < places.size() && before + i < there.size(); ++i) {
+                const QVariantMap &p = places[i];
+                if (!p["kwin"].toBool()) continue;
+                const QString id = there[before + i].value("id").toString();
+                if (p["id"].toString() == focus) focus = id;
+                wanted[id] = QJsonObject{{"at", pair(p["at"], -100000)}, {"size", pair(p["size"], 60)}, {"desktops", QJsonArray::fromVariantList(p["desktops"].toList())}, {"here", alone}, {"output", p["output"].toString()},
+                                         {"max", p["max"].toBool()}, {"full", p["full"].toBool()}, {"above", p["above"].toBool()}};
+            }
+            k->place(wanted, focus);
+            QTimer::singleShot(120, this, [done] { if (done) done(); }); // the old ones stay until these are there
+        };
+        connect(k, &KWin::changed, wait, [go] { go(false); });
+        wait->setSingleShot(true);
+        connect(wait, &QTimer::timeout, wait, [go] { go(true); });
+        wait->start(3000);
+        QTimer::singleShot(0, wait, [go] { go(false); });
+        return true;
+    }
+    if (alone || hyprland("version").isEmpty()) return false;
     auto *t = new QTimer(this);
     QElapsedTimer age;
     age.start();

@@ -508,6 +508,18 @@ def renewing(w):
     for n, t in back().items():
         t.send("echo kept-$KEPT\r", n)
         t.shows("kept-42", n)
+    # They go over to the one that asks, though they were started from elsewhere: a package, and there is a newer one in the home folder
+    other = w.dir + "/other"
+    os.mkdir(other)
+    for f in ("axeterm", "axectl"):
+        shutil.copy2(f"{BUILD}/{f}", other)
+    exes = lambda: sorted(os.readlink(f"/proc/{p}/exe") for p in os.listdir("/proc") if p.isdigit() and cat(f"/proc/{p}/comm").strip() == "axeterm" and w.dir in cat(f"/proc/{p}/environ"))
+    assert exes() == [os.path.realpath(BUILD + "/axeterm")] * 2, exes()
+    subprocess.run([other + "/axeterm", "--restart"], env=w.env, capture_output=True, text=True, timeout=10)
+    w.wait(lambda: exes() == [os.path.realpath(other + "/axeterm")] * 2 and set(back()) == set(names), "both with the other one", 20)
+    for n, t in back().items():
+        t.send("echo again-$KEPT\r", n)
+        t.shows("again-42", n)
 
 
 def addresses(w):

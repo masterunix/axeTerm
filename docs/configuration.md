@@ -387,7 +387,7 @@ maximized or full screen as they were. Pictures in the text come back too, the l
 - **After a crash, or when axeTerm is killed,** the programs in the panes have kept running, and the new windows show them. They open by
   themselves a second later, or with the next start if `restore-at-once = false`, if axeTerm had not even run for half a minute, or if it was
   ended with `killall axeterm`. The action `restart_axeterm` does the same on purpose, for example to change to a newer version, and `axeterm --restart` does it for all windows.
-  The old windows stay until the new ones are there; on Hyprland each takes the exact place of its old one. Should the new version not
+  The old windows stay until the new ones are there; on Hyprland and KDE Plasma each takes the exact place of its old one. Should the new version not
   start, the old one goes on.
 - **After an ordinary goodbye** shells start again in their folders. Chats with Claude Code and Codex go on where they were, and so do ssh
   logins. Any other command that was running stands at the prompt again; Enter runs it.

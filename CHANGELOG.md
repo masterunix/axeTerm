@@ -25,6 +25,9 @@
 - Tabs can be dragged into and out of windows that were opened for a program, such as `axeterm -e` or with `--title`
 - With more tabs than there is room for, the tab bar scrolls: with the wheel, and with a tab that is dragged to its end
 - Soft text also shows on screens at 100 %
+- On KDE Plasma, windows come back where they were: the same place, size, desktop and screen, maximized or kept above others, after a restart, after quitting and after a crash
+- `axeterm --restart` changes every window over to the axeTerm it is called with, also those that were started from another folder or a package
+- What a tab says when the mouse is on it stays inside narrow windows
 - Questions and messages no longer break words in the middle
 - A smaller download of the source: what was left of cool-retro-term's own program is gone
 

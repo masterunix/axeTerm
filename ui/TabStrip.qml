@@ -525,16 +525,17 @@ Item {
         id: hint
         readonly property point at: strip.hinted ? strip.hinted.mapToItem(strip, 0, 0) : Qt.point(0, 0)
         visible: strip.hinted !== null && hintText.text !== "" && !strip.wide && !(strip.open && strip.vertical)
-        width: Math.min(hintText.implicitWidth, 520) + 18; height: 26
+        readonly property real most: Math.max(40, Math.min(520, strip.win.width - 30 - (strip.vertical ? strip.width : 0))) // no wider than there is room for
+        width: Math.min(hintText.implicitWidth, most) + 18; height: 26
         z: 3
-        x: strip.edge === "left" ? strip.width + 6 : strip.edge === "right" ? -width - 6 : Math.min(at.x, strip.width - width - 6)
+        x: strip.edge === "left" ? strip.width + 6 : strip.edge === "right" ? -width - 6 : Math.max(6, Math.min(at.x, strip.width - width - 6))
         y: strip.edge === "top" ? strip.height + 4 : strip.edge === "bottom" ? -height - 4 : at.y
         color: strip.base
         border.color: strip.line
         Letters {
             id: hintText
             anchors.centerIn: parent
-            width: Math.min(implicitWidth, 520)
+            width: Math.min(implicitWidth, hint.most)
             elide: Text.ElideRight
             readonly property string keys: strip.hinted && strip.hinted.action ? strip.cfg.shortcutFor(strip.hinted.action) : ""
             text: !strip.hinted ? "" : strip.hinted.tip ? strip.hinted.tip : (strip.hinted.title ?? "") + (keys ? "   " + keys : "")

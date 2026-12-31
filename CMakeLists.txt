@@ -8,6 +8,9 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network Sql ShaderTools)
+if(NOT APPLE)
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+endif()
 qt_standard_project_setup(REQUIRES 6.8)
 
 # Ghostty's terminal core. Point GHOSTTY_VT_PREFIX at an installed copy, or let
@@ -27,7 +30,7 @@ endif()
 qt_add_library(axetermcore OBJECT
     src/access.cpp src/agent.cpp src/agent.h src/ai.cpp src/ai.h src/api.cpp src/api.h
     src/app.cpp src/app.h src/config.cpp src/config.h src/fonts.cpp src/fonts.h src/bidi.cpp src/bidi.h src/blur.cpp src/blur.h src/glyphs.cpp src/glyphs.h
-    src/extras.cpp src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
+    src/extras.cpp src/kwin.cpp src/kwin.h src/keep.h src/keepsake.cpp src/session.cpp src/session.h src/platform.cpp src/platform.h src/shellpty.cpp src/shellpty.h
     src/tmux.cpp src/tmux.h src/updates.cpp src/watch.cpp src/watch.h src/writer.cpp src/writer.h
     src/terminalview.h src/terminalrender.cpp src/terminalsession.cpp src/terminalinput.cpp)
 target_include_directories(axetermcore PUBLIC src "${GHOSTTY_VT_INCLUDE}" PRIVATE "${CMAKE_BINARY_DIR}/generated")
@@ -65,7 +68,7 @@ if(APPLE)
     set_source_files_properties(src/macmenu.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc" SKIP_PRECOMPILE_HEADERS ON SKIP_AUTOMOC ON)
     target_link_libraries(axetermcore PUBLIC "-framework AppKit" "-framework Carbon")
 else()
-    target_link_libraries(axetermcore PUBLIC util)
+    target_link_libraries(axetermcore PUBLIC util Qt6::DBus)
 endif()
 
 find_package(LayerShellQt QUIET) # the drop-down window on Wayland
@@ -266,6 +269,8 @@ if(AXETERM_TESTS)
             add_test(NAME restore-${how} COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/restore.py ${CMAKE_BINARY_DIR} ${how})
             set_tests_properties(restore-${how} PROPERTIES TIMEOUT 90)
         endforeach()
+        add_test(NAME kde COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tests/kde.py ${CMAKE_BINARY_DIR})
+        set_tests_properties(kde PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # What only goes wrong when something is really drawn. Mesa draws without a GPU as well.

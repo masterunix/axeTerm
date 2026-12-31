@@ -225,7 +225,7 @@ void App::remote(const QString &line)
         }
         // Without a window, see "keep-running"
         else if (what == "new_window" || what == "new_tab") newWindow();
-        else if (what == "restart_axeterm" || what == "quit") QTimer::singleShot(0, qApp, &QCoreApplication::quit); // there is nothing to keep: whoever wants one next gets the new version
+        else if (what.startsWith("restart_axeterm") || what == "quit") QTimer::singleShot(0, qApp, &QCoreApplication::quit); // there is nothing to keep: whoever wants one next gets the new version
     }
 }
 
@@ -553,11 +553,13 @@ bool App::putAway()
 }
 
 // The new process takes over the terminals, so this works for getting a newer version, too.
-bool App::restartApp()
+// with: another one than this, as when it was installed from a package and there is a newer one in the home folder.
+bool App::restartApp(const QString &with)
 {
     if (m_retired) return true;
     QString program = QCoreApplication::applicationFilePath();
     if (program.endsWith(" (deleted)")) program.chop(10);
+    if (const QFileInfo other(with); other.isAbsolute() && other.isFile() && other.isExecutable() && other.fileName() == QFileInfo(program).fileName()) program = with;
     if (!QFileInfo(program).isExecutable() || !putAway()) return false;
     QStringList args{"--adopt", m_session->id()};
     args << "--class=" + QGuiApplication::desktopFileName() << "--config" << Config::instance()->path();
