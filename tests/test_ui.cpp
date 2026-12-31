@@ -4960,6 +4960,26 @@ for line in sys.stdin:
         QVERIFY(js("toast.said").toString().startsWith("Could not make the folder")); // and it says so
         block.remove();
     }
+    void questionsTakeKeys()
+    {
+        const auto open = [&] { return js("dialog.open").toBool(); };
+        const auto real = [&](bool careful) { js(QString("dialog.show('Close this tab?', 'Still running: sleep', 'Close', () => { page.customTitle = 'yes' }, %1)").arg(careful ? "true" : "false")); js("page.customTitle = 'no'"); };
+        const auto said = [&] { return open() ? QString("open") : js("page.customTitle").toString(); };
+        struct { bool careful; QList<int> keys; const char *then; } all[] = {
+            {false, {Qt::Key_Return}, "yes"}, {false, {Qt::Key_Space}, "yes"}, {false, {Qt::Key_Y}, "yes"}, {false, {Qt::Key_N}, "no"}, {false, {Qt::Key_Escape}, "no"},
+            {false, {Qt::Key_Left, Qt::Key_Return}, "no"}, {false, {Qt::Key_Left, Qt::Key_Right, Qt::Key_Enter}, "yes"}, {false, {Qt::Key_Tab, Qt::Key_Return}, "no"}, {false, {Qt::Key_Tab, Qt::Key_Tab, Qt::Key_Return}, "yes"},
+            {false, {Qt::Key_X}, "open"},
+            {true, {Qt::Key_Return}, "open"}, {true, {Qt::Key_Space}, "open"}, {true, {Qt::Key_Y}, "yes"}, {true, {Qt::Key_N}, "no"}, // Enter is what one presses without thinking
+            {true, {Qt::Key_Right, Qt::Key_Return}, "yes"}, {true, {Qt::Key_Tab, Qt::Key_Return}, "yes"}, {true, {Qt::Key_Left, Qt::Key_Return}, "no"},
+        };
+        for (const auto &one : all) {
+            real(one.careful);
+            for (int k : one.keys) QTest::keyClick(m_win, Qt::Key(k));
+            QVERIFY2(said() == one.then, qPrintable(QString("careful %1, keys %2: %3").arg(one.careful).arg(QVariant::fromValue(one.keys).toStringList().join(' '), said())));
+            js("dialog.finish(false)");
+        }
+        js("page.customTitle = ''");
+    }
     void softLettersOnAnyScreen()
     {
         QCOMPARE(js("effects.ratio").toDouble(), 1.0); // a screen at 100 %, where nothing has to be enlarged

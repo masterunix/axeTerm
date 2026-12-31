@@ -1,5 +1,9 @@
 # What is new
 
+## 0.1.4
+
+- Questions such as "Close this tab?" can be answered from the keyboard: Y or N, or the arrows, Tab and Enter, and you see which button is chosen
+
 ## 0.1.3
 
 - What runs in axeTerm goes on when it was started as a systemd service, as with `systemd-run --user axeterm`: after a restart, a crash or "Bring all windows together", systemd used to end everything in it

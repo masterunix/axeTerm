@@ -14,15 +14,28 @@ Item {
     readonly property alias pictureItem: shown
     readonly property alias bodyItem: said
     property bool careful: false // Enter is what one presses without thinking
+    property int chosen: 0 // the button that Enter presses
+    property bool moved: false // somebody has chosen it
     signal done()
     anchors.fill: parent
     visible: open
-    function show(h, b, v, f, c, p) { careful = c === true; picture = p || ""; heading = h; body = b; verb = v; then = f; open = true; forceActiveFocus() }
+    function show(h, b, v, f, c, p) { careful = c === true; picture = p || ""; heading = h; body = b; verb = v; then = f; chosen = f && !careful ? 1 : 0; moved = false; open = true; forceActiveFocus() }
     function finish(yes) { open = false; done(); if (yes && then) then(); then = null }
     Keys.onEscapePressed: finish(false)
-    Keys.onReturnPressed: if (!careful) finish(true)
-    Keys.onEnterPressed: if (!careful) finish(true)
-    Keys.onPressed: e => { e.accepted = true; if (careful && e.key === Qt.Key_Y) finish(true) }
+    function press() { if (!careful || moved) finish(!then || chosen === 1) }
+    function choose(i) { if (then) { chosen = i; moved = true } }
+    Keys.onPressed: e => {
+        e.accepted = true
+        if (e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
+        switch (e.key) {
+        case Qt.Key_Left: case Qt.Key_Up: choose(0); break
+        case Qt.Key_Right: case Qt.Key_Down: choose(1); break
+        case Qt.Key_Tab: case Qt.Key_Backtab: choose(1 - chosen); break
+        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: if (!e.isAutoRepeat) press(); break
+        case Qt.Key_Y: finish(true); break
+        case Qt.Key_N: finish(false); break
+        }
+    }
     Rectangle { anchors.fill: parent; color: "#000"; opacity: 0.45 }
     MouseArea { anchors.fill: parent; hoverEnabled: true; onWheel: {} }
     Rectangle {
@@ -48,18 +61,32 @@ Item {
             }
             Row {
                 anchors.right: parent.right; spacing: 8
-                Text { visible: dialog.careful; anchors.verticalCenter: parent.verticalCenter; text: "Y, or a click"; color: dialog.cfg.foreground; opacity: 0.5; font { family: dialog.cfg.opts.fontFamily; pixelSize: 11 } }
-                Repeater {
-                    model: dialog.then ? ["Cancel", dialog.verb] : [dialog.verb] // nothing to decide, only to read
-                    Rectangle {
-                        id: b
-                        required property int index
-                        required property string modelData
-                        width: t.implicitWidth + 28; height: 30; radius: 7
-                        readonly property bool yes: index === (dialog.then ? 1 : 0)
-                        color: yes ? dialog.cfg.accent : Qt.alpha(dialog.cfg.foreground, 0.12)
-                        Text { id: t; anchors.centerIn: parent; text: b.modelData; color: b.yes ? dialog.cfg.background : dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12; bold: true } }
-                        MouseArea { anchors.fill: parent; onClicked: dialog.finish(b.yes) }
+                Text {
+                    // As much of it as there is room for beside the buttons
+                    readonly property real room: col.width - buttons.width - parent.spacing
+                    visible: dialog.then !== null && text !== ""; anchors.verticalCenter: parent.verticalCenter
+                    text: room >= all.advanceWidth + 2 ? all.text : room >= few.advanceWidth + 2 ? few.text : ""
+                    color: dialog.cfg.foreground; opacity: 0.5; font { family: dialog.cfg.opts.fontFamily; pixelSize: 11 }
+                    TextMetrics { id: all; text: "Y / N, or \u2190 \u2192 and Enter"; font { family: dialog.cfg.opts.fontFamily; pixelSize: 11 } }
+                    TextMetrics { id: few; text: "Y / N"; font: all.font }
+                }
+                Row {
+                    id: buttons; spacing: 8
+                    Repeater {
+                        model: dialog.then ? ["Cancel", dialog.verb] : [dialog.verb] // nothing to decide, only to read
+                        Rectangle {
+                            id: b
+                            required property int index
+                            required property string modelData
+                            width: t.implicitWidth + 28; height: 30; radius: 7
+                            readonly property bool yes: index === (dialog.then ? 1 : 0)
+                            objectName: "button" + index
+                            border { width: dialog.then && dialog.chosen === index && (dialog.moved || !dialog.careful) ? 2 : 0; color: dialog.cfg.foreground }
+                            color: yes ? dialog.cfg.accent : Qt.alpha(dialog.cfg.foreground, 0.12)
+                            Text { id: t; anchors.centerIn: parent; text: b.modelData; color: b.yes ? dialog.cfg.background : dialog.cfg.foreground; font { family: dialog.cfg.opts.fontFamily; pixelSize: 12; bold: true } }
+                            MouseArea { anchors.fill: parent; onClicked: dialog.finish(b.yes) }
+                            Accessible.role: Accessible.Button; Accessible.name: b.modelData; Accessible.focused: dialog.chosen === index
+                        }
                     }
                 }
             }
