@@ -165,7 +165,14 @@ function __ghostty_setup --on-event fish_prompt -d "Setup ghostty integration"
     function __ghostty_mark_output_start --on-event fish_preexec
         set --global __ghostty_prompt_state pre-exec
         # axeTerm: with the command. fish has said it by itself only since 4.0.1
-        printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$argv" | string collect)
+        # A mark of more than 2048 bytes is not taken at all, neither this one nor that of fish. A longer command goes ahead by itself.
+        set --local said (string escape --style=url -- "$argv" | string collect)
+        if test (string length -- "$said") -lt 1900
+            printf '\e]133;C;cmdline_url=%s\a' "$said"
+        else
+            test (string length -- "$said") -lt 100000; and printf '\e]7717;command;%s\a' "$said"
+            printf '\e]133;C\a'
+        end
     end
 
     function __ghostty_mark_output_end --on-event fish_postexec

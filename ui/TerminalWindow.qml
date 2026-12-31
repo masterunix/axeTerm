@@ -243,13 +243,13 @@ Window {
     // Every line with that in it, in any pane of any tab
     function findAll(text) {
         const l = []
-        for (const p of inBar().concat(buried)) for (const q of p.panes) for (const line of q.term.find(text, 50))
-            l.push({ line: line, tab: p.title, number: indexOf(p) + 1, pane: q.term.paneId })
+        for (const p of inBar().concat(buried)) for (const q of p.panes) for (const h of q.term.find(text, 50))
+            l.push({ line: h.line, same: h.same, tab: p.title, number: indexOf(p) + 1, pane: q.term.paneId })
         return l.slice(0, 300)
     }
     property string looksFor: ""   // in every tab
     function searchAll() {
-        const hit = (h, q) => ({ title: h.line, hint: h.hint, run: () => Api.visit({ pane: h.pane, address: h.address || "", look: q }) })
+        const hit = (h, q) => ({ title: h.line, hint: h.hint, run: () => Api.visit({ pane: h.pane, address: h.address || "", look: q, line: h.line, same: h.same || 0 }) })
         const live = q => {
             looksFor = q.length < 2 ? "" : q
             if (looksFor) elsewhereTimer.restart()
@@ -1054,7 +1054,7 @@ Window {
         case "clear_above": { const n = t.clearAbove(arg || (t.hasSelection ? "selection" : "prompt")); toast.show(n ? "Removed " + n + " lines" : "Nothing above"); break }
         case "clear_marks": t.forgetMarks(); toast.show("Removed all marks"); break
         case "links": { const l = t.links(); if (l.length) palette.choose("Open a link", l.map(u => ({ title: u, hint: "", run: () => t.follow(u) }))); else toast.show("No links here"); break }
-        case "filter": palette.choose("Show only lines with", [], q => q.length < 2 ? [] : t.find(q, 300).map(s => ({ title: s, hint: "", run: () => { search.show(t); search.look(q) } }))); break
+        case "filter": palette.choose("Show only lines with", [], q => q.length < 2 ? [] : t.find(q, 300).map(h => ({ title: h.line, hint: "", run: () => { search.show(t); search.look(q, h.line, h.same) } }))); break
         case "captured_output": if (caught.length) palette.choose("Caught by triggers", caught.map(c => ({ title: c.text, hint: "", run: () => { if (reveal(c.pane)) { search.show(c.pane.term); search.look(c.text) } } }))); else toast.show("Nothing caught yet. Add a \"capture\" trigger"); break
         case "coprocess": if (arg) t.startCoprocess(arg); else palette.type("Command that reads the output and types for you", q => t.startCoprocess(q)); break
         case "stop_coprocess": t.stopCoprocess(); break
@@ -1208,14 +1208,14 @@ Window {
             for (const p of buried) for (const q of p.panes) if (q.term === pane) { unbury(p); Api.found(); return [current, q] }
             return null
         }
-        function onRevealPane(pane, look) {
+        function onRevealPane(pane, look, line, same) {
             const at = holder(pane)
             if (!at) return
             win.comeForward()
             win.selectTab(at[0])
             win.uncover()
             win.page.focusPane(at[1])
-            if (look) { search.show(pane); search.look(look) }
+            if (look) { search.show(pane); search.look(look, line, same) }
         }
         function onFoundElsewhere(text, hits) { elsewhereTimer.add(text, hits) }
         function onPerformIn(pane, action) { const at = holder(pane); if (at) { win.selectTab(at[0]); win.page.focusPane(at[1]); win.perform(action) } }

@@ -80,6 +80,8 @@ Bidi::Bidi(const QList<Cell> &row)
     const int n = int(row.size());
     if (std::none_of(row.cbegin(), row.cend(), [](const Cell &c) { return matters(c.c); })) return;
     m_levels.fill(0, n);
+    m_wide.resize(n);
+    for (int i = 1; i < n; ++i) m_wide[i] = !row[i].width && row[i - 1].width == 2;
     // The columns of a table are a text each, and stay where they are. So are those of ls, which has two spaces between them.
     const auto space = [&](int i) { return i >= 0 && i < n && row[i].c == ' ' && row[i].width; };
     const auto parts = [&](int i) { const char32_t c = row[i].c; return c == '|' || (c >= 0x2500 && c < 0x25a0) || (space(i) && (space(i - 1) || space(i + 1))); };

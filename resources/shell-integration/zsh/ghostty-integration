@@ -135,6 +135,8 @@ _ghostty_deferred_init() {
 
         builtin local mark1=$'%{\e]133;A;cl=line\a%}'
         if [[ -o prompt_percent ]]; then
+            # axeTerm: the sign for output that does not end its line is written before anybody is asked. It says itself where that output ends.
+            [[ ${PROMPT_EOL_MARK-} == *'7717;end'* ]] || builtin typeset -g PROMPT_EOL_MARK=$'%{\e]7717;end\a%}'"${PROMPT_EOL_MARK-%B%S%#%s%b}"
             builtin typeset -g precmd_functions
             if [[ ${precmd_functions[-1]} == _ghostty_precmd ]]; then
                 # This is the best case for us: we can add our marks to PS1 and
@@ -238,7 +240,22 @@ _ghostty_deferred_init() {
         # its preexec hook before us, we'll incorrectly mark its output as
         # belonging to the command (as if the user typed it into zle) rather
         # than command output.
-        builtin print -nu $_ghostty_fd '\e]133;C\a'
+        # axeTerm: with the command, or it had to be read off the screen, where lines are cut and some letters are shown as <0301>.
+        builtin local said=$1
+        # A mark of more than 2048 bytes is not taken at all, so a longer command goes ahead by itself.
+        if [[ -n $said && $#said -lt 30000 ]]; then
+            said=${said//\%/%25} said=${said//;/%3B}
+            said=${said//$'\n'/%0A} said=${said//$'\t'/%09}
+            [[ $said == *[[:cntrl:]]* ]] && said=
+            builtin setopt local_options no_multibyte # bytes from here on
+            if (( $#said >= 1900 )); then
+                builtin print -rnu $_ghostty_fd -- $'\e]7717;command;'"$said"$'\a'
+                said=
+            fi
+        else
+            said=
+        fi
+        builtin print -rnu $_ghostty_fd -- $'\e]133;C'"${said:+;cmdline_url=$said}"$'\a'
         (( _ghostty_state = 1 ))
     }
 

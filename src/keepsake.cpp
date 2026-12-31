@@ -57,7 +57,7 @@ void TerminalView::setBefore(const QVariantMap &pane)
 {
     const auto bytes = [&](const char *key) { return QByteArray::fromBase64(pane[key].toString().toLatin1()); };
     m_hold = pane["hold"].toBool();
-    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool(), pane["address"].toString(), bytes("rest"), bytes("tail"), bytes("unsent"), bytes("slow"), pane["agent"].toMap()};
+    m_before = {pane["direct"].toBool(), pane["shown"].toString(), pane["started"].toString(), pane["reports"].toList(), pane["log"].toString(), pane["readOnly"].toBool(), pane["jobs"].toString(), pane["gate"].toBool(), pane["alert"].toBool(), pane["noMouse"].toBool(), pane["address"].toString(), bytes("rest"), bytes("tail"), bytes("unsent"), bytes("slow"), pane["agent"].toMap(), bytes("bare")};
 }
 
 void TerminalView::typeWhenReady(const QString &text)
@@ -275,6 +275,14 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
                 while (after != marks.cend() && after.value()->manual) ++after;
                 if (!m.manual && outputOf(m, out, after == marks.cend() ? UINT32_MAX : after.key())
                     && ghostty_terminal_point_from_grid_ref(m_term, &out.start, GHOSTTY_POINT_TAG_SCREEN, &c) == GHOSTTY_SUCCESS && c.y > y) outputs[c.y] << list.size();
+                if (GhosttyPointCoordinate e{}; m.end && ghostty_tracked_grid_ref_point(m.end, GHOSTTY_POINT_TAG_SCREEN, &e) == GHOSTTY_SUCCESS && e.y >= y && e.y < total) {
+                    uint32_t bottom = e.y, down = 0;
+                    while (bottom + 1 < total && wraps(GHOSTTY_POINT_TAG_SCREEN, bottom)) ++bottom;
+                    for (uint32_t i = y; i < e.y; ++i) down += !wraps(GHOSTTY_POINT_TAG_SCREEN, i);
+                    int width = m_cols; // of the last row, as far as there is something in it
+                    for (; width > 0; --width) if (GhosttyGridRef r{}; at(GHOSTTY_POINT_TAG_SCREEN, width - 1, bottom, &r)) if (GhosttyCell cell = 0; ghostty_grid_ref_cell(&r, &cell) == GHOSTTY_SUCCESS) { uint32_t cp = 0; ghostty_cell_get(cell, GHOSTTY_CELL_DATA_CODEPOINT, &cp); if (cp > 0x20) break; }
+                    o["end"] = QJsonArray{line + int(down), int(bottom - e.y) * m_cols + width - int(e.x) - (m.whole ? 1 : 0)}; // the line, and how much of it comes after that
+                }
                 list << o;
             }
             if (const auto o = outputs.find(y); o != outputs.end()) {
@@ -292,6 +300,7 @@ QByteArray TerminalView::contents(bool *alternate, int limit, QList<int> *lineOf
     h["cut"] = cut;
     h["idle"] = !m_commandRunning && cut >= 0 && typedCommand().isEmpty();
     h["running"] = m_commandRunning;
+    h["exit"] = m_lastExit;
     h["command"] = m_lastCommand;
     if (cut >= 0 && !m_commandRunning && total - asked <= uint32_t(m_rows)) { // what is typed there, see sayWhatWasTyped()
         QJsonArray typed;
@@ -455,6 +464,7 @@ void TerminalView::showPast(const QByteArray &text, const QByteArray &alternate,
     m_commandRunning = h.value("running").toBool();
     QMetaObject::invokeMethod(this, &TerminalView::runningChanged, Qt::QueuedConnection); // the tab shows it
     m_lastCommand = h.value("command").toString();
+    m_lastExit = h.value("exit").toInt(-1);
     m_commandTimer.start();
     const Mark *began = m_commandRunning ? lastPrompt() : nullptr;
     m_ranBefore = began && began->at > 0 ? qMax<qint64>(0, QDateTime::currentMSecsSinceEpoch() - began->at) : 0;
@@ -509,6 +519,60 @@ void TerminalView::holdAgain()
 }
 
 // A program that has kept running while nobody looked
+// For whoever takes over at once when nothing of the screen may be written down: what runs, and what it has agreed on with its terminal.
+QByteArray TerminalView::agreed() const
+{
+    uint16_t x = 0, y = 0;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+    GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+    const Mark *prompt = const_cast<TerminalView *>(this)->lastPrompt();
+    QJsonObject h{{"cols", m_cols}, {"rows", m_rows}, {"x", x}, {"y", y}, {"alternate", screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE}, {"manner", QString::fromLatin1(manner().toBase64())},
+                  {"running", m_commandRunning}, {"command", m_lastCommand}, {"exit", m_lastExit}, {"prompt", prompt != nullptr}, {"at", prompt ? double(prompt->at) : 0.}};
+    GhosttyPoint pt{};
+    pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+    GhosttySelection one{};
+    if (ghostty_terminal_grid_ref(m_term, pt, &one.start) == GHOSTTY_SUCCESS) { // the core writes no state without any text: one cell, to be cut out again
+        one.end = one.start;
+        constexpr uint32_t before = GHOSTTY_FORMATTER_EXTRA_MODES | GHOSTTY_FORMATTER_EXTRA_TABSTOPS;
+        const QByteArray cell = format(m_term, GHOSTTY_FORMATTER_EXTRAS_NONE, false, &one), first = format(m_term, before, false, &one),
+                         all = format(m_term, GHOSTTY_FORMATTER_EXTRAS_ALL & ~(GHOSTTY_FORMATTER_EXTRA_PALETTE | GHOSTTY_FORMATTER_EXTRA_PWD), false, &one);
+        h["first"] = QString::fromLatin1(first.chopped(cell.size()).toBase64());
+        h["then"] = QString::fromLatin1(all.mid(first.size()).toBase64());
+    }
+    return QJsonDocument(h).toJson(QJsonDocument::Compact);
+}
+
+void TerminalView::resumeBare(const QJsonObject &h)
+{
+    const auto put = [&](const QByteArray &b) { ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())); };
+    const auto resize = [&](int cols, int rows) { ghostty_terminal_resize(m_term, uint16_t(cols), uint16_t(rows), uint32_t(m_font->cellWidth()), uint32_t(m_font->cellHeight())); };
+    const int cols = qBound(2, h.value("cols").toInt(m_cols), 2000), rows = qBound(1, h.value("rows").toInt(m_rows), 1000), x = qBound(0, h.value("x").toInt(), cols - 1), y = qBound(0, h.value("y").toInt(), rows - 1);
+    const bool runs = h.value("running").toBool();
+    const auto to = [](int column, int row) { return "\x1b[" + QByteArray::number(row + 1) + ';' + QByteArray::number(column + 1) + 'H'; };
+    resize(cols, rows);
+    if (h.value("prompt").toBool()) { // as if it had been printed here: whatever comes now belongs to it
+        const int row = runs ? qMax(0, y - 1) : y;
+        const QByteArray marks = to(0, row) + "\x1b]133;A\x07" + to(runs ? 0 : x, row) + "\x1b]133;B\x07" + (runs ? "\x1b]133;C\x07" : "");
+        vt(marks.constData(), size_t(marks.size()));
+    }
+    if (h.value("alternate").toBool()) put("\x1b[?1049h");
+    put(codes(h, "first") + codes(h, "then") + codes(h, "manner"));
+    if (!mode(GHOSTTY_MODE_ORIGIN)) put(to(x, y));
+    m_commandRunning = runs;
+    m_lastCommand = h.value("command").toString();
+    m_lastExit = h.value("exit").toInt(-1);
+    m_commandTimer.start();
+    if (Mark *now = runs ? lastPrompt() : nullptr) {
+        now->command = m_lastCommand;
+        now->at = qint64(h.value("at").toDouble());
+        m_ranBefore = now->at > 0 ? qMax<qint64>(0, QDateTime::currentMSecsSinceEpoch() - now->at) : 0;
+    }
+    QMetaObject::invokeMethod(this, &TerminalView::runningChanged, Qt::QueuedConnection);
+    resize(m_cols, m_rows);
+}
+
 void TerminalView::takeUp(int fd, pid_t pid)
 {
     QPointer<TerminalView> guard(this);
@@ -582,6 +646,7 @@ QVariantMap TerminalView::keepsake() const
         if (!m_gate) { say("rest", halfway()); say("tail", m_tail); }
         say("unsent", m_out);
         say("slow", m_slow);
+        if (config()->value("restore-lines").toInt() <= 0) say("bare", agreed());
     }
     if (!m_shellJobs.isEmpty()) { QStringList l; for (int n : m_shellJobs) l << QString::number(n); m["jobs"] = l.join(','); }
     if (m_log.isOpen()) m["log"] = QFileInfo(m_log.fileName()).absolutePath();
@@ -641,6 +706,7 @@ QByteArray TerminalView::lastLines(const QByteArray &contents, int most)
         const int l = m.value("l").toInt() - drop, out = m.value("out").toInt(-1);
         if (l < 0) continue;
         m["l"] = l;
+        if (const QJsonArray e = m.value("end").toArray(); !e.isEmpty()) m["end"] = QJsonArray{e[0].toInt() - drop, e[1]};
         if (out >= 0) m["out"] = out - drop;
         marks << m;
     }
@@ -762,7 +828,7 @@ void TerminalView::replay(const Text &t)
     };
     m_replaying = true;
     qsizetype m = 0;
-    int output = -1; // the line where that of the last prompt begins
+    int output = -1, ends = -1, after = 0; // the line where that of the last prompt begins, and the one where it ends, but for so many cells
     bool inOutput = false;
     QByteArray chunk;
     const QJsonArray times = t.head.value("times").toArray();
@@ -797,6 +863,9 @@ void TerminalView::replay(const Text &t)
             put("\x1b]133;A\x07");
             inOutput = false;
             output = o.value("out").toInt(-1);
+            const QJsonArray e = o.value("end").toArray();
+            ends = e.isEmpty() ? -1 : e[0].toInt(-1);
+            after = e[1].toInt();
         }
         if (i == output) {
             put(std::exchange(chunk, {}));
@@ -805,6 +874,23 @@ void TerminalView::replay(const Text &t)
             output = -1;
         }
         chunk += t.lines[i];
+        if (i == ends) {
+            put(std::exchange(chunk, {}));
+            uint16_t x = 0, y = 0;
+            bool full = false;
+            ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+            ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+            ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP, &full);
+            const int cell = y * m_cols + x + full - qBound(0, after, m_cols * m_rows) - 1; // the last one of the output
+            if (Mark *of = lastPrompt(); of && !of->end && cell >= -1) {
+                GhosttyPoint pt{};
+                pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+                of->whole = cell >= 0;
+                pt.value.coordinate = {uint16_t(qMax(0, cell) % m_cols), uint32_t(qMax(0, cell) / m_cols)};
+                if (ghostty_terminal_grid_ref_track(m_term, pt, &of->end) != GHOSTTY_SUCCESS) of->end = nullptr;
+            }
+            ends = -1;
+        }
         if (i + 1 < t.lines.size()) chunk += "\r\n";
     }
     put(chunk);
@@ -827,7 +913,7 @@ bool TerminalView::rework(const std::function<int(Text &, const QList<int> &)> &
     const auto put = [&](const QByteArray &b) { ghostty_terminal_vt_write(m_term, reinterpret_cast<const uint8_t *>(b.constData()), size_t(b.size())); };
     endSearch();
     setSelection(nullptr);
-    for (const Mark &m : m_marks) ghostty_tracked_grid_ref_free(m.ref);
+    for (const Mark &m : m_marks) drop(m);
     m_marks.clear();
     for (const Stamp &s : m_times) ghostty_tracked_grid_ref_free(s.ref);
     m_times.clear();

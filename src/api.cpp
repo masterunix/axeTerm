@@ -144,7 +144,7 @@ QJsonObject Api::call(const QString &method, const QJsonObject &p, Trust trust, 
     }
     if (method == "focus") {
         m_found = false;
-        emit revealPane(t, {});
+        emit revealPane(t, {}, {}, 0);
         return m_found ? ok : fail("the pane is in no window");
     }
     return fail("unknown method " + method);
@@ -175,7 +175,7 @@ void Api::socketLine(QLocalSocket *s, const QByteArray &raw)
         else if (what == "hand_over") out["result"] = QJsonObject{{"session", handOver(s, p.value("config").toString(), &error)}};
         else if (what == "standing") out["result"] = standing();
         else if (what == "find") out["result"] = QJsonObject{{"hits", QJsonArray::fromVariantList(finder(p.value("text").toString()))}};
-        else { reveal(p.value("pane").toString(), p.value("look").toString()); out["result"] = QJsonObject{{"ok", true}}; }
+        else { reveal(p.value("pane").toString(), p.value("look").toString(), p.value("line").toString(), p.value("same").toInt()); out["result"] = QJsonObject{{"ok", true}}; }
     }
     else if (in.value("method").toString() == "save_arrangement") { // the answer comes when it is done
         if (Pty::processName(pid_t(Platform::peer(*s))) != Pty::processName(getpid())) error = "only another axeTerm may ask that";
@@ -396,10 +396,11 @@ void Api::forgetOthers() { if (!m_others.isEmpty()) { m_others.clear(); emit age
 
 void Api::visit(const QVariantMap &what)
 {
-    const QString pane = what["pane"].toString(), look = what["look"].toString(), path = what["address"].toString();
-    if (path.isEmpty()) { reveal(pane, look); return; }
+    const QString pane = what["pane"].toString(), look = what["look"].toString(), path = what["address"].toString(), said = what["line"].toString();
+    const int same = what["same"].toInt();
+    if (path.isEmpty()) { reveal(pane, look, said, same); return; }
     auto *s = new QLocalSocket(this);
-    connect(s, &QLocalSocket::connected, s, [s, pane, look] { s->write(line({{"id", 1}, {"method", "visit"}, {"params", QJsonObject{{"pane", pane}, {"look", look}}}})); });
+    connect(s, &QLocalSocket::connected, s, [s, pane, look, said, same] { s->write(line({{"id", 1}, {"method", "visit"}, {"params", QJsonObject{{"pane", pane}, {"look", look}, {"line", said}, {"same", same}}}})); });
     connect(s, &QLocalSocket::readyRead, s, &QObject::deleteLater);
     connect(s, &QLocalSocket::errorOccurred, s, &QObject::deleteLater);
     QTimer::singleShot(3000, s, &QObject::deleteLater);
@@ -416,7 +417,7 @@ void Api::visitNext()
     });
 }
 
-void Api::reveal(const QString &pane, const QString &look) { if (auto *t = TerminalView::panes().value(pane)) emit revealPane(t, look); }
+void Api::reveal(const QString &pane, const QString &look, const QString &line, int same) { if (auto *t = TerminalView::panes().value(pane)) emit revealPane(t, look, line, same); }
 
 void Api::find(const QString &text)
 {

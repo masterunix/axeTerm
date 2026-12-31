@@ -64,7 +64,7 @@ public:
     Q_INVOKABLE void found() { m_found = true; } // a window says: that pane is one of mine
     Q_INVOKABLE void setPlugin(const QString &name, bool on);
     Q_INVOKABLE void runCommand(const QString &plugin, const QString &id, const QString &pane);
-    Q_INVOKABLE void reveal(const QString &pane, const QString &look = {});
+    Q_INVOKABLE void reveal(const QString &pane, const QString &look = {}, const QString &line = {}, int same = 0);
     // Every window may be an axeTerm of its own, as on Omarchy: what the agents of the others do is asked while somebody wants to know.
     Q_INVOKABLE void askOthers() { ask({}); }
     Q_INVOKABLE void forgetOthers();
@@ -81,7 +81,7 @@ signals:
     void pluginsChanged();
     void claudeChanged();
     void said(const QString &text);          // for the person in front
-    void revealPane(QObject *pane, const QString &look);
+    void revealPane(QObject *pane, const QString &look, const QString &line, int same);
     void foundElsewhere(const QString &text, const QVariantList &hits);
     void performIn(QObject *pane, const QString &action);
 

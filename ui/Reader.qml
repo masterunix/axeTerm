@@ -13,10 +13,11 @@ Rectangle {
     // Lines with the same number of tabs, commas or bars are a table.
     function table(text) {
         const lines = text.split("\n").filter(l => l.trim())
+        if (!lines.length) return null
         // A line of dashes under the head: Markdown has its own tables.
         if (lines.some((l, i) => i > 0 && l.includes("|") && l.includes("-") && lines[i - 1].includes("|") && /^\s*\|?(\s*:?-+:?\s*\|)*\s*(:?-+:?\s*)?$/.test(l))) return null
         for (const by of ["\t", "|", ";", ","]) {
-            const rows = lines.map(l => cells(l, by)), n = rows[0].length
+            const rows = records(text, by), n = rows[0].length
             if (rows.length > 1 && n > 1 && rows.every(r => r.length === n)) return rows
         }
         if (lines.some(l => /^\s*(#|>|```|[-*+] )/.test(l))) return null // Markdown
@@ -42,7 +43,19 @@ Rectangle {
         const filled = rows.slice(1).reduce((n, r) => n + r.filter(v => v).length, 0)
         return rows[0].length > 2 && filled > 0.6 * rows[0].length * (rows.length - 1) ? rows : null
     }
-    function cells(line, by) {
+    // The rows of a table. What stands between quotes may have separators in it, and ends of lines.
+    function records(text, by) {
+        const all = [], lines = text.split("\n")
+        for (let i = 0; i < lines.length; ++i) {
+            if (!lines[i].trim()) continue
+            let line = lines[i], row = cells(line, by), k = i
+            while (!row && k + 1 < lines.length && k - i < 200) row = cells(line += "\n" + lines[++k], by)
+            if (row) i = k
+            all.push(row || lines[i].split(by).map(v => v.trim())) // a quote that nobody closes is a character
+        }
+        return all
+    }
+    function cells(line, by) { // null: it ends between quotes
         const l = []
         let now = "", quoted = false, kept = null // kept: what stood between quotes, with its blanks
         const done = () => { l.push(kept === null ? now.trim() : kept + now.replace(/\s+$/, "")); now = ""; kept = null }
@@ -53,7 +66,7 @@ Rectangle {
             else if (c === by && !quoted) done()
             else now += c
         }
-        if (quoted) return line.split(by).map(v => v.trim())
+        if (quoted) return null
         done()
         return l
     }
@@ -82,9 +95,10 @@ Rectangle {
         }).join("\n")
     }
     function show(text) {
+        if (!text.trim()) { win.say("There is nothing to read but blanks"); return }
         const rows = table(text)
         // Blanks at the ends and several in a row would be gone.
-        const safe = s => s.replace(/[\\|*_`~&<>\[\]]/g, m => "\\" + m).replace(/^ +| +$| {2,}/g, m => "\u00a0".repeat(m.length))
+        const safe = s => s.replace(/\n/g, " ").replace(/[\\|*_`~&<>\[\]]/g, m => "\\" + m).replace(/^ +| +$| {2,}/g, m => "\u00a0".repeat(m.length))
         words.text = rows ? "| " + rows[0].map(safe).join(" | ") + " |\n|" + rows[0].map(() => "---").join("|") + "|\n" + rows.slice(1).map(r => "| " + r.map(safe).join(" | ") + " |").join("\n")
                           : harmless(text)
         flick.contentY = 0

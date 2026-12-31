@@ -130,7 +130,9 @@ public:
     QVariantMap agent() const { return m_agent.map(); }
     static void installAccess();
     quint64 contentStamp() const { return m_stamp; }
-    qsizetype textAfter(bool cursor) const; // for screen readers
+    qsizetype textAfter(const GhosttyGridRef &ref) const;
+    qsizetype textAfterCursor() const;
+    QList<std::pair<qsizetype, qsizetype>> chosenParts() const; // where each begins, counted from the end, and how long it is // for screen readers
     qint64 lastFocus() const { return m_lastFocus; }
     // As if the program had printed it.
     Q_INVOKABLE void printForTest(const QByteArray &b) { feed(b.constData(), size_t(b.size())); updateMeta(); damage(); }
@@ -212,7 +214,8 @@ public:
     Q_INVOKABLE QStringList completions() const; // how the word before the cursor went on elsewhere
     Q_INVOKABLE QString wordAtCursor() const;
     Q_INVOKABLE QVariantMap inspect() const;
-    Q_INVOKABLE QVariantList find(const QString &needle, int limit) const; // lines: text
+    Q_INVOKABLE QVariantList find(const QString &needle, int limit) const; // lines, the latest first: { line, same }, same: how many like it came later
+    Q_INVOKABLE void searchFor(const QString &needle, const QString &line, int same); // and goes to that one
     Q_INVOKABLE void pasteEscaped(); // quoted, so that a shell takes it as one word
     Q_INVOKABLE QString saveOutput(); // screen and scrollback to a file; its path, or nothing
     Q_INVOKABLE QString toggleLog();  // everything printed from now on; the path, or nothing when it ends
@@ -254,6 +257,7 @@ public:
     bool asksForSecret() const;
     // Instant replay: how the screen looked at, grid, data
     void remember();                 // what is on the screen now, for the replay
+    void forgetPictures() { m_picturesKept.clear(); m_picturesAt.invalidate(); m_unsaved = true; } // they are not in any file
     Q_INVOKABLE int frames() const { return int(m_frames.size()); }
     Q_INVOKABLE double framesGone() const { return double(m_framesGone); } // how many made room for later ones
     Q_INVOKABLE QVariantMap frame(int i) const;
@@ -340,7 +344,11 @@ private:
     struct Row { QList<Vertex> back, front; bool blinks = false; Bidi order; };
     struct Placement { quint32 image; int layer, z; QRectF target, source; };
     struct Image { quint64 generation = 0; QImage pixels; };
-    struct Mark { GhosttyTrackedGridRef ref = nullptr; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; QByteArray fold; }; // fold: the lines this one stands for
+    struct Mark { GhosttyTrackedGridRef ref = nullptr; int exit = -1; qint64 at = 0; int ms = -1; bool manual = false; QString note, command; QByteArray fold; GhosttyTrackedGridRef end = nullptr; bool whole = false; }; // fold: the lines this one stands for. end: the cell behind the output, or with "whole" its last one
+    static void drop(const Mark &m) { ghostty_tracked_grid_ref_free(m.ref); ghostty_tracked_grid_ref_free(m.end); }
+    void outputEnds();
+    QByteArray m_longCommand;
+    bool m_outputEnds = false, m_halfCode = false; // seen in what is being read; a code (OSC) goes on in the next piece
     struct Frame { qint64 at; QSize grid; QByteArray packed; };
     struct Span { int row, x0, x1; bool current; bool operator==(const Span &) const = default; };
     static QString trimmedLink(QString link); // without what belongs to the sentence around it
@@ -350,6 +358,8 @@ private:
     void listenToPty();
     void showPast(const QByteArray &text, const QByteArray &alternate, const QByteArray &pictures, bool lives);
     void takeUp(int fd, pid_t pid);
+    QByteArray agreed() const;
+    void resumeBare(const QJsonObject &h);
     int lastRowWithText(int none = 0) const; // of the screen, not the scrollback
     GhosttyTrackedGridRef m_watched = nullptr;
     struct Text { QJsonObject head; QList<QByteArray> lines; QList<QJsonObject> marks; int watch = -1; QMap<int, QByteArray> pictures; }; // watch: the line to have in view
@@ -408,7 +418,7 @@ private:
     void openLink(const QString &link);
     void copyModeKey(QKeyEvent *e);
     bool lastOutput(GhosttySelection &s) const;
-    bool commandOf(const Mark &m, GhosttySelection &s) const;
+    bool commandOf(const Mark &m, GhosttySelection &s, uint32_t until) const;
     bool outputOf(const Mark &m, GhosttySelection &s, uint32_t until) const; // until: the row of the next prompt
     QString typedCommand(bool toCursor = false) const;
     Mark *lastPrompt();
@@ -436,6 +446,8 @@ private:
     QPoint cellAt(QPointF pos, bool clamp = true) const;
     bool gestureEvent(GhosttySelectionGestureEventType type, QPointF pos, Qt::KeyboardModifiers mods);
     void setSelection(const GhosttySelection *s);
+    void checkSelection();
+    void beginAtCursor(); // of copy mode
     void selected(); // with the mouse, and done
     QString selectionText(const GhosttySelection *s) const;
     void updateLink(QPointF pos, Qt::KeyboardModifiers mods);
@@ -446,6 +458,8 @@ private:
     void damage(bool all = false);
     bool buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, Line line, bool ordered); // false: some of it runs from right to left, once more please
     Bidi orderOf(const Line &l) const;
+    Bidi orderAt(uint32_t row) const; // of the screen with its scrollback
+    QList<QList<GhosttySelection>> blockRows(const GhosttySelection &s, bool *turned) const;
     Line shownText(int y, GhosttyRenderStateRowCells cells) const;
     QPointF meant(QPointF pos) const; // where that would be if all text ran from left to right
     void readImages();
@@ -475,7 +489,7 @@ private:
     QTimer m_asking;
     static constexpr qint64 kAnswerRest = 200; // ms between two answers of one trigger
     bool m_leaving = false, m_unsaved = false;
-    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; QByteArray rest, tail, unsent, slow; QVariantMap agent; } m_before; // of a program that is taken over
+    struct { bool direct = false; QString title, command; QVariantList reports; QString log; bool readOnly = false; QString jobs; bool gate = false, alert = false, noMouse = false; QString address; QByteArray rest, tail, unsent, slow; QVariantMap agent; QByteArray bare; } m_before; // of a program that is taken over
     QElapsedTimer m_savedAt, m_printedAt, m_disturbed; // the last: a new size, the keyboard gone. Programs draw again then
     bool m_news = false;
     QByteArray m_out, m_tail, m_itermArgs, m_itermData;
@@ -517,6 +531,8 @@ private:
     QByteArray m_slow;
     QTimer m_slowTimer, m_textBlink, m_idle;
     QList<QByteArray> m_promptCommands;
+    bool m_blockDrag = false; // begun with Alt
+    bool m_blockChosen = false; // the selection is one, and its columns are those on the screen
     QString m_lastKey, m_lastCommand, m_sshHost, m_remoteDir;
     QStringList m_sshArgs;
     bool m_pwdFresh = false, m_direct = false, m_hold = false;
@@ -562,6 +578,7 @@ private:
     bool m_logPart = false; // the file has the beginning of this line already
     void logLine(QByteArray b, bool whole);
     void logSize(int cols, int rows);
+    bool logHolds();
     QString m_logFormat;
     QStringDecoder m_logText{QStringDecoder::Utf8};
     QElapsedTimer m_logClock;
@@ -600,6 +617,9 @@ private:
     QList<Span> m_linkSpans, m_matchSpans;
     bool m_searchNew = false; // nothing chosen yet
     int m_searchTotal = 0, m_searchIndex = 0;
+    QString m_searchLine; // still to go to
+    int m_searchSame = 0;
+    void goToSearchedLine();
     int m_progress = -1;
     QTimer m_progressTimer;          // without news for so long, whoever reported it is gone
     bool m_progressError = false;

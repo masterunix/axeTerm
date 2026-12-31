@@ -2043,6 +2043,164 @@ def arranged(w):
     b.shows("typed-9", one)
 
 
+def goesOnWithoutText(w):
+    """With restore-lines = 0 nothing of the screen is written down. What runs goes on all the same: its command, its end, and what it agreed on with its terminal."""
+    with open(w.home + "/config", "a") as f:
+        f.write("restore-lines = 0\n")
+    with open(w.home + "/asks.py", "w") as f:
+        f.write(ASKS)
+    os.mkdir(w.home + "/bin")
+    with open(w.home + "/bin/notify-send", "w") as f:
+        f.write(f'#!/bin/sh\necho "$@" >> {w.home}/told\n')
+    os.chmod(w.home + "/bin/notify-send", 0o755)
+    w.env["PATH"] = w.home + "/bin:" + w.env["PATH"]
+    a = w.start()
+    idle = a.first()
+    pane = {}
+    for k in ("command", "ordinary", "alternate"):
+        before = {p["pane"] for p in a.panes()}
+        a.act("new_tab")
+        pane[k] = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] not in before], "a tab")[0]
+        a.shows("box$", pane[k])
+    a.send("echo secret-$((2+3)); read x; echo got-$x; (exit 23)\r", pane["command"])
+    a.shows("secret-5", pane["command"])
+    a.act("alert_when_done", pane["command"])
+    for k in ("ordinary", "alternate"):
+        a.send(f"python3 {w.home}/asks.py {k} {w.home}/{k}\r", pane[k])
+        w.wait(lambda: os.path.exists(f"{w.home}/{k}1"), "the first answers", 20)
+    a.send("echo old-$((3+3)); (exit 19)\r", idle)
+    a.shows("old-6", idle)
+    a.act("goto_tab:1")
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    w.wait(lambda: b.answer("last_run", pane=idle), "the panes")
+    wrong = []
+    is_ = lambda what, got, want: got == want or wrong.append(f"{what}: {got!r}, not {want!r}")
+    run = lambda p: b.answer("last_run", pane=p)
+    is_("running", [t["running"] for t in b.answer("windows")["windows"][0]["tabs"]], [False, True, True, True])
+    is_("the last one", (run(idle)["exit_code"], run(idle)["running"]), (19, False))
+    is_("it runs", run(pane["command"])["running"], True)
+    b.send("pear\r", pane["command"])
+    b.shows("got-pear", pane["command"])
+    w.wait(lambda: not run(pane["command"])["running"], "its end")
+    is_("its end", run(pane["command"])["exit_code"], 23)
+    w.wait(lambda: cat(w.home + "/told"), "word of its end", 5)
+    is_("word of it", cat(w.home + "/told").count("(23)"), 1)
+    b.send("echo next-$((6*8)); (exit 8)\r", idle)
+    w.wait(lambda: run(idle)["exit_code"] == 8, "the next command")
+    time.sleep(0.3)
+    is_("the next command", {k: str(v).strip() for k, v in run(idle).items()}, {"command": "echo next-$((6*8)); (exit 8)", "exit_code": "8", "output": "next-48", "running": "False"})
+    for k in ("ordinary", "alternate"):
+        open(f"{w.home}/{k}.go", "w").close()
+        w.wait(lambda: os.path.exists(f"{w.home}/{k}2"), "the answers afterwards", 20)
+        x, y = json.loads(cat(f"{w.home}/{k}1")), json.loads(cat(f"{w.home}/{k}2"))
+        for n in x:
+            is_(f"{k}, {n}", y[n], x[n])
+    b.saved()
+    for root, _, files in os.walk(w.sessions):
+        for f in files:
+            with open(f"{root}/{f}", "rb") as g:
+                text = g.read()
+            if f not in ("lock", "state.json") or b"secret-5" in text or b"old-6" in text:
+                wrong.append(f"written down: {f}")
+    assert not wrong, "\n".join(wrong)
+
+
+def picturesAgain(w):
+    """Pictures are saved again when saving is switched on again."""
+    with open(w.home + "/pictures.py", "w") as f:
+        f.write(PICTURES.split("while not")[0])
+    a = w.start()
+    one = a.first()
+    a.send("python3 pictures.py\r", one)
+    a.shows("\nbelow", one)
+    a.saved()
+    sizes = lambda: sorted(os.path.getsize(f"{r}/{f}") for r, _, l in os.walk(w.sessions) for f in l if f == one + ".img")
+    first = sizes()
+    assert len(first) == 1 and first[0] > 100, first
+    for off, on in (("set:restore-lines=0", "set:restore-lines=10000"), ("set:restore-session=false", "set:restore-session=true"), ("set:restore-lines=900", "set:restore-lines=10000")):
+        a.act(off)
+        w.wait(lambda: not sizes() or "900" in off, "nothing", 5)
+        time.sleep(0.6)
+        a.act(on)
+        w.wait(lambda: sizes() == first, f"the pictures after {on}, not {sizes()}", 6)
+    a.act("quit")
+    a.ends()
+    b = w.start()
+    b.shows("\nbelow", one)
+    b.send("echo returned\r", one)
+    b.saved()
+    assert sizes() == first, sizes()
+
+
+def halfTheWayIn(w):
+    """A program goes to the other screen, and the code for that arrives in two pieces, or is another one of the three. What was on the ordinary screen is not lost with a restart."""
+    ways = [(b"\x1b[?1049h"[:n], b"\x1b[?1049h"[n:]) for n in range(1, 8)] + [(b"", b"\x1b[?1047h"), (b"", b"\x1b[?47h"), (b"", b"\x1b[?25l\x1b[?2004;1049h")]
+    a = w.start()
+    a.first()
+    pane = {}
+    for n, (x, y) in enumerate(ways):
+        with open(f"{w.home}/change{n}.py", "w") as f:
+            f.write(f"import os, time\nprint('latest-{n}', flush=True)\nos.write(1, {x!r})\ntime.sleep(.15)\nos.write(1, {y!r} + b'\\x1b[H\\x1b[2Jin-alternate\\r\\n')\ninput()\nos.write(1, b'\\x1b[?1049l\\x1b[?1047l\\x1b[?47l')\nprint('back-now')\n")
+        before = {p["pane"] for p in a.panes()}
+        a.act("new_tab")
+        pane[n] = w.wait(lambda: [p["pane"] for p in a.panes() if p["pane"] not in before], "a tab")[0]
+        a.shows("box$", pane[n])
+        a.send("echo first-$((1+2))\r", pane[n])
+        a.shows("first-3", pane[n])
+    a.saved()
+    for n in pane:
+        a.send(f"python3 change{n}.py\r", pane[n])
+    for n in pane:
+        a.shows("in-alternate", pane[n])
+    a.saved()
+    a.act("restart_axeterm")
+    a.ends()
+    w.wait(lambda: w.answers(a.path), "the next one", 15)
+    b = Term(w, None, a.path)
+    wrong = []
+    for n in pane:
+        b.shows("in-alternate", pane[n])
+        if not b.answer("last_run", pane=pane[n])["running"]:
+            wrong.append(f"{ways[n]}: nothing runs")
+        b.send("go\r", pane[n])
+    for n in pane:
+        b.shows("back-now", pane[n])
+        if f"latest-{n}" not in b.text(pane[n]):
+            wrong.append(f"{ways[n]}: {b.text(pane[n])!r}")
+    assert not wrong, "\n".join(wrong)
+
+
+def outputEnds(w):
+    """Where the output of a command ended is known after a restart, too: a prompt that says something is no part of it."""
+    with open(w.home + "/.bashrc", "a") as f:
+        f.write("PROMPT_COMMAND='echo ready for more'\n")
+    a = w.start()
+    one = a.first()
+    want = []
+    long = "x" * (a.answer("list")["panes"][0].get("cols") or 80)
+    for command, output in (("printf no-end", "no-end"), ("true", ""), (f"printf '{long}'", long), (f"printf 'a{long}b'", f"a{long}b"), ("echo last; false", "last")):
+        a.send(command + "\r", one)
+        w.wait(lambda: (a.answer("last_run", pane=one) or {}).get("command") == command and not a.answer("last_run", pane=one)["running"], command)
+        time.sleep(0.2)
+        r = a.answer("last_run", pane=one)
+        assert r["output"].strip() == output, r
+    a.saved()
+    a.act("restart_axeterm")
+    a.p.wait(10)
+    b = Term(w, a.p, a.path)
+    r = w.wait(lambda: b.answer("last_run", pane=one), "the next one")
+    assert r["output"].strip() == "last", r
+    assert r["exit_code"] == 1, r
+    b.send("printf again\r", one)
+    w.wait(lambda: b.answer("last_run", pane=one)["command"] == "printf again" and not b.answer("last_run", pane=one)["running"], "another command")
+    time.sleep(0.2)
+    assert b.answer("last_run", pane=one)["output"].strip() == "again"
+
+
 def arrangedAll(w):
     """An arrangement has the windows of every axeTerm, and where they were on the desktop."""
     h = Hyprland(w, 0)
@@ -2618,7 +2776,7 @@ sys.exit(255)
     w.wait(lambda: a.text(one).rstrip().endswith("box$"), "Ctrl+C to end it")
 
 
-SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, arrangedAll, arrangedPatiently, arrangedInOrder, arrangedWhoever, arrangedFromOutside, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
+SCENARIOS = {f.__name__: f for f in (quitting, withoutWindow, withoutScreen, quietChanges, zoomedAway, jobsAreKnown, tmuxGoesOn, tmuxEndedMeanwhile, agreementsHold, fullScreenIsOver, wildNumbers, commandGoesOn, picturesComeBack, inTheMiddle, signsStay, noRoomForThreads, crashing, crashingAtOnce, backAtOnce, terminating, restarting, renewing, nextOneFails, noGapBetween, onHyprland, addresses, agentsEverywhere, listedEverywhere, foundEverywhere, allInOne, gatheredHalfway, addressesGo, killedInBetween, tabsChangeHands, sameNumbers, several, leaving, dropDownFirst, dropDownLast, rightOneAnswers, withoutText, screens, fewLines, switchedOn, twoCrashes, quickRestart, longPaths, keeperGone, keeperIsSlow, fewerLines, programTwice, programAgain, staysAsSet, folded, arranged, outputEnds, goesOnWithoutText, picturesAgain, halfTheWayIn, arrangedAll, arrangedPatiently, arrangedInOrder, arrangedWhoever, arrangedFromOutside, switchedOff, programs, scripts, atOnce, fullDisk, slowDisk, startsLight, elevenWindows, writeRetry, damaged, wrongDoor, nowhere, reconnecting)}
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print(" ".join(SCENARIOS))

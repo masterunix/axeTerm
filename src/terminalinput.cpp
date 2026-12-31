@@ -290,9 +290,9 @@ QPointF TerminalView::meant(QPointF pos) const
     const int x = int(std::floor(at / cw)), y = int(std::floor((pos.y() * m_dpr - m_padY) / m_font->cellHeight()));
     if (x < 0 || x >= m_cols || y < 0 || y >= m_lines.size() || m_lines[y].order.plain()) return pos;
     const Bidi &order = m_lines[y].order;
-    const int column = order.meant(x);
-    const double in = at - x * cw;
-    return {(m_padX + column * cw + (order.back(column) ? qMax(0., cw - in - 0.01) : in)) / m_dpr, pos.y()};
+    const int column = order.first(order.meant(x)), left = order.shown(column); // both cells of one character stay side by side
+    const double in = at - left * cw, all = order.wide(column) ? 2 * cw : cw;
+    return {(m_padX + column * cw + (order.back(column) ? qMax(0., all - in - 0.01) : in)) / m_dpr, pos.y()};
 }
 
 QPoint TerminalView::cellAt(QPointF pos, bool clamp) const
@@ -354,13 +354,14 @@ static int toButton(Qt::MouseButton b)
 bool TerminalView::gestureEvent(GhosttySelectionGestureEventType type, QPointF pos, Qt::KeyboardModifiers mods)
 {
     GhosttySelectionGestureEvent ev = m_gestureEv[type];
-    const QPoint c = cellAt(pos);
+    if (type == GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_PRESS) m_blockDrag = mods & Qt::AltModifier;
+    const QPoint c = m_blockDrag ? QPoint(qBound(0, int(std::floor((pos.x() * m_dpr - m_padX) / m_font->cellWidth())), m_cols - 1), cellAt(pos).y()) : cellAt(pos);
     GhosttyPoint pt{};
     pt.tag = GHOSTTY_POINT_TAG_VIEWPORT;
     pt.value.coordinate = {uint16_t(c.x()), uint32_t(c.y())};
     GhosttyGridRef ref{};
     if (ghostty_terminal_grid_ref(m_term, pt, &ref) != GHOSTTY_SUCCESS) return false;
-    pos = meant(pos);
+    if (!m_blockDrag) pos = meant(pos);
     const GhosttySurfacePosition p{pos.x() * m_dpr, pos.y() * m_dpr};
     if (type != GHOSTTY_SELECTION_GESTURE_EVENT_TYPE_AUTOSCROLL_TICK)
         ghostty_selection_gesture_event_set(ev, GHOSTTY_SELECTION_GESTURE_EVENT_OPT_REF, &ref);
@@ -633,12 +634,50 @@ void TerminalView::setSelection(const GhosttySelection *s)
     damage(true);
 }
 
+// The pieces of a block, row by row, in the order in which they are read. turned: in one of them text runs from right to left. There it may be several,
+// and not in the columns that the core takes for it.
+QList<QList<GhosttySelection>> TerminalView::blockRows(const GhosttySelection &s, bool *turned) const
+{
+    QList<QList<GhosttySelection>> all;
+    GhosttyPointCoordinate a{}, b{};
+    if (ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS || ghostty_terminal_point_from_grid_ref(m_term, &s.end, GHOSTTY_POINT_TAG_SCREEN, &b) != GHOSTTY_SUCCESS) return all;
+    const int left = qMin(a.x, b.x), right = qMax(a.x, b.x);
+    const auto at = [this](int x, uint32_t y, GhosttyGridRef *r) { GhosttyPoint pt{}; pt.tag = GHOSTTY_POINT_TAG_SCREEN; pt.value.coordinate = {uint16_t(x), y}; return ghostty_terminal_grid_ref(m_term, pt, r) == GHOSTTY_SUCCESS; };
+    for (uint32_t y = qMin(a.y, b.y); y <= qMax(a.y, b.y); ++y) {
+        const Bidi order = orderAt(y);
+        QList<GhosttySelection> parts;
+        *turned |= !order.plain();
+        if (!order.plain()) for (int x = 0; x < m_cols; ++x) {
+            const auto in = [&](int c) { const int f = order.first(c), p = order.shown(f); return (p >= left && p <= right) || (order.wide(f) && p + 1 >= left && p + 1 <= right); };
+            if (!in(x)) continue;
+            int to = x;
+            while (to + 1 < m_cols && in(to + 1)) ++to;
+            GhosttySelection p = s;
+            p.rectangle = false;
+            if (at(x, y, &p.start) && at(to, y, &p.end)) parts << p;
+            x = to;
+        } else {
+            GhosttySelection p = s;
+            p.rectangle = false;
+            if (at(left, y, &p.start) && at(right, y, &p.end)) parts << p;
+        }
+        all << parts;
+    }
+    return all;
+}
+
 QString TerminalView::selectionText(const GhosttySelection *s) const
 {
     GhosttySelection current{};
     if (!s) {
         if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &current) != GHOSTTY_SUCCESS) return {};
         s = &current;
+    }
+    bool turned = false;
+    if (const auto rows = s->rectangle ? blockRows(*s, &turned) : QList<QList<GhosttySelection>>(); turned) {
+        QStringList l;
+        for (const auto &parts : rows) { QString row; for (const GhosttySelection &p : parts) row += selectionText(&p); l << row; }
+        return l.join('\n');
     }
     GhosttyFormatter f = nullptr;
     if (ghostty_formatter_terminal_new(nullptr, &f, m_term) != GHOSTTY_SUCCESS) return {};
@@ -661,9 +700,27 @@ QString TerminalView::selectionText(const GhosttySelection *s) const
 
 void TerminalView::copy()
 {
+    checkSelection();
     if (!m_hasSelection) return;
     put(selectionText(nullptr));
-    if (config()->value("selection-clear-on-copy").toBool()) setSelection(nullptr);
+    if (!config()->value("selection-clear-on-copy").toBool()) return;
+    GhosttySelection s{};
+    const bool stays = m_copyMode && ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) == GHOSTTY_SUCCESS;
+    setSelection(nullptr);
+    if (!stays) return;
+    s.start = s.end; // the keyboard goes on from where it is
+    m_copyAnchored = false;
+    selectAt(s);
+}
+
+// Another screen takes the selection with it, and so does what is printed over it. Nobody tells.
+void TerminalView::checkSelection()
+{
+    GhosttySelection s{};
+    if (!m_hasSelection || ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) == GHOSTTY_SUCCESS) return;
+    m_hasSelection = false;
+    QMetaObject::invokeMethod(this, &TerminalView::selectionChanged, Qt::QueuedConnection);
+    damage(true);
 }
 
 void TerminalView::put(const QString &text)
@@ -715,18 +772,23 @@ void TerminalView::startCopyMode()
 {
     if (m_copyMode) return;
     m_copyMode = true;
+    checkSelection();
     m_copyAnchored = m_hasSelection;
-    if (!m_hasSelection) {
-        uint16_t x = 0, y = 0;
-        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
-        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
-        GhosttyPoint pt{};
-        pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
-        pt.value.coordinate = {x, y};
-        GhosttySelection s{};
-        if (ghostty_terminal_grid_ref(m_term, pt, &s.start) == GHOSTTY_SUCCESS) { s.end = s.start; selectAt(s); }
-    }
+    if (!m_hasSelection) beginAtCursor();
     emit flagsChanged();
+}
+
+void TerminalView::beginAtCursor()
+{
+    m_copyAnchored = false;
+    uint16_t x = 0, y = 0;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+    GhosttyPoint pt{};
+    pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+    pt.value.coordinate = {x, y};
+    GhosttySelection s{};
+    if (ghostty_terminal_grid_ref(m_term, pt, &s.start) == GHOSTTY_SUCCESS) { s.end = s.start; selectAt(s); }
 }
 
 void TerminalView::copyModeKey(QKeyEvent *e)
@@ -734,6 +796,8 @@ void TerminalView::copyModeKey(QKeyEvent *e)
     const QString t = e->text();
     const bool ctrl = e->modifiers() & kCtrl;
     const int k = e->key();
+    checkSelection();
+    if (!m_hasSelection) beginAtCursor(); // it went with what was on the screen
     auto leave = [&] { m_copyMode = false; setSelection(nullptr); emit flagsChanged(); };
     if (k == Qt::Key_Escape || t == "q" || (ctrl && k == Qt::Key_C)) leave();
     else if (t == "y" || k == Qt::Key_Return || k == Qt::Key_Enter) { put(selectionText(nullptr)); leave(); }
@@ -799,9 +863,14 @@ QString TerminalView::wordAtCursor() const
 {
     if (!m_cursor.viewport_has_value) return {};
     static const QRegularExpression word("[\\w./~@%+-]+$", QRegularExpression::UseUnicodePropertiesOption);
-    const Line l = lineText(m_cursor.viewport_y, m_cursor.viewport_y);
-    const int at = unitAt(l, m_cursor.viewport_y * m_cols + m_cursor.viewport_x);
-    return word.match(at < 0 ? l.text : l.text.left(at)).captured();
+    const Line l = lineAt(m_cursor.viewport_y); // it may have begun in the row above
+    // In the last column the cursor stays over the letter that was typed there, until the next one comes.
+    bool full = false;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP, &full);
+    const int cell = m_cursor.viewport_y * m_cols + m_cursor.viewport_x;
+    qsizetype at = 0;
+    while (at < l.cells.size() && (full ? l.cells[at].first <= cell : l.cells[at].second < cell)) ++at;
+    return word.match(l.text.left(at)).captured();
 }
 
 QStringList TerminalView::completions() const
@@ -826,9 +895,10 @@ QVariantList TerminalView::find(const QString &needle, int limit) const
 {
     QVariantList l;
     if (needle.isEmpty()) return l;
+    QHash<QString, int> seen;
     const QStringList lines = screenText().split('\n');
     for (qsizetype i = lines.size(); i-- > 0 && l.size() < limit;)
-        if (lines[i].contains(needle, Qt::CaseInsensitive)) l << lines[i].simplified().left(200);
+        if (lines[i].contains(needle, Qt::CaseInsensitive)) { const QString line = lines[i].simplified().left(200); l << QVariantMap{{"line", line}, {"same", seen[line]++}}; }
     return l;
 }
 
@@ -887,6 +957,18 @@ bool TerminalView::outputOf(const Mark &m, GhosttySelection &out, uint32_t until
         GhosttySelection s{};
         if (ghostty_terminal_grid_ref(m_term, pt, &ref) != GHOSTTY_SUCCESS) return false;
         if (ghostty_terminal_select_output(m_term, &ref, &s) != GHOSTTY_SUCCESS) continue;
+        GhosttyPointCoordinate end{}, first{}, last{};
+        if (m.end && ghostty_tracked_grid_ref_point(m.end, GHOSTTY_POINT_TAG_SCREEN, &end) == GHOSTTY_SUCCESS
+            && ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &first) == GHOSTTY_SUCCESS
+            && ghostty_terminal_point_from_grid_ref(m_term, &s.end, GHOSTTY_POINT_TAG_SCREEN, &last) == GHOSTTY_SUCCESS) {
+            // What follows is from the shell: a sign for a line without an end, or what is to be done at every prompt
+            qint64 cell = qint64(end.y) * m_cols + end.x - (m.whole ? 0 : 1);
+            if (cell < qint64(first.y) * m_cols + first.x) return false;
+            if (cell < qint64(last.y) * m_cols + last.x) {
+                pt.value.coordinate = {uint16_t(cell % m_cols), uint32_t(cell / m_cols)};
+                if (ghostty_terminal_grid_ref(m_term, pt, &s.end) != GHOSTTY_SUCCESS) return false;
+            }
+        }
         out = s;
         return true;
     }
@@ -987,12 +1069,12 @@ bool TerminalView::selectOutput()
 }
 
 // What was typed at a prompt. The cells know which they are.
-bool TerminalView::commandOf(const Mark &m, GhosttySelection &out) const
+bool TerminalView::commandOf(const Mark &m, GhosttySelection &out, uint32_t until) const // until: the row of the next prompt
 {
     GhosttyPointCoordinate at{};
     if (ghostty_tracked_grid_ref_point(m.ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return false;
     bool found = false;
-    for (uint32_t y = at.y; y < at.y + 500; ++y) {
+    for (uint32_t y = at.y; y < until; ++y) {
         bool typed = false, printed = false;
         for (int x = 0; x < m_cols; ++x) {
             GhosttyPoint pt{};
@@ -1018,12 +1100,12 @@ bool TerminalView::commandOf(const Mark &m, GhosttySelection &out) const
 
 bool TerminalView::selectCommand()
 {
-    int looked = 0;
-    for (auto it = m_marks.rbegin(); it != m_marks.rend() && looked < 2; ++it) {
-        if (it->manual) continue;
-        ++looked;
+    uint32_t below = UINT32_MAX;
+    for (auto it = m_marks.rbegin(); it != m_marks.rend(); ++it) { // at some prompts nothing was typed
+        GhosttyPointCoordinate at{};
+        if (it->manual || ghostty_tracked_grid_ref_point(it->ref, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) continue;
         GhosttySelection s{};
-        if (!commandOf(*it, s)) continue;
+        if (!commandOf(*it, s, std::exchange(below, at.y))) continue;
         setSelection(&s);
         return true;
     }
@@ -1220,7 +1302,7 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
     const int at = unitAt(line, cell.y() * m_cols + cell.x());
     if (at < 0) return {};
     static const QString shapes = QStringLiteral(
-        R"((?:https?://|file://|mailto:)[^\s<>"'`│┃║]+|(?<![\w./~-])(?:~|\.{1,2})?/[\w.+@%-]+(?:/[\w.+@%-]+)*(?::\d+)?)"
+        R"((?i:https?://|file://|mailto:)[^\s<>"'`│┃║]+|(?<![\w./~-])(?:~|\.{1,2})?/[\w.+@%-]+(?:/[\w.+@%-]+)*(?::\d+)?)"
         // As compilers and grep print them. Only what exists is a link.
         R"(|(?<![\w./~-])[\w.+@%-]+(?:/[\w.+@%-]+)+(?::\d+)?|(?<![\w./~-])[\w+@%-][\w.+@%-]*\.\w+:\d+)");
     // Letters of any script first. Chinese and others leave no space around a name, so then only ours.
@@ -1231,7 +1313,7 @@ QString TerminalView::linkAt(QPoint cell, QList<Span> *spans) const
         m = trimmedLink(match.captured());
         const int from = int(match.capturedStart()), to = from + int(m.size()) - 1;
         if (at < from || at > to) continue;
-        if (!m.contains("://") && !m.startsWith("mailto:")) {
+        if (!m.contains("://") && !m.startsWith("mailto:", Qt::CaseInsensitive)) {
             if (!m_sshHost.isEmpty()) return {}; // it is over there
             QString path = m;
             static const QRegularExpression behind(":(\\d+)$");
@@ -1278,6 +1360,43 @@ void TerminalView::search(const QString &needle)
     searchTick();
 }
 
+void TerminalView::searchFor(const QString &needle, const QString &line, int same)
+{
+    m_searchLine = line;
+    m_searchSame = same;
+    search(needle);
+}
+
+// By what it says, not by its number: more may have been printed since somebody looked at the list.
+void TerminalView::goToSearchedLine()
+{
+    const QString line = std::exchange(m_searchLine, {});
+    if (line.isEmpty() || !m_searchTotal) return;
+    qint64 before = -1;
+    int same = m_searchSame;
+    QElapsedTimer t;
+    t.start();
+    for (int i = 0; i < m_searchTotal && t.elapsed() < 300; ++i) {
+        GhosttySelection s{};
+        GhosttyPointCoordinate at{};
+        if (ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &s) != GHOSTTY_SUCCESS || ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &at) != GHOSTTY_SUCCESS) return;
+        uint32_t first = at.y, last = at.y;
+        while (first > 0 && wraps(GHOSTTY_POINT_TAG_SCREEN, first - 1)) --first;
+        while (wraps(GHOSTTY_POINT_TAG_SCREEN, last)) ++last;
+        if (before != first) {
+            before = first;
+            GhosttySelection whole = s;
+            GhosttyPoint pt{};
+            pt.tag = GHOSTTY_POINT_TAG_SCREEN;
+            pt.value.coordinate = {0, first};
+            const bool begins = ghostty_terminal_grid_ref(m_term, pt, &whole.start) == GHOSTTY_SUCCESS;
+            pt.value.coordinate = {uint16_t(m_cols - 1), last};
+            if (begins && ghostty_terminal_grid_ref(m_term, pt, &whole.end) == GHOSTTY_SUCCESS && selectionText(&whole).simplified().left(200) == line && same-- <= 0) break;
+        }
+        ghostty_search_select_next(m_search);
+    }
+}
+
 void TerminalView::searchTick()
 {
     if (!m_search) return;
@@ -1298,6 +1417,10 @@ void TerminalView::searchTick()
         has = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == GHOSTTY_SUCCESS;
     }
     m_searchTotal = int(total);
+    if (st == GHOSTTY_SEARCH_STATUS_COMPLETE && !m_searchLine.isEmpty()) {
+        goToSearchedLine();
+        has = ghostty_search_get(m_search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &index) == GHOSTTY_SUCCESS;
+    }
     m_searchIndex = has && total ? int(index) + 1 : 0;
     emit searchChanged();
     damage(true);
@@ -1318,6 +1441,7 @@ void TerminalView::endSearch()
     m_search = nullptr;
     m_matchSpans.clear();
     m_searchTotal = m_searchIndex = 0;
+    m_searchLine.clear();
     emit searchChanged();
     damage(true);
 }

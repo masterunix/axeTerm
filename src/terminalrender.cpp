@@ -215,7 +215,7 @@ TerminalView::~TerminalView()
     m_pty.reset();
     (void)m_parked.release(); // it belongs to another axeTerm, and would end with this one
     if (m_search) ghostty_search_free(m_search);
-    for (const Mark &m : m_marks) ghostty_tracked_grid_ref_free(m.ref);
+    for (const Mark &m : m_marks) drop(m);
     for (const Stamp &s : m_times) ghostty_tracked_grid_ref_free(s.ref);
     if (m_watched) ghostty_tracked_grid_ref_free(m_watched);
     for (auto e : m_gestureEv) ghostty_selection_gesture_event_free(e);
@@ -605,6 +605,29 @@ Bidi TerminalView::orderOf(const Line &l) const
     return Bidi(row);
 }
 
+Bidi TerminalView::orderAt(uint32_t row) const
+{
+    if (!config()->value("right-to-left").toBool()) return {};
+    QList<Bidi::Cell> all(m_cols);
+    bool any = false;
+    for (int x = 0; x < m_cols; ++x) {
+        GhosttyPoint pt{};
+        pt.tag = GHOSTTY_POINT_TAG_SCREEN;
+        pt.value.coordinate = {uint16_t(x), row};
+        GhosttyGridRef r{};
+        GhosttyCell c = 0;
+        uint32_t cp = 0;
+        GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+        if (ghostty_terminal_grid_ref(m_term, pt, &r) != GHOSTTY_SUCCESS || ghostty_grid_ref_cell(&r, &c) != GHOSTTY_SUCCESS) return {};
+        ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+        ghostty_cell_get(c, GHOSTTY_CELL_DATA_WIDE, &wide);
+        if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) { all[x] = {U' ', wide == GHOSTTY_CELL_WIDE_SPACER_HEAD}; continue; }
+        all[x] = {cp >= 0x20 ? char32_t(cp) : U' ', wide == GHOSTTY_CELL_WIDE_WIDE ? 2 : 1};
+        any |= Bidi::matters(all[x].c);
+    }
+    return any ? Bidi(all) : Bidi();
+}
+
 bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const GhosttyRenderStateRowSelection *sel, Line line, bool ordered)
 {
     Row &row = m_lines[y];
@@ -757,7 +780,7 @@ bool TerminalView::buildRow(int y, GhosttyRenderStateRowCells cells, const Ghost
             if (const QColor &own = s.current ? m_look.searchSelectedText : m_look.searchText; own.isValid()) f = own;
             ownBg = true;
         }
-        if (sel && x >= sel->start_x && x <= sel->end_x) {
+        if (const int at = m_blockChosen ? order.shown(x) : x; sel && at >= sel->start_x && at <= sel->end_x) {
             b = theme.selectionBackground.isValid() ? theme.selectionBackground : q(col.foreground);
             f = theme.selectionForeground.isValid() ? theme.selectionForeground : theme.selectionBackground.isValid() ? f : q(col.background);
             ownBg = true;
@@ -1003,11 +1026,6 @@ void TerminalView::updatePolish()
     m_blinkDrawn = m_blinkOn;
     const QRectF cursorWas = m_cursor.viewport_has_value && m_cursor.visible ? cursorRect() : QRectF();
     m_cursor = cur;
-    if (m_look.trail && cursorWas.isValid() && cur.visible && cur.viewport_has_value && hasActiveFocus()) {
-        const QRectF now = cursorRect();
-        if (std::abs(now.x() - cursorWas.x()) > 2.5 * now.width() || std::abs(now.y() - cursorWas.y()) > 0.5 * now.height()) emit cursorJumped(cursorWas, now);
-    }
-    if (const QRectF now = cursorRect(); now != m_cursorShown) { m_cursorShown = now; emit cursorRectChanged(); }
     uint16_t rows = 0, cols = 0;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROWS, &rows);
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
@@ -1042,6 +1060,8 @@ void TerminalView::updatePolish()
         if (before || !m_matchSpans.isEmpty()) m_all = true;
     }
 
+    GhosttySelection chosen{};
+    m_blockChosen = m_hasSelection && ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &chosen) == GHOSTTY_SUCCESS && chosen.rectangle;
     const bool everything = m_all || dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL;
     ghostty_render_state_get(m_state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &m_rowIt);
     bool changed = everything || cursorMoved;
@@ -1059,7 +1079,11 @@ void TerminalView::updatePolish()
         const Line whole = m_look.highlights.isEmpty() ? text() : line;
         if (cells()) buildRow(y, m_cellIt, selected ? &sel : nullptr, whole, true);
     }
-    if (const QRectF now = cursorRect(); now != m_cursorShown) { m_cursorShown = now; emit cursorRectChanged(); } // the order of its row may be another one
+    // Only now: the order of its row may be another one
+    const QRectF cursorNow = cursorRect();
+    if (m_look.trail && cursorWas.isValid() && cur.visible && cur.viewport_has_value && hasActiveFocus()
+        && (std::abs(cursorNow.x() - cursorWas.x()) > 2.5 * cursorNow.width() || std::abs(cursorNow.y() - cursorWas.y()) > 0.5 * cursorNow.height())) emit cursorJumped(cursorWas, cursorNow);
+    if (cursorNow != m_cursorShown) { m_cursorShown = cursorNow; emit cursorRectChanged(); }
     if (const bool blink = isVisible() && std::any_of(m_lines.cbegin(), m_lines.cend(), [](const Row &r) { return r.blinks; }); blink != m_textBlink.isActive()) {
         blink ? m_textBlink.start() : m_textBlink.stop();
         if (!blink) m_textBlinkOn = true;

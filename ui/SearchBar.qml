@@ -22,7 +22,7 @@ Rectangle {
         input.selectAll()
         if (input.text) term.search(input.text)
     }
-    function look(text) { input.text = text; term.search(text) }
+    function look(text, line, same) { input.text = text; if (line) term.searchFor(text, line, same || 0); else term.search(text) } // and there to this line
     function hide() { if (!open) return; open = false; if (term) term.endSearch(); closed() }
 
     TextInput {

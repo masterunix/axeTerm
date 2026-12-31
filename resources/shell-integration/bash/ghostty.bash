@@ -124,10 +124,11 @@ fi
 # This is set to 1 when we're executing a command so that we don't
 # send prompt marks multiple times.
 _ghostty_executing=""
-_ghostty_last_reported_cwd=""
 
 function __ghostty_precmd() {
   local ret="${1:-$?}"
+  # axeTerm: without promptvars PS0 calls nobody who could take our marks off again, so they are only put back when somebody else did that.
+  if ! builtin shopt -q promptvars && [[ "$PS1" != *'133;P;k=i'* ]]; then _ghostty_executing=""; fi
   if test "$_ghostty_executing" != "0"; then
     _GHOSTTY_SAVE_PS1="$PS1"
     _GHOSTTY_SAVE_PS2="$PS2"
@@ -184,8 +185,8 @@ function __ghostty_precmd() {
   # unfortunately bash provides no hooks to detect cwd changes
   # in particular this means cwd reporting will not happen for a
   # command like cd /test && cat. PS0 is evaluated before cd is run.
-  if [[ "$_ghostty_last_reported_cwd" != "$PWD" ]]; then
-    _ghostty_last_reported_cwd="$PWD"
+  # axeTerm: at every prompt, because a program may have reported a folder of its own.
+  if true; then
     # Remove control bytes from the hostname and directory before sending
     # them. A directory name that contains a raw ESC or BEL byte could
     # otherwise end our OSC 7 early and start a sequence of its own, such
@@ -218,18 +219,38 @@ function __ghostty_preexec() {
     builtin printf "\e]2;%s\a" "${cmd//[[:cntrl:]]/}"
   fi
 
-  # End of input, start of output.
-  builtin printf "\e]133;C;\a"
+  # End of input, start of output. axeTerm: with the command, or it had to be read off the screen, where lines are cut and tabs are spaces.
+  # A mark of more than 2048 bytes is not taken at all, so a longer command goes ahead by itself.
+  if (( ${#cmd} < 30000 )); then
+    cmd=${cmd//%/%25} cmd=${cmd//;/%3B}
+    cmd=${cmd//$'\n'/%0A} cmd=${cmd//$'\t'/%09}
+    [[ "$cmd" == *[[:cntrl:]]* ]] && cmd=
+    builtin local LC_ALL=C # bytes from here on
+    if (( ${#cmd} >= 1900 )); then builtin printf "\e]7717;command;%s\a" "$cmd"; cmd=; fi
+  else
+    cmd=
+  fi
+  builtin printf "\e]133;C;%s\a" "${cmd:+cmdline_url=$cmd}"
   _ghostty_executing=1
 }
 
 if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then
+  # axeTerm: the last entry of the history is this command only if it was not there at the prompt. Some are kept out of it
+  # (HISTCONTROL, HISTIGNORE), and there may be no history at all: the command runs all the same.
+  if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 3) )); then
+    builtin eval '__axeterm_entry() { _axeterm_entry=${ LC_ALL=C HISTTIMEFORMAT="" builtin history 1; }; }' # no process for it
+  else
+    __axeterm_entry() { _axeterm_entry=$(LC_ALL=C HISTTIMEFORMAT='' builtin history 1); }
+  fi
   __ghostty_preexec_hook() {
-    builtin local cmd
-    cmd=$(LC_ALL=C HISTTIMEFORMAT='' builtin history 1)
-    cmd="${cmd#*[[:digit:]][* ] }"  # remove leading history number
-    [[ -n "$cmd" ]] && __ghostty_preexec "$cmd"
+    builtin local before="${_axeterm_entry-}" cmd=
+    __axeterm_entry
+    [[ "$_axeterm_entry" != "$before" ]] && cmd="${_axeterm_entry#*[[:digit:]][* ] }"  # remove leading history number
+    __ghostty_preexec "$cmd"
   }
+
+  # axeTerm: what is written from here on is not from the command, but from whatever is done at every prompt
+  __axeterm_ended() { builtin printf '\e]7717;end\a'; }
 
   # Bash 5.1+ restores the command status for each PROMPT_COMMAND array entry.
   # Scalar values need to save and restore it before existing commands run.
@@ -242,16 +263,21 @@ if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )
     builtin unset __ghostty_status
     __ghostty_precmd "$ret"
 
+    __axeterm_entry
+
     # Append preexec hook to PS0 if not already present.
     # Use function substitution in 5.3+, otherwise command substitution.
-    if [[ "$PS0" != *"__ghostty_preexec_hook"* ]]; then
-      if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 3) )); then
-        # shellcheck disable=SC2016
-        PS0+='${ __ghostty_preexec_hook; }'
-      else
-        # shellcheck disable=SC2016
-        PS0+='$(__ghostty_preexec_hook >/dev/tty)'
-      fi
+    # axeTerm: without promptvars neither is done, but shown. Then there is only the mark itself.
+    # shellcheck disable=SC2016
+    builtin local call='$(__ghostty_preexec_hook >/dev/tty)' mark='\e]133;C;\a'
+    # shellcheck disable=SC2016
+    if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 3) )); then call='${ __ghostty_preexec_hook; }'; fi
+    if builtin shopt -q promptvars; then
+      PS0="${PS0//"$mark"/}"
+      [[ "$PS0" == *"__ghostty_preexec_hook"* ]] || PS0+="$call"
+    else
+      PS0="${PS0//"$call"/}"
+      [[ "$PS0" == *"$mark"* ]] || PS0+="$mark"
     fi
   }
 
@@ -272,9 +298,11 @@ if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )
         PROMPT_COMMAND="__ghostty_hook 2>/dev/null"
       fi
     elif [[ $(builtin declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then
+      # Before 5.1 only the first entry is run.
+      if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then PROMPT_COMMAND=("__axeterm_ended 2>/dev/null" "${PROMPT_COMMAND[@]}"); fi
       PROMPT_COMMAND+=("__ghostty_hook 2>/dev/null")
     else
-      PROMPT_COMMAND='__ghostty_status=$?;if builtin declare -F __ghostty_restore_status >/dev/null;then __ghostty_restore_status "$__ghostty_status";else (exit "$__ghostty_status");fi;'"${PROMPT_COMMAND}"
+      PROMPT_COMMAND='__ghostty_status=$?;__axeterm_ended 2>/dev/null;if builtin declare -F __ghostty_restore_status >/dev/null;then __ghostty_restore_status "$__ghostty_status";else (exit "$__ghostty_status");fi;'"${PROMPT_COMMAND}"
       [[ "${PROMPT_COMMAND}" =~ (\;[[:space:]]*|$'\n')$ ]] || PROMPT_COMMAND+=";"
       PROMPT_COMMAND+="__ghostty_hook 2>/dev/null"
     fi

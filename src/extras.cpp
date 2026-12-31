@@ -56,7 +56,7 @@ void TerminalView::forgetMarks()
 {
     for (auto it = m_marks.begin(); it != m_marks.end();) {
         if (!it->manual) { ++it; continue; }
-        ghostty_tracked_grid_ref_free(it->ref);
+        drop(*it);
         it = m_marks.erase(it);
     }
     damage(true);
@@ -85,7 +85,7 @@ QString TerminalView::trimmedLink(QString m)
 
 QStringList TerminalView::links() const
 {
-    static const QRegularExpression re(R"((?:https?://|mailto:)[^\s<>"'`│┃║]+)");
+    static const QRegularExpression re(R"((?i:https?://|mailto:)[^\s<>"'`│┃║]+)");
     QStringList l;
     for (auto it = re.globalMatch(screenText()); it.hasNext();) {
         const QString m = trimmedLink(it.next().captured());
@@ -641,13 +641,13 @@ bool TerminalView::smartSelect(int column, int row)
     const int at = unitAt(line, row * m_cols + column);
     if (at < 0) return false;
     static const QStringList known = {
-        R"([a-z][a-z0-9+.-]*://[^\s<>"'`]+)", R"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)",
+        R"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"'`│┃║]+)", R"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)",
         R"((?:~|\.{1,2})?/?[\w.+@%-]+(?:/[\w.+@%-]+)+/?(?::\d+)*)", R"re("([^"]+)")re", R"((?<!\w)'([^']+)'(?!\w))", R"(`([^`]+)`)"};
     const QStringList own = config()->list("smart-select");
     for (qsizetype i = 0; i < own.size() + known.size(); ++i) {
         const bool ours = i >= own.size();
         const QString rule = ours ? known[i - own.size()] : own[i];
-        for (auto it = QRegularExpression(rule, ours ? QRegularExpression::UseUnicodePropertiesOption : QRegularExpression::NoPatternOption).globalMatch(line.text); it.hasNext();) {
+        for (auto it = QRegularExpression(rule, ours ? QRegularExpression::UseUnicodePropertiesOption : QRegularExpression::NoPatternOption).globalMatch(line.text.first(line.written)); it.hasNext();) { // "$" is behind the last letter
             const auto m = it.next();
             const int part = ours ? m.lastCapturedIndex() : 0; // what is quoted, without the quotes
             const int from = int(m.capturedStart(part)), to = from + int(ours && rule == known[0] ? trimmedLink(m.captured()).size() : m.capturedLength(part)) - 1;
@@ -692,6 +692,7 @@ QString TerminalView::shownLine(const QByteArray &raw) const
     }
     QStringList cells; // what stands in each; the rest of one that takes several is empty
     qsizetype at = 0;
+    bool full = false;
     const auto cut = [&](qsizetype i) { // of a wide one that goes in part, nothing is left
         if (i <= 0 || i >= cells.size() || !cells[i].isEmpty()) return;
         qsizetype from = i, to = i;
@@ -728,26 +729,48 @@ QString TerminalView::shownLine(const QByteArray &raw) const
             }
         }
     };
+    const auto last = [&](qsizetype begin) { return cells.size() <= begin + m_cols; }; // nothing below this row
+    const auto clear = [&](qsizetype a, qsizetype b, qsizetype begin) { // up to the end of the row there is nothing any more
+        if (b >= begin + m_cols && last(begin)) { cut(a); if (a < cells.size()) cells.resize(a); } else blank(a, b);
+    };
     qsizetype from = 0;
     for (auto it = codes.globalMatch(line); it.hasNext();) {
         const auto m = it.next();
         write(QStringView(line).sliced(from, m.capturedStart() - from));
+        const bool edge = at > 0 && at % m_cols == 0 && (m.capturedStart() > from || full); // it stays in the last column until the next letter comes
         from = m.capturedEnd();
         const QChar c = m.capturedView()[0], what = m.hasCaptured(2) ? m.capturedView(2)[0] : QChar();
-        const qsizetype given = m.capturedView(1).toString().section(';', 0, 0).toInt(), n = qBound(1, given, 9999), rowEnd = (at / m_cols + 1) * m_cols - 1;
-        if (c == '\r') at = 0;
-        else if (c == '\b') at = qMax<qsizetype>(0, at - 1);
-        else if (c == '\t') { if (at >= cells.size()) put(QStringLiteral("\t"), int(8 - at % 8)); else at = (at / 8 + 1) * 8; }
-        else if (what.isNull()) continue;
-        else if (what == 'C') at = qMax(at, qMin(at + n, rowEnd));
-        else if (what == 'D') at = qMax<qsizetype>(0, at - n);
-        else if (what == 'G' || what == '`') at = qMin<qsizetype>(n, m_cols) - 1;
-        else if (what == 'X') blank(at, at + n);
-        else if (what == 'P') { if (at < cells.size()) { cut(at); cut(at + n); cells.remove(at, qMin(n, cells.size() - at)); } }
-        else if (what == '@') { if (at < cells.size()) { cut(at); cells.insert(at, qMin<qsizetype>(n, m_cols), QStringLiteral(" ")); } }
-        else if (!given) { cut(at); if (at < cells.size()) cells.resize(at); } // J and K: the rest of it
-        else if (given == 1) blank(0, at + 1);
-        else cells.clear();
+        const qsizetype given = m.capturedView(1).toString().section(';', 0, 0).toInt(), n = qBound(1, given, 9999), now = edge ? at - 1 : at, begin = now / m_cols * m_cols, end = begin + m_cols;
+        full = false;
+        if (c == '\r') at = begin;
+        else if (c == '\b') at = qMax(begin, now - 1);
+        else if (c == '\t') { if (at >= cells.size()) put(QStringLiteral("\t"), int(8 - (at - begin) % 8)); else at = qMin(end - 1, begin + ((now - begin) / 8 + 1) * 8); }
+        else if (what.isNull()) full = edge; // colors and the like move nothing
+        else if (what == 'C') at = qMin(now + n, end - 1);
+        else if (what == 'D') at = qMax(begin, now - n);
+        else if (what == 'G' || what == '`') at = begin + qMin<qsizetype>(n, m_cols) - 1;
+        else if (what == 'X') { blank(now, qMin(now + n, end)); at = now; }
+        else if (what == 'P' || what == '@') {
+            at = now;
+            if (now >= cells.size()) continue;
+            const qsizetype stop = qMin(cells.size(), end), count = qMin(n, stop - now);
+            cut(now);
+            if (what == 'P') {
+                cut(now + count);
+                cut(stop);
+                cells.remove(now, count);
+                if (stop == end && cells.size() > stop - count) cells.insert(stop - count, count, QStringLiteral(" "));
+            } else {
+                const qsizetype more = qMin(n, end - now), over = qMax<qsizetype>(0, stop + more - end);
+                cut(stop - over);
+                cells.remove(stop - over, over);
+                cells.insert(now, more, QStringLiteral(" "));
+            }
+        }
+        else if (what == 'K') { given == 0 ? clear(now, end, begin) : given == 1 ? blank(begin, now + 1) : clear(begin, end, begin); at = now; full = edge; }
+        else if (given == 0) { cut(now); if (now < cells.size()) cells.resize(now); at = now; } // J: the rest of the screen
+        else if (given == 1) { blank(0, now + 1); at = now; }
+        else { cells.clear(); at = now; }
     }
     write(QStringView(line).sliced(from));
     return cells.join(QString());
@@ -791,6 +814,20 @@ void TerminalView::logSize(int cols, int rows)
 {
     if (!m_log.isOpen() || m_logFormat != "asciinema") return;
     m_log.write(QJsonDocument(QJsonArray{double(m_logClock.elapsed()) / 1000, "r", QString("%1x%2").arg(cols).arg(rows)}).toJson(QJsonDocument::Compact) + '\n');
+    logHolds();
+}
+
+// Whether all of it has reached the file. If not, that is the end of it, and somebody has to know: they count on it.
+bool TerminalView::logHolds()
+{
+    if (m_log.flush() && m_log.error() == QFileDevice::NoError) return true;
+    const QString why = tr("Stopped recording into %1: %2").arg(m_log.fileName(), m_log.errorString());
+    m_logLine.clear();
+    m_logPart = false;
+    m_log.close();
+    QMetaObject::invokeMethod(this, [this, why] { emit said(why); emit flagsChanged(); }, Qt::QueuedConnection);
+    if (auto *s = Session::instance()) s->touch();
+    return false;
 }
 
 void TerminalView::writeLog(const char *data, size_t len)
@@ -812,7 +849,7 @@ void TerminalView::writeLog(const char *data, size_t len)
             else if (m_logLine.size() > (64 << 20)) m_logLine.clear(); // a picture, at best
         }
     } else m_log.write(data, qint64(len));
-    m_log.flush(); // a log is for when things go wrong
+    logHolds(); // a log is for when things go wrong
 }
 
 void TerminalView::closeLog()
@@ -821,7 +858,7 @@ void TerminalView::closeLog()
     // The last line may well have no end yet.
     if (m_logFormat == "plain" && (m_logPart || !shownLine(m_logLine).isEmpty())) logLine(m_logLine, true);
     m_logLine.clear();
-    m_log.close();
+    if (logHolds()) m_log.close();
 }
 
 void TerminalView::archive() const

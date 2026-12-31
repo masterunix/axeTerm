@@ -118,7 +118,7 @@ Session::Session(App *app) : QObject(app), m_app(app)
             m_written.clear();
             begin(m_kind, m_start);
             if (!on()) return;
-            for (TerminalView *t : std::as_const(TerminalView::panes())) { t->holdAgain(); t->touchSaved(); }
+            for (TerminalView *t : std::as_const(TerminalView::panes())) { t->forgetPictures(); t->holdAgain(); t->touchSaved(); }
             touch();
         }
         if (!on()) return;
@@ -345,7 +345,7 @@ void Session::saveText(TerminalView *t, bool last)
             data += packed;
         }
         return images.isEmpty() ? QByteArray() : QJsonDocument(QJsonObject{{"images", images}}).toJson(QJsonDocument::Compact) + '\n' + data;
-    });
+    }, [id](bool ok) { if (auto *t = ok ? nullptr : TerminalView::panes().value(id)) t->forgetPictures(); });
     // It counts as saved since it was asked for. If that was wrong, it is due again, also when nothing more is printed.
     write(alternate ? id + ".alt" : id, [text] { return qCompress(text, 3); }, [this, id](bool ok) {
         m_trouble = !ok;
@@ -378,6 +378,7 @@ void Session::write(const QString &name, const std::function<QByteArray()> &what
 void Session::dropTexts()
 {
     m_soon.clear();
+    for (TerminalView *t : std::as_const(TerminalView::panes())) t->forgetPictures();
     Writer::disk().start([dir = m_dir]() -> Writer::Then {
         for (const QString &f : QDir(dir).entryList(QDir::Files)) if (f != "lock" && !f.startsWith("state.json")) QFile::remove(dir + '/' + f);
         return {};
@@ -516,7 +517,7 @@ static QVariantMap saneNode(const QVariant &v, QSet<QString> &seen, int depth = 
         return {{"across", n["across"].typeId() != QMetaType::Bool || n["across"].toBool()}, {"ratio", numberIn(n["ratio"], 0.01, 0.99, 0.5)}, {"a", a}, {"b", b}};
     }
     QVariantMap out;
-    for (const char *k : {"cwd", "profile", "ssh", "command", "type", "started", "shown", "log", "jobs", "url", "givenTitle", "givenBadge", "givenColor", "address", "rest", "tail", "unsent", "slow"})
+    for (const char *k : {"cwd", "profile", "ssh", "command", "type", "started", "shown", "log", "jobs", "url", "givenTitle", "givenBadge", "givenColor", "address", "rest", "tail", "unsent", "slow", "bare"})
         if (n.contains(k)) out[k] = textIn(n[k]);
     for (const char *k : {"direct", "hold", "readOnly", "gate", "alert", "noMouse"}) if (n[k].typeId() == QMetaType::Bool) out[k] = n[k];
     if (const double f = numberIn(n["font"], 4, 200, 0); f > 0) out["font"] = f;

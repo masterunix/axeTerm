@@ -67,7 +67,7 @@ static constexpr auto kCtrl = Qt::ControlModifier;
 struct Busy {
     std::shared_ptr<std::promise<void>> go = std::make_shared<std::promise<void>>();
     rlimit usual{};
-    sighandler_t before = signal(SIGXFSZ, SIG_IGN);
+    void (*before)(int) = signal(SIGXFSZ, SIG_IGN);
     Busy() { getrlimit(RLIMIT_FSIZE, &usual); Writer::disk().start([f = go->get_future().share()]() -> Writer::Then { f.wait(); return {}; }, "something else"); }
     void end(Config &c, bool room)
     {
@@ -129,6 +129,12 @@ class TestTerminal : public QObject {
     {
         QFile f(m_dir.filePath("keys"));
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    }
+    // With the left button down
+    void mouse(TerminalView *, QPointF to, Qt::KeyboardModifiers mods)
+    {
+        QMouseEvent e(QEvent::MouseMove, to, m_win->mapToGlobal(to), Qt::NoButton, Qt::LeftButton, mods);
+        QCoreApplication::sendEvent(m_win.get(), &e);
     }
     QPoint cell(TerminalView *t, double x, double y)
     {
@@ -1489,8 +1495,8 @@ private slots:
             }
         // A bar that is drawn again and again is one line, however long that goes on.
         QList<QByteArray> bar;
-        for (int i = 0; i < 40; ++i) bar << ("\r" + QByteArray(100, char('a' + i % 26))).repeated(400);
-        QCOMPARE(logged(bar + QList<QByteArray>{"\n"}), QByteArray(100, char('a' + 39 % 26)) + '\n');
+        for (int i = 0; i < 40; ++i) bar << ("\r" + QByteArray(60, char('a' + i % 26))).repeated(700); // one that has room in a row
+        QCOMPARE(logged(bar + QList<QByteArray>{"\n"}), QByteArray(60, char('a' + 39 % 26)) + '\n');
     }
     void recordingsKnowTheSize()
     {
@@ -2380,6 +2386,433 @@ private slots:
         QCOMPARE(t->unfinished(), QStringList());
     }
 
+    void aLogThatCannotGoOnSaysSo_data() { QTest::addColumn<QString>("format"); for (const char *f : {"raw", "plain", "asciinema"}) QTest::newRow(f) << f; }
+    void aLogThatCannotGoOnSaysSo()
+    {
+        QFETCH(QString, format);
+        file("config", "look = plain\nconfirm-close = false\nlog-name = full-" + format.toUtf8() + "\nlog-format = " + format.toUtf8() + "\n");
+        m_cfg->reload();
+        const auto back = qScopeGuard([&] { file("config", "look = plain\nconfirm-close = false\n"); m_cfg->reload(); });
+        auto *t = open("sleep 30");
+        setOption("log-directory", m_dir.path()); // now: or every pane would have a log from the beginning
+        const QString path = t->toggleLog();
+        QVERIFY(t->logging());
+        t->printForTest("BEFORE\r\n");
+        const qint64 size = QFileInfo(path).size();
+        QVERIFY(size > 0);
+        QSignalSpy said(t, &TerminalView::said), flags(t, &TerminalView::flagsChanged);
+        rlimit usual{};
+        getrlimit(RLIMIT_FSIZE, &usual);
+        rlimit none = usual;
+        none.rlim_cur = rlim_t(size);
+        const auto before = signal(SIGXFSZ, SIG_IGN);
+        setrlimit(RLIMIT_FSIZE, &none);
+        t->printForTest("GONE\r\n");
+        t->printForTest("GONE TOO\r\n");
+        const bool logging = t->logging();
+        setrlimit(RLIMIT_FSIZE, &usual);
+        signal(SIGXFSZ, before);
+        QVERIFY(!logging);
+        QTRY_COMPARE(said.count(), 1); // once
+        QVERIFY2(said[0][0].toString().contains(QFileInfo(path).fileName()), qPrintable(said[0][0].toString()));
+        QVERIFY(flags.count() >= 1);
+        QVERIFY(textOf(path).contains("BEFORE") && !textOf(path).contains("GONE"));
+        // And there can be another one
+        const QString next = t->toggleLog();
+        t->printForTest("AGAIN\r\n");
+        t->toggleLog();
+        QVERIFY(textOf(next).contains("AGAIN"));
+        QCOMPARE(said.count(), 1);
+    }
+    void logsKnowTheirRows()
+    {
+        file("config", "look = plain\nconfirm-close = false\nlog-name = rows-{id}\nlog-format = plain\n");
+        m_cfg->reload();
+        const auto back = qScopeGuard([&] { file("config", "look = plain\nconfirm-close = false\n"); m_cfg->reload(); });
+        auto *t = open("sleep 30");
+        setOption("log-directory", m_dir.path()); // now: or every pane would have a log from the beginning
+        for (const QSize size : {QSize(800, 480), QSize(540, 480)}) {
+            t->setSize(size);
+            QTest::qWait(60);
+            const int w = t->gridSize().width();
+            const QByteArray full(w, 'A');
+            for (const QByteArray &tail : {QByteArray("12\r\x1b[2KOK"), QByteArray("12\r\x1b[KOK"), QByteArray("12\rY"), QByteArray("12\x1b[1GY"), QByteArray("12\bZ"), QByteArray("\rB"), QByteArray("\r\x1b[2KB"), QByteArray("\bB"), QByteArray("12\x1b[9DY"), QByteArray("12\x1b[99CY"),
+                                           QByteArray("1234\r\x1b[2PY"), QByteArray("12\r\x1b[@Y"), QByteArray("12\r\x1b[XY"), QByteArray("12\x1b[1K3"), full + "12\r\x1b[2KOK", full + "12\rY", QByteArray("\x1b[1GB\x1b[2P"), QByteArray("\x1b[1G\x1b[@B"), QByteArray("\x1b[3G\x1b[KB")})
+                for (const int cut : {0, 1, 3, 5}) { // however it arrives
+                    t->printForTest("\x1b[2J\x1b[H");
+                    const QString path = t->toggleLog();
+                    const QByteArray all = full + tail + "\r\n";
+                    t->printForTest(all.first(all.size() - 2 - qMin<qsizetype>(cut, tail.size())));
+                    t->printForTest(all.last(2 + qMin<qsizetype>(cut, tail.size())));
+                    t->toggleLog();
+                    QString seen;
+                    const QStringList rows = t->visibleRows();
+                    for (int y = 0; y < 4; ++y) seen += y < 3 && !rows.value(y + 1).isEmpty() ? rows.value(y).leftJustified(w) : rows.value(y);
+                    QCOMPARE(QString(textOf(path)).trimmed(), seen.trimmed());
+                }
+        }
+    }
+    void everyRowOfACommand()
+    {
+        auto *t = open("sleep 30");
+        const int w = t->gridSize().width();
+        const QByteArray prompt = "\x1b]133;A\x07$ \x1b]133;B\x07";
+        QVERIFY(!t->selectCommand());
+        t->printForTest(prompt);
+        QVERIFY(!t->selectCommand());
+        for (const int n : {1, 499, 500, 700}) {
+            const QByteArray command = "echo " + QByteArray(w * n, 'a') + " xyz";
+            t->printForTest("\x1b[2J\x1b[3J\x1b[H" + prompt + command + "\r\n\x1b]133;C\x07RESULT\r\n\x1b]133;D;0\x07" + prompt);
+            for (int blank = 0; blank < 5; ++blank) { // Return, and nothing else
+                t->clearSelection();
+                QVERIFY(t->selectCommand());
+                QCOMPARE(t->selectedText(), QString(command));
+                t->printForTest("\r\n" + prompt);
+            }
+            t->printForTest("half");
+            QVERIFY(t->selectCommand());
+            QCOMPARE(t->selectedText(), QString("half")); // what is typed now comes first
+        }
+    }
+    void marksInPieces()
+    {
+        const QByteArray p = "\x1b]133;A\x07$ \x1b]133;B\x07";
+        for (const QByteArray &mark : {QByteArray("\x1b]133;C\x07"), QByteArray("\x1b]133;C\x1b\\"), QByteArray("\x1b]133;C;cmdline_url=clear\x07")}) for (int cut = 0; cut <= mark.size(); ++cut) {
+            auto *t = open("sleep 30");
+            QSignalSpy began(t, &TerminalView::commandStarted), ended(t, &TerminalView::commandFinished);
+            t->printForTest(p + "clear\r\n" + mark.first(cut));
+            t->printForTest(mark.sliced(cut) + "\x1b[H\x1b[2J");
+            t->printForTest("\x1b]133;D;0\x07" + p);
+            QCoreApplication::processEvents();
+            QVERIFY2(began.size() == 1 && ended.size() == 1 && t->lastRun()["command"] == "clear", qPrintable(QString("%1 of %2: %3 %4 %5").arg(cut).arg(mark.size()).arg(began.size()).arg(ended.size()).arg(t->lastRun()["command"].toString())));
+        }
+    }
+    void readersKnowWhereABlockIs()
+    {
+        TerminalView::installAccess();
+        auto *t = show("one AB cat\ntwo CD dog\nend");
+        QTRY_VERIFY(t->screenText().contains("end"));
+        auto *a = QAccessible::queryAccessibleInterface(t)->textInterface();
+        const auto told = [&] { QStringList l; for (int i = 0; i < a->selectionCount(); ++i) { int from = 0, to = 0; a->selection(i, &from, &to); l << QString("%1-%2 %3").arg(from).arg(to).arg(a->text(from, to)); } return l.join('|'); };
+        const auto drag = [&](QPointF from, QPointF to, Qt::KeyboardModifiers mods) {
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+            QTest::mousePress(m_win.get(), Qt::LeftButton, mods, from.toPoint());
+            mouse(t, to, mods);
+            QTest::mouseRelease(m_win.get(), Qt::LeftButton, mods, to.toPoint());
+        };
+        drag(cell(t, 4.1, 0.5), cell(t, 5.9, 1.5), Qt::AltModifier);
+        QCOMPARE(t->selectedText(), QString("AB\nCD"));
+        QCOMPARE(told(), QString("4-6 AB|15-17 CD"));
+        drag(cell(t, 5.9, 1.5), cell(t, 4.1, 0.5), Qt::AltModifier); // the other way
+        QCOMPARE(told(), QString("4-6 AB|15-17 CD"));
+        drag(cell(t, 4.1, 0.5), cell(t, 5.9, 1.5), Qt::NoModifier);
+        QCOMPARE(told(), QString("4-17 AB cat\ntwo CD"));
+        t->clearSelection();
+        QCOMPARE(told(), QString());
+    }
+    void anotherScreenTakesTheSelection()
+    {
+        auto *t = show("hello world");
+        QTRY_VERIFY(t->screenText().contains("hello world"));
+        QSignalSpy changed(t, &TerminalView::selectionChanged);
+        t->selectAll();
+        t->copy();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("hello world"));
+        t->printForTest("\x1b[?1049h\x1b[2J\x1b[Halternate");
+        QTRY_COMPARE(changed.count(), 2);
+        QVERIFY(!t->hasSelection());
+        t->copy();
+        t->printForTest("\x1b[?1049l");
+        t->copy();
+        QVERIFY(!t->hasSelection());
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("hello world")); // what is there stays
+        t->selectAll();
+        t->copy();
+        QVERIFY(t->hasSelection());
+        // In copy mode the keyboard goes on from the cursor
+        t->clearSelection();
+        t->startCopyMode();
+        t->printForTest("\x1b[?1049h\x1b[2J\x1b[Hanother");
+        QGuiApplication::clipboard()->setText("before");
+        QTest::keyClick(m_win.get(), Qt::Key_G);
+        QTest::keyClick(m_win.get(), Qt::Key_V);
+        QTest::keyClick(m_win.get(), Qt::Key_Right);
+        QCOMPARE(t->selectedText(), QString("an"));
+        QTest::keyClick(m_win.get(), Qt::Key_Escape);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("before"));
+        t->printForTest("\x1b[?1049l");
+    }
+    void copyModeGoesOnAfterACopy()
+    {
+        file("config", "look = plain\nconfirm-close = false\nselection-clear-on-copy = true\n");
+        m_cfg->reload();
+        const auto back = qScopeGuard([&] { file("config", "look = plain\nconfirm-close = false\n"); m_cfg->reload(); });
+        auto *t = record("");
+        const auto press = [&](std::initializer_list<Qt::Key> keys) { for (Qt::Key k : keys) QTest::keyClick(m_win.get(), k); };
+        t->startCopyMode();
+        press({Qt::Key_G, Qt::Key_V, Qt::Key_Right});
+        t->copy();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("RE"));
+        press({Qt::Key_Right, Qt::Key_V, Qt::Key_Right});
+        QCOMPARE(t->selectedText(), QString("AD"));
+        press({Qt::Key_Y});
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("AD"));
+        QCOMPARE(keys(), QByteArray());
+    }
+    void smartSelectionKnowsLines()
+    {
+        file("config", "look = plain\nconfirm-close = false\nsmart-select = ^TICKET-[0-9]+$\nsmart-select = ^end +$\n");
+        m_cfg->reload();
+        const auto back = qScopeGuard([&] { file("config", "look = plain\nconfirm-close = false\n"); m_cfg->reload(); });
+        auto *t = record("");
+        const int width = t->gridSize().width();
+        for (const QString &ticket : {QString("TICKET-123"), QString("TICKET-").leftJustified(width, '7'), QString("TICKET-").leftJustified(width + 9, '7')}) {
+            t->printForTest("\x1b[2J\x1b[H" + ticket.toUtf8() + "\r\nbelow");
+            QVERIFY2(t->smartSelect(4, 0), qPrintable(ticket));
+            QCOMPARE(t->selectedText(), ticket);
+        }
+        t->printForTest("\x1b[2J\x1b[Hend  "); // two that were written
+        QVERIFY(t->smartSelect(1, 0));
+        const auto hovered = [&](int column) {
+            QTest::mouseMove(m_win.get(), cell(t, 60.5, 5.5));
+            QTest::keyPress(m_win.get(), Qt::Key_Control, kCtrl);
+            QMouseEvent e(QEvent::MouseMove, cell(t, column + 0.5, 0.5), m_win->mapToGlobal(cell(t, column + 0.5, 0.5)), Qt::NoButton, Qt::NoButton, kCtrl);
+            QCoreApplication::sendEvent(m_win.get(), &e);
+            const QString link = t->hoveredLink();
+            QTest::keyRelease(m_win.get(), Qt::Key_Control);
+            return link;
+        };
+        // Addresses, however they are spelled, and only they
+        for (const char *link : {"https://example.org/Path", "Https://example.org/Path", "HTTPS://example.org/Path"}) for (const char *after : {"", "\u2502total", "\u2503total", "\u2551total", " total"}) {
+            t->printForTest("\x1b[2J\x1b[H" + QByteArray(link) + after + "\r\n");
+            for (const int column : {0, 11}) {
+                QVERIFY(t->smartSelect(column, 0));
+                QCOMPARE(t->selectedText(), QString(link));
+            }
+            QCOMPARE(t->links(), QStringList(link));
+            QCOMPARE(hovered(11), QString(link));
+            t->clearSelection();
+            if (*after) QVERIFY(!t->smartSelect(26, 0) || !t->selectedText().contains("example"));
+        }
+        t->printForTest("\x1b[2J\x1b[HMailto:a@example.org\r\n");
+        QCOMPARE(hovered(3), QString("Mailto:a@example.org"));
+    }
+    void wordsAcrossTheEdge()
+    {
+        auto *t = record("");
+        const int width = t->gridSize().width();
+        const auto typed = [&](int before, const char *text) { t->printForTest("\x1b[2J\x1b[Hdeployment-staging deployment-prod loyalist\r\n" + QByteArray(before, ' ') + text); QTest::qWait(40); return t->wordAtCursor(); };
+        QCOMPARE(typed(width - 20, "deploy"), QString("deploy"));
+        QCOMPARE(typed(width - 3, "deploy"), QString("deploy")); // goes on in the next row
+        QCOMPARE(t->completions(), QStringList({"deployment-staging", "deployment-prod"}));
+        QCOMPARE(typed(width - 6, "deploy"), QString("deploy")); // ends with the row
+        QCOMPARE(t->completions(), QStringList({"deployment-staging", "deployment-prod"}));
+        QCOMPARE(typed(width - 6, "deploy\x1b[D\x1b[C"), QString("deplo")); // the cursor is on the last letter, not behind it
+        QCOMPARE(typed(width - 3, "dep\r\nloy"), QString("loy")); // a line of its own
+        QCOMPARE(typed(width - 3, "de\u6f22loy"), QString("de\u6f22loy")); // no room for both cells of it
+        QCOMPARE(typed(0, QByteArray(width * 2 + 5, 'x').constData()).size(), width * 2 + 5);
+    }
+    void blocksFromRightToLeft()
+    {
+        auto *t = show("XXabcdefYY\nXX\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5YY\nXX123456YY\nend");
+        QTRY_VERIFY(t->screenText().contains("end"));
+        const auto drag = [&](QPointF from, QPointF to, Qt::KeyboardModifiers mods) {
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+            QTest::mousePress(m_win.get(), Qt::LeftButton, mods, from.toPoint());
+            mouse(t, to, mods);
+            QTest::mouseRelease(m_win.get(), Qt::LeftButton, mods, to.toPoint());
+            return t->selectedText();
+        };
+        // What is under the block on the screen, in each row in the order in which it is read
+        const QString all = "ab\n\u05d4\u05d5\n12";
+        QCOMPARE(drag(cell(t, 2.1, 0.5), cell(t, 3.9, 2.5), Qt::AltModifier), all);
+        for (int row = 0; row < 3; ++row) {
+            QList<int> lit;
+            for (int x = 0; x < 10; ++x) if (t->drawnForTest(x, row)["back"].value<QColor>() != t->drawnForTest(12, 3)["back"].value<QColor>()) lit << x;
+            QCOMPARE(lit, QList<int>({2, 3}));
+        }
+        QCOMPARE(drag(cell(t, 3.9, 2.5), cell(t, 2.1, 0.5), Qt::AltModifier), all);
+        QCOMPARE(drag(cell(t, 2.1, 0.5), cell(t, 3.9, 1.5), Qt::AltModifier), QString("ab\n\u05d4\u05d5")); // it ends in that row
+        QCOMPARE(drag(cell(t, 1.1, 1.5), cell(t, 8.9, 1.5), Qt::AltModifier), QString("X\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5Y"));
+        QCOMPARE(drag(cell(t, 7.9, 1.5), cell(t, 6.1, 1.5), Qt::NoModifier), QString("\u05d0\u05d1")); // not a block
+    }
+    void emojiBetweenHebrewLetters()
+    {
+        auto *t = show("ab\u05d0\U0001f600\u05d1cd\nabX\U0001f600Ycd\nab\u05d0\u6f22\u05d1cd\nend");
+        QTRY_VERIFY(t->screenText().contains("end"));
+        for (int row = 0; row < 3; ++row) for (const bool backwards : {false, true}) {
+            QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 50);
+            const QPointF a = cell(t, 3.1, row + 0.5), b = cell(t, 4.9, row + 0.5);
+            QTest::mousePress(m_win.get(), Qt::LeftButton, Qt::NoModifier, (backwards ? b : a).toPoint());
+            for (int i = 1; i <= 9; ++i) mouse(t, backwards ? b + (a - b) * i / 9 : a + (b - a) * i / 9, Qt::NoModifier);
+            QTest::mouseRelease(m_win.get(), Qt::LeftButton, Qt::NoModifier, (backwards ? a : b).toPoint());
+            QCOMPARE(t->selectedText(), row == 2 ? QString("\u6f22") : QString::fromUcs4(U"\U0001f600"));
+        }
+    }
+    void theTrailEndsAtTheCursor()
+    {
+        file("config", "look = plain\nconfirm-close = false\ncursor-trail = true\n");
+        m_cfg->reload();
+        const auto back = qScopeGuard([&] { file("config", "look = plain\nconfirm-close = false\n"); m_cfg->reload(); });
+        auto *t = record("");
+        QSignalSpy jumped(t, &TerminalView::cursorJumped);
+        const auto frame = [&](const QByteArray &text, int column) { t->printForTest("\x1b[2J\x1b[H" + text + "\x1b[1;" + QByteArray::number(column + 1) + "H"); t->drawnForTest(0, 0); };
+        const QByteArray latin = "abcdefgh", hebrew = "\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7";
+        frame(latin, 18);
+        for (const auto &[text, column] : {std::pair{hebrew, 0}, {hebrew, 7}, {latin, 0}, {hebrew, 0}, {latin, 0}, {latin, 7}, {latin, 6}}) {
+            const QRectF before = t->cursorRect();
+            jumped.clear();
+            frame(text, column);
+            const QRectF now = t->cursorRect();
+            const bool far = std::abs(now.x() - before.x()) > 2.5 * now.width();
+            QCOMPARE(jumped.count(), far ? 1 : 0);
+            if (far) { QCOMPARE(jumped[0][0].toRectF(), before); QCOMPARE(jumped[0][1].toRectF(), now); }
+        }
+    }
+    // A shell with our scripts and with these lines in its startup file, at its first prompt
+    TerminalView *shellWith(const QString &shell, const QByteArray &rc)
+    {
+        const QString path = QStandardPaths::findExecutable(shell);
+        if (path.isEmpty() || (path == "/bin/bash" && QSysInfo::kernelType() == "darwin")) return nullptr;
+        static int count = 0;
+        const QString home = m_dir.filePath("shell-" + QString::number(++count));
+        QDir().mkpath(home + "/.config/fish");
+        qputenv("HOME", home.toUtf8());
+        qunsetenv("HISTFILE");
+        const auto put = [&](const char *name, const QByteArray &text) { QFile f(home + '/' + name); if (f.open(QIODevice::WriteOnly)) f.write(text); };
+        put(".zshenv", "skip_global_compinit=1\n");
+        put(".zshrc", "PS1='box> '\nPS2='more> '\n" + rc);
+        put(".bashrc", "PS1='box> '\nPS2='more> '\n" + rc);
+        put(".config/fish/config.fish", "function fish_prompt; echo -n 'box> '; end\nfunction fish_greeting; end\nfunctions -e _autopair_key_bindings\n" + rc); // some systems have fish close quotes by itself
+        auto *t = open(path);
+        if (!QTest::qWaitFor([&] { return t->screenText().trimmed().endsWith("box>"); }, 15000)) qWarning().noquote() << "no prompt:\n" + t->screenText();
+        QTest::qWait(200);
+        return t;
+    }
+    // Types it, and waits until the shell has done it
+    QVariantMap ran(TerminalView *t, const QByteArray &command)
+    {
+        QSignalSpy done(t, &TerminalView::commandFinished), begun(t, &TerminalView::commandStarted);
+        t->sendBytes(QByteArray(command).replace('\n', '\r') + '\r');
+        if (!QTest::qWaitFor([&] { return done.count() > 0; }, 20000)) return {{"command", "never ended"}, {"output", t->screenText()}};
+        QTest::qWait(120);
+        QVariantMap r = t->lastRun();
+        r["counts"] = QString("%1 %2").arg(begun.count()).arg(done.count());
+        r["said"] = begun.isEmpty() ? QString() : begun[0][0].toString();
+        return r;
+    }
+    void bashWhateverItRemembers_data()
+    {
+        QTest::addColumn<QByteArray>("rc");
+        QTest::newRow("as usual") << QByteArray();
+        QTest::newRow("no history") << QByteArray("set +o history\n");
+        QTest::newRow("none kept") << QByteArray("HISTSIZE=0\n");
+        QTest::newRow("ignorespace") << QByteArray("HISTCONTROL=ignorespace\n");
+        QTest::newRow("ignoredups") << QByteArray("HISTCONTROL=ignoredups\n");
+        QTest::newRow("erasedups") << QByteArray("HISTCONTROL=erasedups\n");
+        QTest::newRow("HISTIGNORE") << QByteArray("HISTIGNORE='*sleep*'\n");
+        QTest::newRow("times") << QByteArray("HISTTIMEFORMAT='%F %T '\n");
+        QTest::newRow("no promptvars") << QByteArray("shopt -u promptvars\n");
+        QTest::newRow("prompt says something") << QByteArray("PROMPT_COMMAND='echo ready'\n");
+        QTest::newRow("prompts say something") << QByteArray("PROMPT_COMMAND=('echo ready' 'echo steady')\n");
+        QTest::newRow("prompt goes by the status") << QByteArray("PROMPT_COMMAND='(( $? )) && echo wrong'\n");
+    }
+    void bashWhateverItRemembers()
+    {
+        QFETCH(QByteArray, rc);
+        auto *t = shellWith("bash", rc);
+        if (!t) QSKIP("no bash that loads our script");
+        for (int round = 0; round < 2; ++round) {
+            for (const auto &[command, output, code] : {std::tuple<const char *, const char *, int>{"echo first", "first", 0}, {"false", "", 1}, {"false", "", 1}, {" echo ok", "ok", 0}, {"echo ready", "ready", 0}, {"echo a; (exit 5)", "a", 5}}) {
+                const QVariantMap r = ran(t, command);
+                QCOMPARE(r["command"].toString(), QString(command).trimmed());
+                QCOMPARE(r["said"].toString(), QString(command).trimmed());
+                QCOMPARE(r["counts"].toString(), QString("1 1"));
+                QCOMPARE(r["output"].toString().trimmed(), QString(output));
+                QCOMPARE(r["exit_code"].toInt(), code);
+                QVERIFY2(!t->screenText().contains("__ghostty"), qPrintable(t->screenText()));
+            }
+            QCOMPARE(t->screenText().contains("wrong"), rc.contains("wrong")); // its own hooks see how the last command ended
+            // An empty line is no command
+            QSignalSpy done(t, &TerminalView::commandFinished);
+            t->sendBytes("\r");
+            QTest::qWait(300);
+            QCOMPARE(done.count(), 0);
+            // The tab has the name of what runs, never of what ran before
+            t->sendBytes(" sleep 1\r");
+            QTRY_COMPARE(t->process(), QString("sleep"));
+            QVERIFY2(!t->title().contains("echo") && !t->title().contains("exit"), qPrintable(t->title()));
+            QTRY_COMPARE(done.count(), 1);
+            QTest::qWait(150);
+            if (rc.contains("promptvars") && !round) ran(t, "shopt -s promptvars"); // from now on again
+        }
+    }
+    void shellsSayWhatWasTyped_data() { QTest::addColumn<QString>("shell"); for (const char *s : {"bash", "zsh", "fish"}) QTest::newRow(s) << s; }
+    void shellsSayWhatWasTyped()
+    {
+        QFETCH(QString, shell);
+        auto *t = shellWith(shell, shell == "zsh" ? "unsetopt combiningchars\n" : "");
+        if (!t) QSKIP("not installed");
+        // What was typed, and the same again from what was understood
+        for (const QByteArray &command : {QByteArray("printf '%s\\n' 'hello\n    two\n    three'"), QByteArray("printf '%s\\n' 'x  y  '"), QByteArray("printf '%s\\n' 'e\xcc\x81'"), QByteArray("printf '%s\\n' '\xc3\xa9'"),
+                                          QByteArray("printf '%s\\n' 'e<0301>'"), QByteArray("printf '%s\\n' '100%25;a=b\\t#'"), QByteArray("printf '%s\\n' 'a  \n  b'")}) {
+            const QVariantMap first = ran(t, command);
+            QCOMPARE(first["command"].toString(), QString::fromUtf8(command));
+            const QVariantMap again = ran(t, first["command"].toString().toUtf8());
+            QCOMPARE(again["output"].toString(), first["output"].toString());
+            QCOMPARE(again["exit_code"].toInt(), 0);
+        }
+        // As wide as the screen: the space between two words begins the next row
+        const int room = t->gridSize().width() - int(strlen("box> echo "));
+        for (int n = room - 1; n <= room + 1; ++n) {
+            const QByteArray command = "echo " + QByteArray(n, 'a') + " next";
+            QCOMPARE(ran(t, command)["command"].toString(), QString(command));
+            if (shell != "fish") QCOMPARE(ran(t, ' ' + command)["command"].toString(), QString(command));
+        }
+        // However long it is
+        QList<QByteArray> many;
+        for (const int n : shell == "fish" ? QList<int>{300} : QList<int>{1860, 1890, 2030, 3000, 6000}) many << "true " + QByteArray(n, 'a') + " 'b  c'"; // fish looks at all of it with every letter
+        many << "true '" + QByteArray("\xe6\x9d\xb1").repeated(shell == "fish" ? 250 : 800) + "'" << "true '" + QByteArray("%;").repeated(shell == "fish" ? 340 : 500) + "'";
+        for (const QByteArray &command : std::as_const(many)) {
+            const QVariantMap r = ran(t, command);
+            QCOMPARE(r["command"].toString(), QString::fromUtf8(command));
+            QCOMPARE(r["counts"].toString(), QString("1 1"));
+        }
+        // What a shell shows behind output that does not end its line is not a part of it
+        for (const auto &[command, output] : {std::pair<const char *, const char *>{"printf '%s' '{\"count\":1}'", "{\"count\":1}"}, {"echo '{\"count\":1}'", "{\"count\":1}"}, {"printf 'a%%'", "a%"}, {"echo 'b%'", "b%"},
+                                              {"printf '\342\217\216'", "\u23ce"}, {"printf 'one\ntwo'", "one\ntwo"}, {"true", ""}, {"printf '1\n2\n\n'", "1\n2"}}) {
+            const QVariantMap r = ran(t, command);
+            QCOMPARE(r["output"].toString().trimmed(), QString(output));
+            if (*output) { QVERIFY(t->copyLastOutput()); QCOMPARE(QGuiApplication::clipboard()->text().trimmed(), QString(output)); }
+        }
+    }
+    void ownSignOfZsh()
+    {
+        auto *t = shellWith("zsh", "PROMPT_EOL_MARK='-EOL-'\n");
+        if (!t) QSKIP("not installed");
+        QCOMPARE(ran(t, "printf abc")["output"].toString(), QString("abc"));
+        QVERIFY(t->screenText().contains("abc-EOL-")); // it is still shown
+        QCOMPARE(ran(t, "PROMPT_EOL_MARK=''; printf abc")["output"].toString(), QString("abc"));
+        QCOMPARE(ran(t, "printf abd")["output"].toString(), QString("abd"));
+    }
+    void foldersAreCalledWhatTheyAre_data() { shellsSayWhatWasTyped_data(); }
+    void foldersAreCalledWhatTheyAre()
+    {
+        QFETCH(QString, shell);
+        auto *t = shellWith(shell, "");
+        if (!t) QSKIP("not installed");
+        const QDir top(m_dir.filePath("names-" + shell));
+        top.mkpath(".");
+        for (const char *name : {"app", "app#42", "review?42", "space%20literal", "slash%2Fcode", "A Normal", "caf\u00e9", "a;b:c"}) {
+            top.mkdir(name);
+            ran(t, ("cd '" + top.filePath(name) + "'").toUtf8());
+            QTRY_COMPARE(t->cwd(), top.filePath(name));
+        }
+        // What a program says about its own folder ends with it
+        const QString here = t->cwd();
+        ran(t, "sh -c 'cd /tmp && printf \"\\033]7;file://localhost/tmp\\007\"'");
+        QTRY_COMPARE(t->cwd(), here);
+    }
     // It takes milliseconds to look through all processes. What ends in that time is not left over as a job without a name.
     void whatEndsMeanwhileIsNoJob()
     {

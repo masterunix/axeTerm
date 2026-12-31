@@ -89,6 +89,8 @@ void TerminalView::installCallbacks()
     set(GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, +[](GhosttyTerminal, void *u, const GhosttyTerminalUnknownSequence *s) {
         if (s->tag != GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC || s->value.osc.truncated) return;
         const QByteArray b = bytes(s->value.osc.content);
+        if (b == "7717;end") { self(u)->m_outputEnds = true; return; } // what the shell writes now is not from the command, though its end is only told later
+        if (b.startsWith("7717;command;")) { self(u)->m_longCommand = QByteArray::fromPercentEncoding(b.mid(13)); return; } // too long for the mark that follows
         if (b.startsWith("7717;jobs;")) { // from our shell integration, see unfinished()
             self(u)->setShellJobs(QString::fromLatin1(b.mid(10)));
             if (auto *s = Session::instance()) s->touch();
@@ -186,6 +188,7 @@ void TerminalView::start()
         pid_t pid = 0;
         const bool lives = session->alive(m_id, &fd, &pid);
         if (!past.text.isEmpty() || !past.alternate.isEmpty()) showPast(past.text, past.alternate, past.pictures, lives);
+        else if (lives && !m_before.bare.isEmpty()) resumeBare(QJsonDocument::fromJson(m_before.bare).object());
         if (lives) { if (m_cwd.isEmpty()) m_cwd = m_startDir; takeUp(fd, pid); return; }
     }
     QString command = m_command.isEmpty() ? cfg->value("command").toString() : m_command;
@@ -323,6 +326,7 @@ void TerminalView::insert(const QByteArray &codes)
 
 // iTerm2 inline images (OSC 1337) are the one protocol the core leaves out.
 // They are lifted out of the stream here and handed over as Kitty images.
+static qsizetype toOtherScreen(QByteArrayView all, qsizetype *half = nullptr);
 void TerminalView::feed(const char *data, size_t len)
 {
     const bool within = std::exchange(m_feeding, true);
@@ -369,6 +373,7 @@ void TerminalView::feed(const char *data, size_t len)
             qsizetype keep = 0;
             for (qsizetype k = qMin(intro.size() - 1, all.size() - pos); k > 0 && !keep; --k)
                 if (intro.startsWith(all.last(k)) || (m_tmuxPane.isEmpty() && control.startsWith(all.last(k)))) keep = k;
+            if (qsizetype half = -1; !keep) { toOtherScreen(all.sliced(pos), &half); if (half >= 0) keep = all.size() - pos - half; }
             vt(data + pos, size_t(all.size() - pos - keep));
             m_tail = all.last(keep).toByteArray();
             return;
@@ -446,11 +451,31 @@ void TerminalView::inlineImage(const QByteArray &args, const QByteArray &base64)
     vt(cmd.constData(), size_t(cmd.size()));
 }
 
+// Where the code is that brings a program to the other screen: one of three numbers, maybe among others. half: where one has begun that the next piece may complete.
+static qsizetype toOtherScreen(QByteArrayView all, qsizetype *half)
+{
+    if (half) {
+        *half = -1;
+        if (const qsizetype last = all.lastIndexOf('\x1b'); last >= 0 && all.size() - last < 40) {
+            const QByteArrayView code = all.sliced(last);
+            const bool begun = code.size() < 3 ? QByteArrayView("\x1b[?").startsWith(code) : code.startsWith("\x1b[?") && std::all_of(code.begin() + 3, code.end(), [](char c) { return (c >= '0' && c <= '9') || c == ';'; });
+            if (begun) *half = last;
+        }
+    }
+    for (qsizetype at = all.indexOf("\x1b[?"); at >= 0; at = all.indexOf("\x1b[?", at + 3)) {
+        qsizetype end = at + 3;
+        while (end < all.size() && ((all[end] >= '0' && all[end] <= '9') || all[end] == ';')) ++end;
+        if (end >= all.size() || all[end] != 'h') continue;
+        for (const QByteArray &n : all.sliced(at + 3, end - at - 3).toByteArray().split(';')) if (n == "1049" || n == "1047" || n == "47") return at;
+    }
+    return -1;
+}
+
 void TerminalView::vt(const char *data, size_t len)
 {
     // While a full-screen program runs, the text behind it is out of reach. Save it before.
     if (auto *s = Session::instance(); s && s->on() && m_unsaved && !m_leaving) {
-        const qsizetype at = QByteArrayView(data, qsizetype(len)).indexOf("\x1b[?1049h");
+        const qsizetype at = toOtherScreen(QByteArrayView(data, qsizetype(len)));
         GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
         if (at >= 0) ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
         if (at >= 0 && screen == GHOSTTY_TERMINAL_SCREEN_PRIMARY) {
@@ -481,7 +506,10 @@ void TerminalView::vt(const char *data, size_t len)
     if (!config()->triggers().isEmpty()) watchOutput(data, len);
     // Prompt marks have to be handled with the cursor exactly where the shell
     // put it, so only chunks that contain one are fed step by step.
-    if (!QByteArrayView(data, qsizetype(len)).contains("\x1b]133;") && m_prompts.isEmpty()) {
+    const QByteArrayView all(data, qsizetype(len));
+    const qsizetype last = all.lastIndexOf('\x1b');
+    const bool half = last < 0 ? m_halfCode && !all.contains('\x07') : last + 1 == all.size() || (all[last + 1] == ']' && all.indexOf('\x07', last) < 0);
+    if (!all.contains("\x1b]133;") && !all.contains("\x1b]7717;end") && !m_halfCode && m_prompts.isEmpty()) {
         ghostty_terminal_vt_write(m_term, p, len);
     } else {
         while (len > 0) {
@@ -494,10 +522,14 @@ void TerminalView::vt(const char *data, size_t len)
             }
             p += stop.consumed;
             len -= stop.consumed;
+            if (std::exchange(m_outputEnds, false)) outputEnds();
             const auto prompts = std::exchange(m_prompts, {});
             for (const auto &e : prompts) afterPrompt(e);
         }
     }
+    m_outputEnds = false;
+    m_halfCode = half;
+    checkSelection();
     const auto prompts = std::exchange(m_prompts, {});
     for (const auto &e : prompts) afterPrompt(e);
 }
@@ -587,6 +619,7 @@ QString TerminalView::openLog(const QString &wanted, const QString &program)
     m_logClock.start();
     if (format == "asciinema") m_log.write(QJsonDocument(QJsonObject{{"version", 2}, {"width", m_cols}, {"height", m_rows}, {"timestamp", QDateTime::currentSecsSinceEpoch()}}).toJson(QJsonDocument::Compact) + '\n');
     m_log.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // it may well contain secrets
+    if (!logHolds()) return {};
     emit flagsChanged();
     if (auto *s = Session::instance()) s->touch();
     return m_log.fileName();
@@ -679,6 +712,20 @@ void TerminalView::dropPlaces()
     }
 }
 
+void TerminalView::outputEnds()
+{
+    Mark *now = m_commandRunning ? lastPrompt() : nullptr;
+    if (!now || now->end) return; // the first one is right: it comes before the shell and its hooks write anything
+    GhosttyPoint pt{};
+    pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+    uint16_t x = 0, y = 0;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_PENDING_WRAP, &now->whole);
+    pt.value.coordinate = {x, y};
+    if (ghostty_terminal_grid_ref_track(m_term, pt, &now->end) != GHOSTTY_SUCCESS) now->end = nullptr;
+}
+
 void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
 {
     const QByteArray command = m_promptCommands.isEmpty() ? QByteArray() : m_promptCommands.takeFirst();
@@ -707,13 +754,14 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
         if (ghostty_terminal_grid_ref_track(m_term, pt, &m.ref) == GHOSTTY_SUCCESS) m_marks.push_back(m);
         dropPlaces();
         while (m_marks.size() > 2000) {
-            ghostty_tracked_grid_ref_free(m_marks.front().ref);
+            drop(m_marks.front());
             m_marks.pop_front();
         }
         break;
     }
     case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START: {
-        const QString said = QString::fromUtf8(command).trimmed();
+        const QByteArray ahead = std::exchange(m_longCommand, {});
+        const QString said = QString::fromUtf8(command.isEmpty() ? ahead : command).trimmed();
         if (was && (said.isEmpty() || said == m_lastCommand)) break; // fish says it twice: by itself, and through our script
         m_commandRunning = true;
         m_lastCommand = said.isEmpty() ? typedCommand() : said;
@@ -727,6 +775,7 @@ void TerminalView::afterPrompt(const GhosttyTerminalSemanticPrompt &p)
     }
     case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: {
         if (!was) break; // an empty line at the prompt
+        outputEnds();
         m_commandRunning = false;
         const int code = p.has_exit_code ? p.exit_code : 0;
         const qint64 ran = m_ranBefore + m_commandTimer.elapsed();
@@ -829,7 +878,11 @@ void TerminalView::updateMeta()
         }
     if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_PWD, &s) == GHOSTTY_SUCCESS && s.len) {
         const QString raw = QString::fromUtf8(bytes(s));
-        const QUrl url(raw);
+        // Our scripts for bash and zsh say it as it is, "file://" is an address, in which signs have a meaning
+        static const QString plain = "kitty-shell-cwd://";
+        const qsizetype slash = raw.startsWith(plain) ? raw.indexOf('/', plain.size()) : -1;
+        QUrl url(slash < 0 ? raw : QString());
+        if (slash >= 0) { url.setScheme("file"); url.setHost(raw.mid(plain.size(), slash - plain.size())); url.setPath(raw.mid(slash), QUrl::DecodedMode); }
         const auto folder = [](QString s) { while (s.size() > 1 && s.endsWith('/')) s.chop(1); return s; }; // some say "/usr/"
         QString dir = raw.startsWith('/') ? folder(raw) : QString();
         const QString host = url.host();
@@ -1131,8 +1184,11 @@ QString TerminalView::typedCommand(bool toCursor) const
         || ghostty_terminal_point_from_grid_ref(m_term, &below, GHOSTTY_POINT_TAG_SCREEN, &last) != GHOSTTY_SUCCESS) return {};
     const uint32_t to = last.y;
     QString out;
+    bool wraps = false;
     for (uint32_t y = from.y; y <= to; ++y) {
         QString line;
+        qsizetype kept = 0; // without the cells at its end that nobody wrote to
+        const bool goesOn = std::exchange(wraps, false);
         bool wrapped = false;
         uint16_t end = uint16_t(m_cols);
         if (toCursor && y == to) ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &end);
@@ -1146,6 +1202,7 @@ QString TerminalView::typedCommand(bool toCursor) const
             if (!x) {
                 GhosttyRow row = 0;
                 if (ghostty_grid_ref_row(&r, &row) == GHOSTTY_SUCCESS) ghostty_row_get(row, GHOSTTY_ROW_DATA_WRAP, &wrapped);
+                wraps = wrapped;
             }
             GhosttyCellSemanticContent kind = GHOSTTY_CELL_SEMANTIC_OUTPUT;
             GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
@@ -1154,12 +1211,13 @@ QString TerminalView::typedCommand(bool toCursor) const
             ghostty_cell_get(c, GHOSTTY_CELL_DATA_WIDE, &wide);
             ghostty_cell_get(c, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
             // A shell may leave the last cell of a full line untouched where a space belongs.
-            const bool gap = wrapped && !line.isEmpty() && cp <= 0x20;
+            const bool gap = (goesOn || (wrapped && !line.isEmpty())) && cp <= 0x20;
             if ((kind != GHOSTTY_CELL_SEMANTIC_INPUT && !gap) || wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) continue;
             line += cp >= 0x20 ? cluster(r) : QStringLiteral(" ");
+            if (cp >= 0x20) kept = line.size();
         }
-        if (toCursor) out += wrapped || y == to || (out.isEmpty() && line.isEmpty()) ? line : line + '\n'; // the prompt may have lines of its own above
-        else out += wrapped ? line : line.trimmed() + '\n';
+        if (toCursor) out += wrapped || y == to || (out.isEmpty() && line.isEmpty()) ? line : line.first(kept) + '\n'; // the prompt may have lines of its own above
+        else out += wrapped ? line : line.first(kept) + '\n'; // spaces at the ends of lines may stand between quotes
     }
     return toCursor ? out : out.trimmed();
 }

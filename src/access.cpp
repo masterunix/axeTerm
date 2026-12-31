@@ -69,26 +69,24 @@ public:
         }
         return m_text;
     }
-    void selection(int, int *from, int *to) const override
+    // Where it is, not where the same words are. The part before the text we show does not count.
+    QList<std::pair<int, int>> selections() const
     {
-        *from = *to = 0;
-        const QString s = pane() ? pane()->selectedText() : QString();
-        if (s.isEmpty()) return;
-        // Where it is, not where the same words are. The part before the text we show does not count.
-        const qsizetype size = all().size(), at = size - pane()->textAfter(false);
-        *from = int(qBound<qsizetype>(0, at, size));
-        *to = int(qBound<qsizetype>(0, at + s.size(), size));
+        QList<std::pair<int, int>> l;
+        if (!pane()) return l;
+        const qsizetype size = all().size();
+        for (const auto &[after, length] : pane()->chosenParts()) {
+            const int from = int(qBound<qsizetype>(0, size - after, size)), to = int(qBound<qsizetype>(0, size - after + length, size));
+            if (to > from) l.append({from, to});
+        }
+        return l;
     }
-    int selectionCount() const override
-    {
-        int from = 0, to = 0;
-        selection(0, &from, &to);
-        return to > from ? 1 : 0;
-    }
+    void selection(int n, int *from, int *to) const override { std::tie(*from, *to) = selections().value(n, {0, 0}); }
+    int selectionCount() const override { return int(selections().size()); }
     void addSelection(int, int) override {}
     void removeSelection(int) override { if (pane()) pane()->clearSelection(); }
     void setSelection(int, int, int) override {}
-    int cursorPosition() const override { return pane() ? int(qMax<qsizetype>(0, all().size() - pane()->textAfter(true))) : 0; }
+    int cursorPosition() const override { return pane() ? int(qMax<qsizetype>(0, all().size() - pane()->textAfterCursor())) : 0; }
     void setCursorPosition(int) override {}
     QString text(int from, int to) const override { return all().mid(from, to - from); }
     int characterCount() const override { return int(all().size()); }
@@ -125,40 +123,47 @@ void TerminalView::tellAccess()
     QAccessible::updateAccessibility(&moved);
 }
 
-// How much text there is from the cursor, or from where the selection begins, to the end. Counted from
+// How much text there is from the cursor, or from any other place, to the end. Counted from
 // there, because the end is near and the scrollback is long.
-qsizetype TerminalView::textAfter(bool cursor) const
+qsizetype TerminalView::textAfter(const GhosttyGridRef &ref) const
 {
-    GhosttySelection all{}, part{};
-    if (ghostty_terminal_select_all(m_term, &all) != GHOSTTY_SUCCESS) return 0;
+    GhosttySelection part{};
+    if (ghostty_terminal_select_all(m_term, &part) != GHOSTTY_SUCCESS) return 0;
+    part.start = ref;
     GhosttyPointCoordinate from{}, end{};
-    if (cursor) {
-        GhosttyPoint pt{};
-        pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
-        uint16_t x = 0, y = 0;
-        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
-        ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
-        pt.value.coordinate = {x, y};
-        part = all;
-        if (ghostty_terminal_grid_ref(m_term, pt, &part.start) != GHOSTTY_SUCCESS) return 0;
-    } else {
-        GhosttySelection chosen{};
-        if (ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &chosen) != GHOSTTY_SUCCESS) return 0;
-        part = all;
-        part.start = chosen.start;
-        GhosttyPointCoordinate a{}, b{}; // it may have been drawn backwards
-        ghostty_terminal_point_from_grid_ref(m_term, &chosen.start, GHOSTTY_POINT_TAG_SCREEN, &a);
-        ghostty_terminal_point_from_grid_ref(m_term, &chosen.end, GHOSTTY_POINT_TAG_SCREEN, &b);
-        if (b.y < a.y || (b.y == a.y && b.x < a.x)) part.start = chosen.end;
-        if (chosen.rectangle) { // its first line begins at the left edge of it
-            GhosttyPoint pt{};
-            pt.tag = GHOSTTY_POINT_TAG_SCREEN;
-            pt.value.coordinate = {qMin(a.x, b.x), qMin(a.y, b.y)};
-            ghostty_terminal_grid_ref(m_term, pt, &part.start);
-        }
-    }
     ghostty_terminal_point_from_grid_ref(m_term, &part.start, GHOSTTY_POINT_TAG_SCREEN, &from);
     ghostty_terminal_point_from_grid_ref(m_term, &part.end, GHOSTTY_POINT_TAG_SCREEN, &end);
     if (from.y > end.y || (from.y == end.y && from.x > end.x)) return 0; // behind all text
     return selectionText(&part).size();
+}
+
+qsizetype TerminalView::textAfterCursor() const
+{
+    GhosttyPoint pt{};
+    pt.tag = GHOSTTY_POINT_TAG_ACTIVE;
+    uint16_t x = 0, y = 0;
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_X, &x);
+    ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &y);
+    pt.value.coordinate = {x, y};
+    GhosttyGridRef r{};
+    return ghostty_terminal_grid_ref(m_term, pt, &r) == GHOSTTY_SUCCESS ? textAfter(r) : 0;
+}
+
+QList<std::pair<qsizetype, qsizetype>> TerminalView::chosenParts() const
+{
+    GhosttySelection s{};
+    if (!m_hasSelection || ghostty_terminal_get(m_term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS) return {};
+    QList<std::pair<qsizetype, qsizetype>> l;
+    if (s.rectangle) {
+        bool turned = false;
+        auto rows = blockRows(s, &turned);
+        if (rows.size() > 200) rows = rows.last(200); // each is counted from the end
+        for (const auto &parts : std::as_const(rows)) for (const GhosttySelection &p : parts) l.append({textAfter(p.start), selectionText(&p).size()});
+        return l;
+    }
+    GhosttyPointCoordinate a{}, b{}; // it may have been drawn backwards
+    ghostty_terminal_point_from_grid_ref(m_term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a);
+    ghostty_terminal_point_from_grid_ref(m_term, &s.end, GHOSTTY_POINT_TAG_SCREEN, &b);
+    l.append({textAfter(b.y < a.y || (b.y == a.y && b.x < a.x) ? s.end : s.start), selectionText(&s).size()});
+    return l;
 }

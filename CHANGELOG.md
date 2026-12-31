@@ -14,6 +14,12 @@
 - Settings: what an editor saves in the same moment stays, and what could not be written is kept until it can
 - Shortcuts, looks, colors and values that cannot be are refused with a reason. Clearing a shortcut also works for those of the main settings and of included files
 - Files that the settings include, looks and themes are followed however your editor saves them
+- Commands and their output are known exactly: with every space and line end, with bash's history switched off, and without what the shell or its prompt writes afterwards
+- Folders with `#`, `?` or `%` in their names are called what they are called
+- "Find in every tab" goes to the line you chose, and the reader understands table cells of several lines
+- Blocks and wide characters can be selected in text that runs from right to left, and links are found however they are spelled
+- With `restore-lines = 0`, a restart keeps commands, their exit codes and what programs switched on, still without writing down anything of the screen
+- A log that cannot go on says so
 - Questions and messages no longer break words in the middle
 - A smaller download of the source: what was left of cool-retro-term's own program is gone
 

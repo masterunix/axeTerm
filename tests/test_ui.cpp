@@ -4934,6 +4934,51 @@ for line in sys.stdin:
         QVERIFY(js("toast.said").toString().startsWith("Could not make the folder")); // and it says so
         block.remove();
     }
+    void readsWhatIsThere()
+    {
+        const auto read = [&](const QByteArray &text) {
+            term()->printForTest("\x1b[2J\x1b[H" + text);
+            act("select_all");
+            act("read");
+            return js("reader.open ? JSON.stringify(reader.table(term.selectedText()) || 'none') : 'closed'").toString();
+        };
+        QCOMPARE(read("name,qty\r\n\"red,200 blue\",3\r\n\"green\",4\r\n"), QString("[[\"name\",\"qty\"],[\"red,200 blue\",\"3\"],[\"green\",\"4\"]]"));
+        key(Qt::Key_Escape);
+        QCOMPARE(read("name,qty\r\n\"red,200\r\nblue\",3\r\n\"green\",4\r\n"), QString("[[\"name\",\"qty\"],[\"red,200\\nblue\",\"3\"],[\"green\",\"4\"]]"));
+        key(Qt::Key_Escape);
+        QCOMPARE(read("name;qty\r\n\"red\r\n\r\n\"\"blue\"\"\";3\r\n"), QString("[[\"name\",\"qty\"],[\"red\\n\\n\\\"blue\\\"\",\"3\"]]"));
+        key(Qt::Key_Escape);
+        QCOMPARE(read("name,qty\r\n\"red,3\r\nblue,4\r\n"), QString("[[\"name\",\"qty\"],[\"\\\"red\",\"3\"],[\"blue\",\"4\"]]")); // a quote that nobody closes is a character
+        key(Qt::Key_Escape);
+        // Nothing but blanks
+        set("copy-trim", false);
+        term()->printForTest("\x1b[2J\x1b[HA    B\r\n");
+        QCOMPARE(js("JSON.stringify(reader.table('    '))").toString(), QString("null"));
+        js("reader.show('    ')");
+        QVERIFY(!js("reader.open").toBool());
+        QVERIFY(!js("toast.said").toString().isEmpty());
+        m_cfg->unset("copy-trim");
+    }
+    void theLineThatWasChosen()
+    {
+        term()->printForTest("valve red\r\n" + QByteArray("xxx\r\n").repeated(120) + "valve blue, a valve\r\n" + QByteArray("yyy\r\n").repeated(80) + "valve red\r\n" + QByteArray("zzz\r\n").repeated(80));
+        for (const char *how : {"search_all", "filter"}) for (int down = 0; down < 3; ++down) {
+            act("scroll_bottom");
+            act(how);
+            type("valve");
+            QTRY_VERIFY(js("palette.hits.length").toInt() >= 3);
+            for (int i = 0; i < down; ++i) key(Qt::Key_Down);
+            key(Qt::Key_Return);
+            // 1: the last one; the line in the middle has two of them
+            const QStringList index = down == 0 ? QStringList{"1"} : down == 1 ? QStringList{"2", "3"} : QStringList{"4"};
+            QTRY_VERIFY2(index.contains(js("term.searchIndex").toString()), qPrintable(QString("%1, line %2: %3").arg(how).arg(down).arg(js("term.searchIndex").toString())));
+            QTest::qWait(100);
+            const QString seen = term()->visibleRows().join('\n');
+            QCOMPARE(seen.contains("blue"), down == 1);
+            if (down != 1) QCOMPARE(seen.contains("xxx"), down == 2); // the first line and the last one read the same
+            key(Qt::Key_Escape);
+        }
+    }
     void hiddenTabsStayOutOfSight()
     {
         QQuickWindow *first = m_win;
